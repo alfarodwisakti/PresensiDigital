@@ -1,8 +1,11 @@
 # Otomasi Rekap Presensi Excel
 
 Skrip ini mengambil data dari Web App PresensiDigital yang sudah ada dan
-mengisi **salinan** template Excel dengan `openpyxl`. Isi dan format template
-asli tetap utuh; nomor, nama, dan kelas siswa tidak ditulis ulang.
+mengisi file template Excel yang dipilih dengan `openpyxl.load_workbook`.
+Secara default, nilai ditulis langsung ke file template asli. Workbook yang
+sudah ada dibuka, hanya sel rekap yang diperbarui, dan disimpan kembali secara
+atomik; workbook tidak dibuat ulang dari nol. Nomor, nama, kelas, gaya sel,
+ukuran baris/kolom, dan struktur tabel template tidak ditulis ulang.
 
 ## Persiapan
 
@@ -22,9 +25,11 @@ py scripts\isi_rekap_presensi.py mingguan --tanggal 2026-10-15
 py scripts\isi_rekap_presensi.py bulanan --tanggal 2026-10-15
 ```
 
-File keluaran dibuat di samping template dengan akhiran `- terisi.xlsx`.
-Gunakan `--template`, `--output`, `--username`, `--api-url`, dan `--kelas`
-untuk mengatur jalur file, akun, URL, atau kelas.
+Perintah default memperbarui file template yang dipilih. Jika ingin menyimpan
+hasil di file lain, tentukan `--output`. Gunakan `--template`, `--username`,
+`--api-url`, dan `--kelas` untuk mengatur jalur template, akun, URL, atau kelas.
+Sebaiknya buat salinan cadangan sendiri sebelum menjalankan skrip karena
+template asli akan diperbarui secara langsung.
 
 ## Pengisian dan pencocokan
 
@@ -40,3 +45,7 @@ untuk mengatur jalur file, akun, URL, atau kelas.
   menyimpan file keluaran karena template bulanan hanya menyediakan empat slot
   minggu dan kolom L/M sudah dipakai untuk persentase/evaluasi.
 - Hari tanpa catatan presensi dibiarkan kosong pada rekap harian/mingguan.
+- Conditional formatting memberi warna hijau untuk Hadir, biru untuk Izin,
+  kuning untuk Sakit, dan merah untuk Alpa pada rekap harian/mingguan. Evaluasi
+  bulanan di bawah 75% mendapat warna merah. Header dan format bawaan template
+  tetap dipertahankan.

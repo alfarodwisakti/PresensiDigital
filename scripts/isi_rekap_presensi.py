@@ -7,8 +7,10 @@ import argparse
 import calendar
 import getpass
 import json
+import os
 import re
 import sys
+import tempfile
 import unicodedata
 import urllib.error
 import urllib.request
@@ -18,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
 from openpyxl.worksheet.worksheet import Worksheet
 
 
@@ -52,6 +56,13 @@ DAY_NAMES = (
 WEEKLY_COLUMNS = (4, 6, 8, 10, 12, 14)
 MONTHLY_COLUMNS = (4, 6, 8, 10)
 ALLOWED_STATUSES = {"Hadir", "Terlambat", "Izin", "Sakit", "Alpa"}
+STATUS_FILLS = {
+    "Hadir": "FFC6EFCE",
+    "Izin": "FFBDD7EE",
+    "Sakit": "FFFFEB9C",
+    "Alpa": "FFFFC7CE",
+}
+EVALUATION_FILL = "FFFFC7CE"
 
 
 class PresensiError(Exception):
@@ -201,6 +212,60 @@ def get_template_rows(
     return rows
 
 
+def add_status_color_rules(
+    worksheet: Worksheet,
+    rows: list[tuple[int, str]],
+    columns: tuple[int, ...],
+    cell_width: int = 1,
+) -> None:
+    first_row = rows[0][0]
+    last_row = rows[-1][0]
+    existing_ranges = {
+        str(conditional_formatting.sqref)
+        for conditional_formatting in worksheet.conditional_formatting
+    }
+    for column in columns:
+        letter = worksheet.cell(row=first_row, column=column).column_letter
+        last_letter = worksheet.cell(
+            row=last_row, column=column + cell_width - 1
+        ).column_letter
+        cell_range = f"{letter}{first_row}:{last_letter}{last_row}"
+        if cell_range in existing_ranges:
+            continue
+        for status, color in STATUS_FILLS.items():
+            worksheet.conditional_formatting.add(
+                cell_range,
+                FormulaRule(
+                    formula=[f'${letter}{first_row}="{status}"'],
+                    fill=PatternFill(fill_type="solid", fgColor=color),
+                ),
+            )
+        existing_ranges.add(cell_range)
+
+
+def add_monthly_evaluation_rule(
+    worksheet: Worksheet, rows: list[tuple[int, str]]
+) -> None:
+    first_row = rows[0][0]
+    last_row = rows[-1][0]
+    cell_range = f"M{first_row}:M{last_row}"
+    existing_ranges = {
+        str(conditional_formatting.sqref)
+        for conditional_formatting in worksheet.conditional_formatting
+    }
+    if cell_range not in existing_ranges:
+        worksheet.conditional_formatting.add(
+            cell_range,
+            FormulaRule(
+                formula=[
+                    f'AND($L{first_row}<>"",'
+                    f'VALUE(SUBSTITUTE($L{first_row},"%",""))<75)'
+                ],
+                fill=PatternFill(fill_type="solid", fgColor=EVALUATION_FILL),
+            ),
+        )
+
+
 def map_attendance(records: list[Attendance]) -> dict[str, Attendance]:
     by_name: dict[str, Attendance] = {}
     for record in records:
@@ -231,16 +296,8 @@ def map_period_stats(
     return by_name
 
 
-def load_template(
-    template_path: Path, output_path: Path, sheet_name: str
-) -> tuple[Any, Worksheet]:
+def load_template(template_path: Path, sheet_name: str) -> tuple[Any, Worksheet]:
     source = template_path.expanduser().resolve()
-    destination = output_path.expanduser().resolve()
-    if source == destination:
-        raise PresensiError(
-            "File keluaran tidak boleh sama dengan template. Gunakan nama file keluaran "
-            "yang berbeda agar template asli tetap utuh."
-        )
     if not source.is_file():
         raise PresensiError(f"File template tidak ditemukan: {source}")
     try:
@@ -257,15 +314,26 @@ def load_template(
 def save_workbook(workbook: Any, output_path: Path) -> Path:
     destination = output_path.expanduser().resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
     try:
-        workbook.save(destination)
+        with tempfile.NamedTemporaryFile(
+            prefix=f".{destination.stem}-",
+            suffix=destination.suffix or ".xlsx",
+            dir=destination.parent,
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+        workbook.save(temporary_path)
+        os.replace(temporary_path, destination)
     except OSError as error:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
         raise PresensiError(f"Gagal menyimpan file Excel {destination}: {error}") from error
     return destination
 
 
 def default_output(template_path: Path) -> Path:
-    return template_path.with_name(f"{template_path.stem} - terisi.xlsx")
+    return template_path
 
 
 def isi_rekap_harian(
@@ -275,11 +343,13 @@ def isi_rekap_harian(
     target_date: date,
     class_name: str = "8.G",
 ) -> Path:
-    workbook, worksheet = load_template(template_path, output_path, "Sheet1")
+    workbook, worksheet = load_template(template_path, "Sheet1")
     records = map_attendance(api.get_daily_records(target_date, class_name))
     worksheet["A5"] = f"Hari/Tanggal: {format_date(target_date)}"
 
-    for row, name in get_template_rows(worksheet, first_row=9):
+    template_rows = get_template_rows(worksheet, first_row=9)
+    add_status_color_rules(worksheet, template_rows, (4,))
+    for row, name in template_rows:
         record = records.get(normalize_name(name))
         worksheet.cell(row=row, column=4).value = (
             attendance_status(record.status) if record else None
@@ -331,9 +401,7 @@ def isi_rekap_mingguan(
     target_date: date,
     class_name: str = "8.G",
 ) -> Path:
-    workbook, worksheet = load_template(
-        template_path, output_path, "REKAP MINGGUAN"
-    )
+    workbook, worksheet = load_template(template_path, "REKAP MINGGUAN")
     worksheet["A5"] = f"Minggu Ke- : {week_number_in_month(target_date)}"
     worksheet["A6"] = f"Bulan : {month_label(target_date.month)}"
     worksheet["A7"] = f"Tahun : {target_date.year}"
@@ -345,7 +413,11 @@ def isi_rekap_mingguan(
     for column, day in zip(WEEKLY_COLUMNS, dates):
         worksheet.cell(row=10, column=column).value = format_date(day)
 
-    for row, name in get_template_rows(worksheet, first_row=11):
+    template_rows = get_template_rows(worksheet, first_row=11)
+    add_status_color_rules(
+        worksheet, template_rows, WEEKLY_COLUMNS, cell_width=2
+    )
+    for row, name in template_rows:
         key = normalize_name(name)
         for column, daily_map in zip(WEEKLY_COLUMNS, daily_maps):
             record = daily_map.get(key)
@@ -363,7 +435,7 @@ def isi_rekap_bulanan(
     target_date: date,
     class_name: str = "8.G",
 ) -> Path:
-    workbook, worksheet = load_template(template_path, output_path, "Sheet1")
+    workbook, worksheet = load_template(template_path, "Sheet1")
     ranges = month_week_ranges(target_date.year, target_date.month)
     if len(ranges) > len(MONTHLY_COLUMNS):
         raise PresensiError(
@@ -377,6 +449,7 @@ def isi_rekap_bulanan(
     worksheet["A5"] = f"Bulan : {month_label(target_date.month)}"
     worksheet["A6"] = f"Tahun : {target_date.year}"
     template_rows = get_template_rows(worksheet, first_row=10)
+    add_monthly_evaluation_rule(worksheet, template_rows)
     weekly_stats = [
         map_period_stats(api.get_period_stats(start, end, class_name))
         for start, end in ranges
@@ -460,7 +533,7 @@ def add_common_arguments(parser: argparse.ArgumentParser, template_name: str) ->
     parser.add_argument(
         "--output",
         type=Path,
-        help="Path keluaran; default-nya salinan template dengan akhiran '- terisi.xlsx'.",
+        help="Path keluaran alternatif. Jika tidak diisi, file template yang dipilih akan diperbarui langsung.",
     )
     parser.add_argument("--kelas", default="8.G", help="Filter kelas (default: 8.G).")
 
@@ -518,7 +591,7 @@ def main() -> int:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    print(f"Rekap {args.jenis} berhasil disimpan: {result}")
+    print(f"Rekap {args.jenis} berhasil ditulis ke: {result}")
     return 0
 
 
