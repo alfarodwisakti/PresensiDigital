@@ -10,7 +10,6 @@ import {
   AlertCircle, 
   CheckCircle2, 
   X,
-  Sparkles,
   QrCode
 } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
@@ -218,7 +217,7 @@ export const SiswaView: React.FC = () => {
     <div className="space-y-6 max-w-5xl mx-auto">
       {/* Toast */}
       {toast && (
-        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 animate-bounce-short ${
+        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 ${
           toast.type === 'success' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-rose-600 text-white border-rose-500'
         }`}>
           {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
@@ -243,10 +242,10 @@ export const SiswaView: React.FC = () => {
       </div>
 
       {/* Random Caller Card */}
-      <div className="bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 rounded-2xl p-5 text-white shadow-lg shadow-orange-500/20">
+      <div className="bg-amber-500 rounded-xl p-5 text-white">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <p className="text-[10px] uppercase tracking-[0.24em] font-bold text-orange-100">Pemanggilan acak</p>
+            <p className="text-sm font-semibold text-amber-100">Pemanggilan acak</p>
             <h2 className="mt-2 text-2xl font-extrabold leading-tight">
               {randomPick ? randomPick.nama : 'Belum ada siswa dipilih'}
             </h2>
@@ -261,7 +260,7 @@ export const SiswaView: React.FC = () => {
             <button
               type="button"
               onClick={handlePanggilAcak}
-              className="bg-white text-orange-600 hover:bg-orange-50 font-bold px-4 py-2.5 rounded-xl text-sm shadow-md active:scale-98 transition"
+              className="bg-white text-amber-800 hover:bg-amber-50 font-semibold px-4 py-2.5 rounded-lg text-sm active:scale-98 transition"
             >
               {randomPick ? 'Panggil Lagi' : 'Panggil Siswa'}
             </button>
@@ -269,7 +268,7 @@ export const SiswaView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setRandomPick(null)}
-                className="bg-orange-900/20 hover:bg-orange-900/30 border border-white/30 text-white font-semibold px-3 py-2.5 rounded-xl text-sm transition"
+                className="bg-amber-700/30 hover:bg-amber-700/50 border border-white/30 text-white font-semibold px-3 py-2.5 rounded-lg text-sm transition"
               >
                 Reset
               </button>

@@ -260,8 +260,8 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <div className="text-[10px] uppercase tracking-[0.22em] text-slate-500 font-bold">Laporan Presensi</div>
-            <h1 className="text-2xl font-black text-slate-800 mt-1">{isVisitor ? 'Rekap Kehadiran Publik' : 'REKAP PRESENSI DIGITAL 8.G'}</h1>
+            <div className="text-sm font-semibold text-blue-700">Laporan Presensi</div>
+            <h1 className="text-2xl font-bold text-slate-800 mt-1">{isVisitor ? 'Rekap Kehadiran Publik' : 'Rekap Presensi Digital 8.G'}</h1>
             <p className="text-xs text-slate-500 mt-1">{isVisitor ? 'Pantau perkembangan kehadiran kelas 8.G secara transparan dan mudah dibaca.' : 'Periode ' + tglMulai + ' sampai ' + tglSelesai}</p>
           </div>
 
@@ -279,7 +279,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       {/* Filter Card */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-700 uppercase tracking-wider">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
             <Calendar className="w-4 h-4 text-blue-600" />
             <span>Filter Periode Tanggal</span>
           </div>
@@ -344,8 +344,8 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       </div>
 
       {isVisitor && (
-        <div className="bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 rounded-2xl p-5 text-white shadow-lg shadow-emerald-500/20">
-          <div className="text-xs uppercase tracking-[0.2em] text-emerald-100">Kondisi Hari Ini</div>
+        <div className="bg-emerald-600 rounded-xl p-5 text-white">
+          <div className="text-sm font-medium text-emerald-100">Kondisi Hari Ini</div>
           <div className="mt-3 text-3xl font-black">{persenHadirOverall}%</div>
           <div className="mt-2 text-sm text-emerald-50">Rata-rata kehadiran siswa kelas {DEFAULT_KELAS}</div>
         </div>
@@ -354,7 +354,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       {/* Summary Statistics */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl p-4 border border-slate-200/80 shadow-xs">
-          <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-600 mb-2 flex items-center gap-1.5">
+          <div className="text-sm font-semibold text-emerald-700 mb-2 flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4" /> Hadir
           </div>
           <div className="text-3xl font-black text-slate-800">{data.totalHadir}</div>
@@ -362,7 +362,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
         </div>
 
         <div className="bg-white rounded-xl p-4 border border-slate-200/80 shadow-xs">
-          <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-blue-600 mb-2 flex items-center gap-1.5">
+          <div className="text-sm font-semibold text-blue-700 mb-2 flex items-center gap-1.5">
             <Clock className="w-4 h-4" /> Izin
           </div>
           <div className="text-3xl font-black text-slate-800">{data.totalIzin}</div>
@@ -370,7 +370,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
         </div>
 
         <div className="bg-white rounded-xl p-4 border border-slate-200/80 shadow-xs">
-          <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-purple-600 mb-2 flex items-center gap-1.5">
+          <div className="text-sm font-semibold text-purple-700 mb-2 flex items-center gap-1.5">
             <AlertCircle className="w-4 h-4" /> Sakit
           </div>
           <div className="text-3xl font-black text-slate-800">{data.totalSakit}</div>
@@ -378,7 +378,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
         </div>
 
         <div className="bg-white rounded-xl p-4 border border-slate-200/80 shadow-xs">
-          <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-rose-600 mb-2 flex items-center gap-1.5">
+          <div className="text-sm font-semibold text-rose-700 mb-2 flex items-center gap-1.5">
             <XCircle className="w-4 h-4" /> Alpa
           </div>
           <div className="text-3xl font-black text-slate-800">{data.totalAlpa}</div>
@@ -462,7 +462,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/60">
           <div>
-            <h2 className="text-sm font-black text-slate-800 uppercase tracking-[0.12em]">Tabel Rekap Kehadiran</h2>
+            <h2 className="text-sm font-semibold text-slate-800">Tabel Rekap Kehadiran</h2>
             <p className="text-xs text-slate-500">Siswa dengan kehadiran di bawah 75% ditandai khusus</p>
           </div>
 
@@ -481,7 +481,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm border-separate border-spacing-0">
             <thead>
-              <tr className="bg-slate-100 text-slate-700 font-black border-b border-slate-200 text-[11px] uppercase tracking-[0.12em]">
+              <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 text-xs">
                 <th className="py-3 px-4 border-b border-slate-200 text-center">No</th>
                 <th className="py-3 px-4 border-b border-slate-200">Nama Siswa</th>
                 <th className="py-3 px-4 border-b border-slate-200 text-center">Nomor QR</th>

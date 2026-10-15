@@ -8,8 +8,7 @@ import {
   Copy, 
   Check, 
   FileCode, 
-  RotateCcw,
-  Sparkles
+  RotateCcw
 } from 'lucide-react';
 import { getApiUrl, setApiUrl, resetApiUrl, resetDatabaseToDefault, DEFAULT_KELAS } from '../services/api';
 

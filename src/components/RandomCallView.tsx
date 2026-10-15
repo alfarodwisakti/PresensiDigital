@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BellRing, Dice5, RefreshCw, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { BellRing, Dice5, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { Siswa } from '../types';
 
@@ -134,27 +134,22 @@ export const RandomCallView: React.FC = () => {
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      <div className="bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 rounded-3xl p-6 text-white shadow-xl shadow-fuchsia-600/20 overflow-hidden relative">
-        <div className="absolute -right-12 -top-12 w-40 h-40 rounded-full bg-white/10 blur-2xl" />
-        <div className="absolute -left-10 bottom-0 w-32 h-32 rounded-full bg-white/10 blur-2xl" />
-
+      <div className="bg-violet-700 rounded-xl p-6 text-white overflow-hidden relative">
         <div className="relative flex flex-col xl:flex-row xl:items-center justify-between gap-5">
           <div className="flex items-center gap-4">
-            <div className="relative flex h-20 w-20 items-center justify-center rounded-full border-[6px] border-yellow-300 bg-gradient-to-br from-blue-700 to-blue-900 shadow-lg shadow-blue-950/20">
-              <div className="absolute inset-2 rounded-full border-2 border-yellow-300/80" />
-              <div className="relative flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-[10px] font-black text-blue-900 shadow-inner">
+            <div className="relative flex h-16 w-16 items-center justify-center rounded-full border-2 border-violet-300 bg-violet-800">
+              <div className="relative flex h-11 w-11 items-center justify-center rounded-full bg-white text-[10px] font-bold text-violet-900">
                 SMP
               </div>
             </div>
 
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-[10px] font-bold uppercase tracking-[0.22em] text-fuchsia-100">
-                <Sparkles className="w-3.5 h-3.5" />
+              <div className="text-sm font-semibold text-violet-100">
                 Pemanggilan Acak
               </div>
-              <h1 className="mt-3 text-2xl sm:text-3xl font-black tracking-tight">SMPN 18 PADANG</h1>
-              <div className="mt-1 text-xs sm:text-sm font-bold uppercase tracking-[0.22em] text-blue-100">
-                KELAS VIII.G
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight">SMPN 18 Padang</h1>
+              <div className="mt-1 text-sm font-medium text-violet-100">
+                Kelas VIII.G
               </div>
             </div>
           </div>
@@ -171,7 +166,7 @@ export const RandomCallView: React.FC = () => {
             <button
               type="button"
               onClick={loadSiswa}
-              className="inline-flex items-center gap-2 rounded-xl bg-white text-fuchsia-700 hover:bg-fuchsia-50 px-4 py-2.5 text-sm font-bold shadow-lg active:scale-98 transition"
+              className="inline-flex items-center gap-2 rounded-lg bg-white text-violet-800 hover:bg-violet-50 px-4 py-2.5 text-sm font-semibold active:scale-98 transition"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               Muat Ulang
@@ -200,16 +195,16 @@ export const RandomCallView: React.FC = () => {
 
             <div className="relative z-10 w-full max-w-md text-center px-6 py-8">
               <div className="mb-4 inline-flex items-center justify-center w-16 h-16 rounded-full bg-violet-100 text-violet-700 shadow-inner">
-                <BellRing className={`w-8 h-8 ${isCalling ? 'animate-bounce' : ''}`} />
+                <BellRing className="w-8 h-8" />
               </div>
 
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.25em] text-blue-700">
+              <div className="mb-5 inline-flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
                 <span className="inline-flex h-2.5 w-2.5 rounded-full bg-blue-600" />
                 {isCalling ? 'Memanggil...' : selected ? 'Siswa Terpilih' : 'Siap Memanggil'}
               </div>
 
-              <div className="mb-4 rounded-2xl border border-yellow-200 bg-gradient-to-r from-yellow-100 via-white to-blue-50 px-3 py-2 shadow-sm">
-                <div className="text-[10px] font-black uppercase tracking-[0.35em] text-blue-800">KELAS</div>
+              <div className="mb-4 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2">
+              <div className="text-xs font-semibold text-blue-800">Kelas</div>
                 <div className="mt-1 text-2xl sm:text-3xl font-black tracking-tight text-violet-700">VIII.G</div>
               </div>
 
@@ -234,7 +229,7 @@ export const RandomCallView: React.FC = () => {
               type="button"
               onClick={handlePickRandom}
               disabled={loading || isCalling || siswaList.length === 0}
-              className="flex-1 bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-700 hover:to-fuchsia-700 disabled:opacity-50 text-white font-bold px-5 py-3.5 rounded-2xl shadow-lg shadow-violet-600/20 active:scale-98 transition"
+              className="flex-1 bg-violet-700 hover:bg-violet-800 disabled:opacity-50 text-white font-semibold px-5 py-3.5 rounded-lg active:scale-98 transition"
             >
               {isCalling ? 'Sedang Memilih...' : selected ? 'Panggil Lagi' : 'Panggil Siswa'}
             </button>

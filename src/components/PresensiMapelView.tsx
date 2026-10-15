@@ -132,10 +132,10 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama }
     setSubmitting(false);
 
     if (res.success) {
-      setNotif({ message: `✅ ${res.message || 'Presensi mapel tersimpan.'}`, isError: false });
+      setNotif({ message: res.message || 'Presensi mapel tersimpan.', isError: false });
       setConfirmChecked(false);
     } else {
-      setNotif({ message: `⚠️ ${res.message || 'Gagal menyimpan presensi mapel.'}`, isError: true });
+      setNotif({ message: res.message || 'Gagal menyimpan presensi mapel.', isError: true });
     }
   };
 
@@ -306,7 +306,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama }
           type="button"
           onClick={handleSubmit}
           disabled={submitting || loadingSiswa || rows.length === 0}
-          className="w-full bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:brightness-110 disabled:opacity-50 text-white font-bold py-3 rounded-xl text-sm transition shadow-md shadow-blue-600/20 flex items-center justify-center gap-2"
+          className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold py-3 rounded-lg text-sm transition flex items-center justify-center gap-2"
         >
           {submitting ? (
             <>

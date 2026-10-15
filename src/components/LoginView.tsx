@@ -4,7 +4,6 @@ import {
   Lock,
   User,
   AlertCircle,
-  ArrowRight,
   Chrome
 } from 'lucide-react';
 import { callAPI, saveSession } from '../services/api';
@@ -124,48 +123,39 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen relative overflow-hidden bg-[radial-gradient(circle_at_top,_rgba(34,211,238,0.18),transparent_20%),radial-gradient(circle_at_bottom_right,_rgba(168,85,247,0.25),transparent_30%),linear-gradient(135deg,#020817_0%,#0f172a_30%,#111827_100%)] flex flex-col justify-center items-center p-4 sm:p-6">
-      <div className="absolute inset-0 opacity-70">
-        <div className="absolute left-10 top-16 h-32 w-32 rounded-full bg-cyan-400/15 blur-3xl" />
-        <div className="absolute right-12 bottom-16 h-40 w-40 rounded-full bg-violet-500/15 blur-3xl" />
-        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/70 to-transparent" />
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(148,163,184,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,0.08)_1px,transparent_1px)] bg-[size:36px_36px] mask-[radial-gradient(circle_at_center,black_48%,transparent_100%)]" />
-      </div>
+    <div className="min-h-screen relative overflow-hidden bg-slate-950 flex flex-col justify-center items-center p-4 sm:p-6">
 
-      <div className="w-full max-w-5xl relative z-10 grid gap-6 lg:grid-cols-[1.15fr_0.85fr] items-center">
-        <div className="hidden lg:flex flex-col gap-5 rounded-[32px] border border-cyan-300/10 bg-slate-950/35 p-8 backdrop-blur-xl shadow-[0_30px_80px_rgba(15,23,42,0.7)]">
-          <div className="inline-flex w-fit items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-400/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.25em] text-cyan-100">
-            KELAS DIGITAL
+      <div className="w-full max-w-5xl relative z-10 grid gap-8 lg:grid-cols-[1.1fr_0.9fr] items-center">
+        <div className="hidden lg:flex flex-col gap-6 pl-8 py-3">
+          <div className="text-sm font-semibold text-cyan-300">
+            SMP Negeri 18 Padang
           </div>
-          <div className="space-y-4">
-            <h2 className="text-4xl font-black leading-tight text-white">
-              PRESENSI DIGITAL<br />
-              <span className="bg-gradient-to-r from-cyan-300 via-blue-400 to-violet-300 bg-clip-text text-transparent">KELAS 8.G</span>
+          <div className="space-y-3">
+            <h2 className="text-4xl font-bold leading-tight text-white">
+              Presensi digital<br />
+              Kelas 8.G
             </h2>
-            <p className="text-lg font-bold text-white">SMP NEGERI 18 PADANG</p>
-            <p className="text-sm font-semibold text-cyan-100">2026/2027</p>
-            <p className="max-w-md text-sm text-slate-300">
-              Kelola absen, pemanggilan siswa, dan laporan kehadiran dengan tampilan yang lebih modern, cepat, dan intuitif.
+            <p className="text-sm font-medium text-slate-300">Tahun ajaran 2026/2027</p>
+            <p className="max-w-md text-sm leading-6 text-slate-300">
+              Kelola pencatatan kehadiran harian, presensi mata pelajaran, dan rekap siswa dalam satu tempat.
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 mt-2">
-            {[
-              ['768', 'Siswa'],
-              ['96%', 'Hadir'],
-              ['24/7', 'Realtime']
-            ].map(([value, label]) => (
-              <div key={label} className="rounded-2xl border border-white/10 bg-white/5 p-4 text-center backdrop-blur-sm">
-                <div className="text-2xl font-black text-white">{value}</div>
-                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-400 mt-1">{label}</div>
-              </div>
-            ))}
+          <div className="mt-2 space-y-3 text-sm text-slate-300">
+            <div className="flex items-center gap-3">
+              <span className="h-1.5 w-1.5 rounded-full bg-cyan-300" />
+              Pemindaian QR dan pencatatan manual
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+              Rekap kehadiran untuk guru dan pengunjung
+            </div>
           </div>
         </div>
 
         <div className="w-full max-w-md justify-self-center relative z-10">
-          <div className="bg-white/8 backdrop-blur-2xl rounded-[32px] p-6 sm:p-8 shadow-[0_30px_100px_rgba(15,23,42,0.85)] border border-cyan-300/10 space-y-6">
-            <div className="text-center space-y-3">
+          <div className="bg-slate-900 rounded-2xl p-6 sm:p-8 border border-slate-700 space-y-6">
+            <div className="text-left space-y-3">
               <div className="flex justify-center">
                 <img
                   src={logoUrl}
@@ -174,10 +164,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 />
               </div>
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-400/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.25em] text-cyan-100">
-                  KELAS DIGITAL
+                <div className="text-sm font-semibold text-cyan-300">
+                  SMP Negeri 18 Padang, Tahun Ajaran 2026/2027
                 </div>
-                <h1 className="mt-3 text-2xl sm:text-3xl font-black text-white tracking-tight">PRESENSI DIGITAL KELAS 8.G</h1>
+                <h1 className="mt-2 text-2xl sm:text-3xl font-bold text-white tracking-tight">Presensi Digital Kelas 8.G</h1>
               </div>
               <p className="text-sm text-slate-300 font-medium">
                 SMP NEGERI 18 PADANG
@@ -199,7 +189,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 type="button"
                 onClick={handleSupabaseGoogleLogin}
                 disabled={loading}
-                className="w-full bg-gradient-to-r from-emerald-400 via-cyan-500 to-sky-600 hover:brightness-110 active:scale-[0.99] disabled:opacity-50 text-white font-bold py-3.5 rounded-2xl text-sm transition shadow-[0_18px_35px_rgba(14,165,233,0.35)] flex items-center justify-center gap-2"
+                className="w-full bg-cyan-600 hover:bg-cyan-500 active:scale-[0.99] disabled:opacity-50 text-white font-semibold py-3 rounded-lg text-sm transition flex items-center justify-center gap-2"
               >
                 <Chrome className="w-4 h-4 text-white" />
                 <span>{visitorLabel}</span>
@@ -210,17 +200,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   <div className="w-full border-t border-white/10" />
                 </div>
                 <div className="relative flex justify-center">
-                  <span className="bg-slate-900/80 px-3 text-[10px] font-bold uppercase tracking-[0.28em] text-slate-400">Atau</span>
+                  <span className="bg-slate-900 px-3 text-xs font-medium text-slate-400">Atau</span>
                 </div>
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-4 pt-1">
                 <div className="text-left">
-                  <div className="text-[10px] font-bold uppercase tracking-[0.24em] text-cyan-200 mb-2">{adminLabel}</div>
+                  <div className="text-sm font-semibold text-cyan-200 mb-2">{adminLabel}</div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-200 uppercase tracking-[0.2em] mb-2">
+                  <label className="block text-xs font-semibold text-slate-200 mb-2">
                     Username
                   </label>
                   <div className="relative">
@@ -230,7 +220,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder="Masukkan username"
-                      className="w-full bg-slate-950/30 border border-white/10 rounded-2xl px-3.5 py-3 pl-11 text-sm focus:ring-2 focus:ring-cyan-400/50 outline-none font-medium text-white placeholder:text-slate-400"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-3 pl-11 text-sm focus:ring-2 focus:ring-cyan-400/50 outline-none font-medium text-white placeholder:text-slate-400"
                       required
                     />
                     <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
@@ -238,7 +228,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-200 uppercase tracking-[0.2em] mb-2">
+                  <label className="block text-xs font-semibold text-slate-200 mb-2">
                     Password
                   </label>
                   <div className="relative">
@@ -248,7 +238,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Masukkan password"
-                      className="w-full bg-slate-950/30 border border-white/10 rounded-2xl px-3.5 py-3 pl-11 text-sm focus:ring-2 focus:ring-cyan-400/50 outline-none font-medium text-white placeholder:text-slate-400"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-3 pl-11 text-sm focus:ring-2 focus:ring-cyan-400/50 outline-none font-medium text-white placeholder:text-slate-400"
                       required
                     />
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
@@ -259,14 +249,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   id="btnLoginSubmit"
                   type="submit"
                   disabled={loading}
-                  className="w-full bg-gradient-to-r from-cyan-400 via-blue-500 to-indigo-600 hover:brightness-110 active:scale-[0.99] disabled:opacity-50 text-white font-bold py-3 rounded-2xl text-sm transition shadow-[0_18px_35px_rgba(37,99,235,0.45)] flex items-center justify-center gap-2"
+                  className="w-full bg-blue-600 hover:bg-blue-500 active:scale-[0.99] disabled:opacity-50 text-white font-semibold py-3 rounded-lg text-sm transition flex items-center justify-center gap-2"
                 >
                   {loading ? (
                     <span>Memproses Masuk...</span>
                   ) : (
                     <>
                       <span>{adminLabel}</span>
-                      <ArrowRight className="w-4 h-4" />
                     </>
                   )}
                 </button>
@@ -274,8 +263,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
             </div>
           </div>
 
-          <div className="text-center mt-6 text-xs text-slate-400 font-medium tracking-[0.22em] uppercase">
-            KELAS DIGITAL • PRESENSI DIGITAL KELAS 8.G • SMP NEGERI 18 PADANG • 2026/2027
+          <div className="text-center mt-6 text-xs text-slate-500">
+            Sistem presensi kelas 8.G, SMP Negeri 18 Padang.
           </div>
         </div>
       </div>
