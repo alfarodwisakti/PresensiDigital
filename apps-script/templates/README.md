@@ -29,6 +29,12 @@ Sheet `Presensi Mapel` akan dibuat otomatis ketika konfirmasi presensi per mata 
 
 Presensi harian hanya memiliki satu catatan per siswa. Status **Hadir** yang dicatat setelah pukul 08.00 otomatis menjadi **Terlambat**. Setelah pukul 14.15 WIB pada Senin–Jumat, siswa yang belum tercatat akan diberi status **Alpa** otomatis. Jika siswa tersebut hadir kemudian, scan akan memperbarui catatan Alpa otomatis menjadi **Terlambat**. Pemicu Apps Script berjalan sekitar pukul 14.16–14.46; saat dashboard memuat rekap setelah pukul 14.15, penandaan Alpa juga langsung dijalankan. Untuk libur mendadak, admin dapat mengelola tanggal di menu **Aturan Kehadiran > Libur Manual**. Jika Alpa otomatis sudah terlanjur dibuat untuk tanggal itu, penyimpanan tanggal libur akan menghapus catatan Alpa otomatis tersebut.
 
+## Fondasi Presensi Daring
+
+Menu **Presensi Daring** dapat membuat tautan sesi acak yang kedaluwarsa dalam 2 jam dan dapat ditutup oleh guru pembuatnya. Apps Script menyimpan hash token, bukan token tautan mentah. Untuk mengaktifkan fondasi ini, salin perubahan terbaru dari `PresensiDigital.gs` ke Apps Script lalu deploy **New version**.
+
+Tautan sesi saat ini hanya fondasi: halaman siswa memvalidasi masa aktif tautan, tetapi pencocokan wajah, pengumpulan tanggal lahir, pendaftaran wajah, dan pencatatan hadir tetap dinonaktifkan. Jangan menganggap tautan aktif sebagai bukti kehadiran. Pencocokan otomatis memerlukan server sekolah yang di-host sendiri, penyimpanan biometrik yang dilindungi, persetujuan yang sesuai, prosedur penghapusan data, serta pengujian anti-penipuan sebelum diaktifkan.
+
 ## Supabase Realtime
 
 Kartu jumlah siswa, persentase hadir, dan status **LIVE** pada halaman login memakai data Google Sheets yang sebenarnya. Perubahan data dikirim ke browser melalui Supabase Realtime Broadcast; tidak ada polling berkala.

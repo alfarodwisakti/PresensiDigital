@@ -70,6 +70,12 @@ export interface ApiResponse<T = any> {
   success: boolean;
   message?: string;
   data?: T;
+  attendanceSession?: {
+    token?: string;
+    kelas: string;
+    expiresAt: number;
+    active: boolean;
+  };
   nama?: string;
   status?: StatusPresensi;
   username?: string;

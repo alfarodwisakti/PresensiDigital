@@ -17,6 +17,25 @@ export function resetApiUrl(): void {
   localStorage.setItem("presensi_api_url", DEFAULT_API_URL);
 }
 
+export interface OnlineAttendanceSession {
+  token?: string;
+  kelas: string;
+  expiresAt: number;
+  active: boolean;
+}
+
+export async function createOnlineAttendanceSession(kelas: string): Promise<ApiResponse<OnlineAttendanceSession>> {
+  return callAPI("buatSesiPresensiDaring", { kelas });
+}
+
+export async function closeOnlineAttendanceSession(token: string): Promise<ApiResponse> {
+  return callAPI("tutupSesiPresensiDaring", { sessionToken: token });
+}
+
+export async function getOnlineAttendanceSession(token: string): Promise<ApiResponse<OnlineAttendanceSession>> {
+  return callAPI("getSesiPresensiDaring", { sessionToken: token });
+}
+
 // Session Storage
 export function saveSession(user: UserSession): void {
   localStorage.setItem("presensi_user", JSON.stringify(user));

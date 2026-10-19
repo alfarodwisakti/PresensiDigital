@@ -14,6 +14,8 @@ import { RandomCallView } from './components/RandomCallView';
 import { SettingsView } from './components/SettingsView';
 import { RulesView } from './components/RulesView';
 import { LoginView } from './components/LoginView';
+import { PresensiDaringView } from './components/PresensiDaringView';
+import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
 import { getSession, clearSession, saveSession } from './services/api';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
@@ -59,6 +61,7 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isReady, setIsReady] = useState(false);
+  const attendanceToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
 
   useEffect(() => {
     const savedUser = getSession();
@@ -142,6 +145,10 @@ export default function App() {
     );
   }
 
+  if (attendanceToken !== null) {
+    return <PresensiDaringSiswaView token={attendanceToken} />;
+  }
+
   // If not logged in, show login page
   if (!user) {
     return <LoginView onLoginSuccess={handleLoginSuccess} />;
@@ -178,6 +185,7 @@ export default function App() {
                 <PresensiView />
               </PresensiErrorBoundary>
             )}
+            {currentTab === 'presensi-daring' && <PresensiDaringView />}
             {currentTab === 'presensi-mapel' && <PresensiMapelView guruNama={user?.nama || user?.username || 'Guru'} />}
             {currentTab === 'rekap' && <RekapView userRole={user?.role} />}
             {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}

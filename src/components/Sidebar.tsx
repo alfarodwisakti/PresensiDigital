@@ -11,11 +11,12 @@ import {
   X,
   BellRing,
   ClipboardCheck,
-  BookOpen
+  BookOpen,
+  Link2
 } from 'lucide-react';
 import { UserSession } from '../types';
 
-export type NavTab = 'dashboard' | 'presensi' | 'presensi-mapel' | 'rekap' | 'siswa' | 'random-call' | 'rules' | 'settings';
+export type NavTab = 'dashboard' | 'presensi' | 'presensi-daring' | 'presensi-mapel' | 'rekap' | 'siswa' | 'random-call' | 'rules' | 'settings';
 
 interface SidebarProps {
   currentTab: NavTab;
@@ -37,6 +38,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = [
     { id: 'dashboard' as NavTab, label: 'Dashboard', icon: LayoutDashboard, desc: 'Ringkasan harian' },
     { id: 'presensi' as NavTab, label: 'Presensi', icon: QrCode, desc: 'Scan QR & manual' },
+    { id: 'presensi-daring' as NavTab, label: 'Presensi Daring', icon: Link2, desc: 'Tautan sesi kelas' },
     { id: 'presensi-mapel' as NavTab, label: 'Presensi Mapel', icon: ClipboardCheck, desc: 'Observasi guru per mapel' },
     { id: 'rekap' as NavTab, label: 'Rekap & Laporan', icon: BarChart3, desc: 'Grafik & export Excel' },
     { id: 'rules' as NavTab, label: 'Aturan Kehadiran', icon: BookOpen, desc: 'Panduan pencatatan presensi' },

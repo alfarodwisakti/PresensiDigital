@@ -8,6 +8,8 @@ const DEFAULT_KELAS = "8.G";
 const ATTENDANCE_TIME_ZONE = "Asia/Jakarta";
 const LATE_AFTER = "08:00:00";
 const ALPA_AFTER = "14:15:00";
+const ONLINE_ATTENDANCE_SESSION_PREFIX = "PRESENSI_DARING_SESSION_";
+const ONLINE_ATTENDANCE_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 // --- KONFIGURASI WHATSAPP GATEWAY ---
 // CATATAN DEPLOY: Web App Apps Script menjalankan SALINAN kode pada saat
@@ -336,6 +338,47 @@ function getAdminSession(token) {
   }
 }
 
+function hashOnlineAttendanceToken(token) {
+  if (!/^pds_[a-f0-9]{64}$/i.test(asText(token))) return "";
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token);
+  return digest.map(function (byte) {
+    return ("0" + ((byte + 256) % 256).toString(16)).slice(-2);
+  }).join("");
+}
+
+function getOnlineAttendanceSession(token) {
+  const cleanToken = asText(token);
+  if (!/^pds_[a-f0-9]{64}$/i.test(cleanToken)) return null;
+
+  const key = ONLINE_ATTENDANCE_SESSION_PREFIX + hashOnlineAttendanceToken(cleanToken);
+  const raw = PropertiesService.getScriptProperties().getProperty(key);
+  if (!raw) return null;
+  try {
+    const session = JSON.parse(raw);
+    if (session.closed || session.expiresAt <= Date.now()) return null;
+    return session;
+  } catch (error) {
+    return null;
+  }
+}
+
+function removeExpiredOnlineAttendanceSessions() {
+  const properties = PropertiesService.getScriptProperties();
+  const allProperties = properties.getProperties();
+  let activeCount = 0;
+  Object.keys(allProperties).forEach(function (key) {
+    if (key.indexOf(ONLINE_ATTENDANCE_SESSION_PREFIX) !== 0) return;
+    try {
+      const session = JSON.parse(allProperties[key]);
+      if (!session || session.closed || session.expiresAt <= Date.now()) properties.deleteProperty(key);
+      else activeCount++;
+    } catch (error) {
+      properties.deleteProperty(key);
+    }
+  });
+  return activeCount;
+}
+
 function removeAutomaticAlpaForHolidays(dates) {
   if (dates.length === 0) return 0;
   const sheet = getSpreadsheet().getSheetByName(SHEET_PRESENSI);
@@ -597,6 +640,93 @@ function doPost(e) {
           role: matched.role, 
           token: token
         });
+      }
+
+      case "buatSesiPresensiDaring": {
+        const adminSession = getAdminSession(body.token);
+        if (!adminSession) {
+          return outputJson({ success: false, message: "Sesi admin tidak valid atau telah berakhir. Silakan login ulang." });
+        }
+        const lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        let sessionToken;
+        let expiresAt;
+        let kelas;
+        try {
+          if (removeExpiredOnlineAttendanceSessions() >= 40) {
+            return outputJson({ success: false, message: "Terlalu banyak sesi aktif. Tutup sesi yang tidak digunakan, lalu coba lagi." });
+          }
+          sessionToken = "pds_" + Utilities.getUuid().replace(/-/g, "") + Utilities.getUuid().replace(/-/g, "");
+          expiresAt = Date.now() + ONLINE_ATTENDANCE_SESSION_TTL_MS;
+          kelas = asText(body.kelas) || DEFAULT_KELAS;
+          const session = {
+            kelas: kelas,
+            createdBy: asText(adminSession.username),
+            createdAt: Date.now(),
+            expiresAt: expiresAt,
+            closed: false
+          };
+          PropertiesService.getScriptProperties().setProperty(
+            ONLINE_ATTENDANCE_SESSION_PREFIX + hashOnlineAttendanceToken(sessionToken),
+            JSON.stringify(session)
+          );
+        } finally {
+          lock.releaseLock();
+        }
+        return outputJson({
+          success: true,
+          attendanceSession: {
+            token: sessionToken,
+            kelas: kelas,
+            expiresAt: expiresAt,
+            active: true
+          }
+        });
+      }
+
+      case "getSesiPresensiDaring": {
+        const session = getOnlineAttendanceSession(body.sessionToken);
+        if (!session) {
+          return outputJson({ success: false, message: "Tautan sesi tidak valid atau sudah kedaluwarsa." });
+        }
+        return outputJson({
+          success: true,
+          attendanceSession: {
+            kelas: session.kelas,
+            expiresAt: session.expiresAt,
+            active: true
+          }
+        });
+      }
+
+      case "tutupSesiPresensiDaring": {
+        const adminSession = getAdminSession(body.token);
+        if (!adminSession) {
+          return outputJson({ success: false, message: "Sesi admin tidak valid atau telah berakhir. Silakan login ulang." });
+        }
+        const sessionToken = asText(body.sessionToken);
+        const tokenHash = hashOnlineAttendanceToken(sessionToken);
+        if (!tokenHash) {
+          return outputJson({ success: false, message: "Sesi tidak ditemukan atau sudah berakhir." });
+        }
+        const key = ONLINE_ATTENDANCE_SESSION_PREFIX + tokenHash;
+        const properties = PropertiesService.getScriptProperties();
+        const raw = properties.getProperty(key);
+        if (!raw) {
+          return outputJson({ success: false, message: "Sesi tidak ditemukan atau sudah berakhir." });
+        }
+        let session;
+        try {
+          session = JSON.parse(raw);
+        } catch (error) {
+          properties.deleteProperty(key);
+          return outputJson({ success: false, message: "Data sesi tidak valid." });
+        }
+        if (session.createdBy !== asText(adminSession.username)) {
+          return outputJson({ success: false, message: "Hanya guru pembuat sesi yang dapat menutupnya." });
+        }
+        properties.deleteProperty(key);
+        return outputJson({ success: true, message: "Sesi presensi daring berhasil ditutup." });
       }
 
       case "getSchoolHolidays": {
