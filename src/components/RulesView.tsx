@@ -130,14 +130,18 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
   return (
   <div className="mx-auto max-w-5xl space-y-6">
     <header>
-      <h1 className="text-2xl font-bold text-slate-800">Aturan Kehadiran</h1>
-      <p className="mt-1 text-sm text-slate-500">
+      <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-300/10 px-3 py-1 text-xs font-semibold text-cyan-100">
+        <BookOpen className="h-3.5 w-3.5" />
+        Panduan sistem presensi
+      </div>
+      <h1 className="mt-3 text-2xl font-bold text-white">Aturan Kehadiran</h1>
+      <p className="mt-1 text-sm text-slate-400">
         Ringkasan cara pencatatan, status, validasi, dan rekap presensi kelas {DEFAULT_KELAS}.
       </p>
     </header>
 
-    <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+    <div className="flex items-start gap-3 rounded-2xl border border-amber-300/20 bg-amber-300/10 p-4 text-sm text-amber-100">
+      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
       <p>
         <span className="font-bold">Jadwal otomatis:</span> batas waktu memakai WIB. Otomatisasi Alpa berlaku
         Senin–Jumat; pemicu Apps Script berjalan sekitar pukul 14.16–14.46. Admin dapat memasukkan tanggal libur
@@ -146,14 +150,14 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
       </p>
     </div>
 
-    <section className="rounded-xl border border-slate-200 bg-white p-5">
+    <section className="rounded-2xl border border-cyan-300/20 bg-slate-900/80 p-5 shadow-lg shadow-slate-950/20">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 text-slate-800">
-            <CalendarPlus className="h-5 w-5 text-cyan-600" />
+          <div className="flex items-center gap-2 text-slate-100">
+            <CalendarPlus className="h-5 w-5 text-cyan-300" />
             <h2 className="text-base font-bold">Libur Manual</h2>
           </div>
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
             Tanggal libur mendadak dapat ditambahkan kapan saja. Setelah disimpan, catatan Alpa yang dibuat otomatis
             untuk tanggal tersebut juga dihapus.
           </p>
@@ -162,7 +166,7 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
           type="button"
           onClick={() => void loadHolidays()}
           disabled={loadingHolidays || savingHolidays}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/5 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loadingHolidays ? 'animate-spin' : ''}`} />
           Muat ulang
@@ -179,12 +183,12 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
               required
               value={newHolidayDate}
               onChange={(event) => setNewHolidayDate(event.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-800"
+              className="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2.5 text-sm text-slate-100 scheme-dark"
             />
             <button
               type="submit"
               disabled={!newHolidayDate || holidayDates.includes(newHolidayDate) || loadingHolidays || savingHolidays}
-              className="rounded-lg border border-cyan-700 bg-cyan-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-cyan-800 disabled:opacity-50"
+              className="rounded-xl border border-cyan-300/20 bg-cyan-300/10 px-4 py-2.5 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-300/20 disabled:opacity-50"
             >
               Tambahkan tanggal
             </button>
@@ -194,14 +198,14 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
             {loadingHolidays ? (
               <p className="text-sm text-slate-400">Memuat daftar libur dari server...</p>
             ) : holidayDates.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-300 px-4 py-5 text-center text-sm text-slate-500">
+              <p className="rounded-xl border border-dashed border-white/10 px-4 py-5 text-center text-sm text-slate-400">
                 Belum ada tanggal libur manual.
               </p>
             ) : (
               <ul className="grid gap-2 sm:grid-cols-2">
                 {holidayDates.map((date) => (
-                  <li key={date} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-                    <span className="text-sm font-medium text-slate-700">
+                  <li key={date} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/40 px-3 py-2.5">
+                    <span className="text-sm font-medium text-slate-200">
                       {new Date(`${date}T12:00:00`).toLocaleDateString('id-ID', {
                         weekday: 'long',
                         day: 'numeric',
@@ -216,7 +220,7 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
                         setHolidayMessage(null);
                       }}
                       aria-label={`Hapus libur ${date}`}
-                      className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                      className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-400/10 hover:text-rose-300"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -230,7 +234,7 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
             type="button"
             onClick={() => void saveHolidays()}
             disabled={loadingHolidays || savingHolidays}
-            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50"
+            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-blue-950/20 transition hover:brightness-110 disabled:opacity-50"
           >
             <Save className="h-4 w-4" />
             {savingHolidays ? 'Menyimpan...' : 'Simpan tanggal libur'}
@@ -239,13 +243,13 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
       ) : (
         <div className="mt-4 space-y-2">
           {loadingHolidays ? (
-            <p className="text-sm text-slate-500">Memuat daftar libur dari server...</p>
+            <p className="text-sm text-slate-400">Memuat daftar libur dari server...</p>
           ) : holidayDates.length === 0 ? (
-            <p className="text-sm text-slate-500">Belum ada tanggal libur manual yang didaftarkan.</p>
+            <p className="text-sm text-slate-400">Belum ada tanggal libur manual yang didaftarkan.</p>
           ) : (
             <ul className="grid gap-2 sm:grid-cols-2">
               {holidayDates.map((date) => (
-                <li key={date} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+                <li key={date} className="rounded-xl border border-white/10 bg-slate-950/40 px-3 py-2.5 text-sm text-slate-200">
                   {new Date(`${date}T12:00:00`).toLocaleDateString('id-ID', {
                     weekday: 'long',
                     day: 'numeric',
@@ -265,8 +269,8 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
           role={holidayMessage.isError ? 'alert' : 'status'}
           className={`mt-3 rounded-xl border px-3 py-2.5 text-sm ${
             holidayMessage.isError
-              ? 'border-rose-200 bg-rose-50 text-rose-800'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              ? 'border-rose-300/20 bg-rose-300/10 text-rose-200'
+              : 'border-emerald-300/20 bg-emerald-300/10 text-emerald-200'
           }`}
         >
           {holidayMessage.text}
@@ -276,17 +280,17 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
 
     <div className="grid gap-4 md:grid-cols-2">
       {ruleSections.map(({ title, icon: Icon, points }) => (
-        <section key={title} className="rounded-xl border border-slate-200 bg-white p-5">
+        <section key={title} className="rounded-2xl border border-white/10 bg-slate-900/75 p-5 shadow-lg shadow-slate-950/20">
           <div className="mb-3 flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-300/20 bg-cyan-300/10 text-cyan-200">
               <Icon className="h-5 w-5" />
             </span>
-            <h2 className="text-sm font-bold text-slate-800">{title}</h2>
+            <h2 className="text-sm font-bold text-slate-100">{title}</h2>
           </div>
-          <ul className="space-y-2.5 text-sm leading-relaxed text-slate-600">
+          <ul className="space-y-2.5 text-sm leading-relaxed text-slate-300">
             {points.map((point) => (
               <li key={point} className="flex gap-2.5">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-600" />
+                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300" />
                 <span>{point}</span>
               </li>
             ))}

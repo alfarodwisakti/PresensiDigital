@@ -148,7 +148,7 @@ export default function App() {
   }
 
   return (
-    <div className="digital-app-shell text-slate-800">
+    <div className="digital-app-shell text-slate-100">
       <div className="digital-grid" />
       <div className="digital-noise" />
 
@@ -165,10 +165,10 @@ export default function App() {
         <main className="relative flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto max-h-screen z-10">
           <div className="mx-auto max-w-7xl">
             <div className="digital-topbar">
-              <div className="digital-topbar-badge">SMP Negeri 18 Padang</div>
+              <div className="digital-topbar-badge">Digital Class</div>
               <div className="digital-topbar-info">
                 <span className="digital-topbar-dot" />
-                <span>Kelas 8.G · Sistem presensi</span>
+                <span>Kelas 8.G • Sistem Presensi</span>
               </div>
             </div>
 

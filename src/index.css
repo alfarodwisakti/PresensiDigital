@@ -1,23 +1,27 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 @import "tailwindcss";
 
 :root {
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #1e293b;
-  background: #f1f5f9;
+  font-family: 'Inter', sans-serif;
+  color: #e2e8f0;
+  background:
+    radial-gradient(circle at top left, rgba(34, 211, 238, 0.18), transparent 24%),
+    radial-gradient(circle at bottom right, rgba(168, 85, 247, 0.16), transparent 22%),
+    linear-gradient(145deg, #020817 0%, #0b1120 35%, #111827 100%);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   --bg-deep: #020817;
-  --bg-panel: #0f172a;
-  --bg-panel-strong: #0f172a;
-  --line-soft: #e2e8f0;
+  --bg-panel: rgba(15, 23, 42, 0.7);
+  --bg-panel-strong: rgba(15, 23, 42, 0.9);
+  --line-soft: rgba(148, 163, 184, 0.16);
   --cyan: #67e8f9;
   --blue: #60a5fa;
   --violet: #a78bfa;
   --pink: #f9a8d4;
-  --text: #1e293b;
-  --muted: #475569;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
   --success: #34d399;
 }
 
@@ -33,7 +37,10 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #f1f5f9;
+  background:
+    radial-gradient(circle at top left, rgba(34, 211, 238, 0.18), transparent 24%),
+    radial-gradient(circle at bottom right, rgba(168, 85, 247, 0.16), transparent 22%),
+    linear-gradient(145deg, #020817 0%, #0f172a 35%, #111827 100%);
   color: var(--text);
 }
 
@@ -48,18 +55,13 @@ button {
   cursor: pointer;
 }
 
-:focus-visible {
-  outline: 2px solid #22d3ee;
-  outline-offset: 2px;
-}
-
 #root {
   min-height: 100vh;
 }
 
 ::selection {
   background: rgba(103, 232, 249, 0.35);
-  color: #0f172a;
+  color: white;
 }
 
 ::-webkit-scrollbar {
@@ -68,28 +70,45 @@ button {
 }
 
 ::-webkit-scrollbar-track {
-  background: #e2e8f0;
+  background: rgba(15, 23, 42, 0.35);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #94a3b8;
-  border: 2px solid #e2e8f0;
+  background: linear-gradient(180deg, rgba(103, 232, 249, 0.7), rgba(96, 165, 250, 0.8));
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #64748b;
+  background: linear-gradient(180deg, rgba(103, 232, 249, 0.95), rgba(99, 102, 241, 0.9));
 }
 
 .digital-app-shell {
   position: relative;
   min-height: 100vh;
-  background: #f1f5f9;
+  background:
+    radial-gradient(circle at top left, rgba(59, 130, 246, 0.16), transparent 20%),
+    radial-gradient(circle at bottom right, rgba(168, 85, 247, 0.14), transparent 18%),
+    linear-gradient(145deg, #020817 0%, #0f172a 28%, #111827 100%);
 }
 
-.digital-grid,
+.digital-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(circle at center, black 55%, transparent 100%);
+  pointer-events: none;
+}
+
 .digital-noise {
-  display: none;
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 10px 10px;
+  opacity: 0.2;
+  pointer-events: none;
 }
 
 .digital-topbar {
@@ -98,45 +117,64 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.8rem 1rem;
-  margin-bottom: 1.25rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 0.65rem;
-  background: #fff;
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 1.25rem;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 0.72));
+  box-shadow: 0 18px 50px rgba(2, 6, 23, 0.38);
+  backdrop-filter: blur(18px);
 }
 
 .digital-topbar-badge {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  color: #0f172a;
-  font-size: 0.8rem;
-  font-weight: 700;
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(103, 232, 249, 0.12);
+  border: 1px solid rgba(103, 232, 249, 0.28);
+  color: #a5f3fc;
+  font-size: 0.63rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  font-weight: 800;
 }
 
 .digital-topbar-info {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
-  font-size: 0.75rem;
-  color: #475569;
+  gap: 0.75rem;
+  font-size: 0.72rem;
+  color: var(--muted);
 }
 
 .digital-topbar-dot {
   display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 0.6rem;
+  height: 0.6rem;
   border-radius: 999px;
-  background: #22d3ee;
+  background: linear-gradient(135deg, #34d399, #22d3ee);
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.9);
+}
+
+@keyframes floatSoft {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-8px); }
+}
+
+.animate-float-soft {
+  animation: floatSoft 5s ease-in-out infinite;
 }
 
 @keyframes scanPopIn {
-  0% { transform: scale(0.85); opacity: 0; }
+  0% { transform: scale(0.35); opacity: 0; }
+  60% { transform: scale(1.08); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
 
 .animate-scan-pop {
-  animation: scanPopIn 0.18s ease-out forwards;
+  animation: scanPopIn 0.22s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
 
 @keyframes scanRingPulse {
@@ -158,15 +196,4 @@ button {
 
 .animate-scan-shake {
   animation: scanShakeX 0.3s ease-in-out;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
 }
