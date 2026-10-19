@@ -325,17 +325,22 @@ function isValidSchoolHolidayDate(value) {
   return !isNaN(parsed.getTime()) && parsed.toISOString().substring(0, 10) === value;
 }
 
-function getAdminSession(token) {
+function getAuthenticatedSession(token) {
   if (!/^gas_[a-f0-9-]{36}$/i.test(asText(token))) return null;
   const session = PropertiesService.getScriptProperties().getProperty("PRESENSI_SESSION_" + token);
   if (!session) return null;
   try {
     const parsed = JSON.parse(session);
-    if (parsed.expiresAt <= Date.now() || asText(parsed.role).toLowerCase() !== "admin") return null;
+    if (parsed.expiresAt <= Date.now()) return null;
     return parsed;
   } catch (error) {
     return null;
   }
+}
+
+function getAdminSession(token) {
+  const session = getAuthenticatedSession(token);
+  return session && asText(session.role).toLowerCase() === "admin" ? session : null;
 }
 
 function hashOnlineAttendanceToken(token) {
@@ -643,9 +648,9 @@ function doPost(e) {
       }
 
       case "buatSesiPresensiDaring": {
-        const adminSession = getAdminSession(body.token);
-        if (!adminSession) {
-          return outputJson({ success: false, message: "Sesi admin tidak valid atau telah berakhir. Silakan login ulang." });
+        const userSession = getAuthenticatedSession(body.token);
+        if (!userSession) {
+          return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
         }
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
@@ -661,7 +666,7 @@ function doPost(e) {
           kelas = asText(body.kelas) || DEFAULT_KELAS;
           const session = {
             kelas: kelas,
-            createdBy: asText(adminSession.username),
+            createdBy: asText(userSession.username),
             createdAt: Date.now(),
             expiresAt: expiresAt,
             closed: false
@@ -700,9 +705,9 @@ function doPost(e) {
       }
 
       case "tutupSesiPresensiDaring": {
-        const adminSession = getAdminSession(body.token);
-        if (!adminSession) {
-          return outputJson({ success: false, message: "Sesi admin tidak valid atau telah berakhir. Silakan login ulang." });
+        const userSession = getAuthenticatedSession(body.token);
+        if (!userSession) {
+          return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
         }
         const sessionToken = asText(body.sessionToken);
         const tokenHash = hashOnlineAttendanceToken(sessionToken);
@@ -722,8 +727,8 @@ function doPost(e) {
           properties.deleteProperty(key);
           return outputJson({ success: false, message: "Data sesi tidak valid." });
         }
-        if (session.createdBy !== asText(adminSession.username)) {
-          return outputJson({ success: false, message: "Hanya guru pembuat sesi yang dapat menutupnya." });
+        if (session.createdBy !== asText(userSession.username)) {
+          return outputJson({ success: false, message: "Hanya pembuat sesi yang dapat menutupnya." });
         }
         properties.deleteProperty(key);
         return outputJson({ success: true, message: "Sesi presensi daring berhasil ditutup." });

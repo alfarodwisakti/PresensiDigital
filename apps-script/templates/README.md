@@ -31,7 +31,7 @@ Presensi harian hanya memiliki satu catatan per siswa. Status **Hadir** yang dic
 
 ## Fondasi Presensi Daring
 
-Menu **Presensi Daring** dapat membuat tautan sesi acak yang kedaluwarsa dalam 2 jam dan dapat ditutup oleh guru pembuatnya. Apps Script menyimpan hash token, bukan token tautan mentah. Untuk mengaktifkan fondasi ini, salin perubahan terbaru dari `PresensiDigital.gs` ke Apps Script lalu deploy **New version**.
+Menu **Presensi Daring** dapat digunakan oleh semua role yang berhasil login untuk membuat tautan sesi acak yang kedaluwarsa dalam 2 jam. Sesi hanya dapat ditutup oleh akun pembuatnya. Apps Script menyimpan hash token, bukan token tautan mentah. Untuk mengaktifkan fondasi ini, salin perubahan terbaru dari `PresensiDigital.gs` ke Apps Script lalu deploy **New version**.
 
 Tautan sesi saat ini hanya fondasi: halaman siswa memvalidasi masa aktif tautan, tetapi pencocokan wajah, pengumpulan tanggal lahir, pendaftaran wajah, dan pencatatan hadir tetap dinonaktifkan. Jangan menganggap tautan aktif sebagai bukti kehadiran. Pencocokan otomatis memerlukan server sekolah yang di-host sendiri, penyimpanan biometrik yang dilindungi, persetujuan yang sesuai, prosedur penghapusan data, serta pengujian anti-penipuan sebelum diaktifkan.
 
