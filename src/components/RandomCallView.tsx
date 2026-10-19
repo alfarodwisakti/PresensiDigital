@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BellRing, Dice5, RefreshCw, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Dice5, RefreshCw, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { Siswa } from '../types';
 
 const SOUND_ENABLED_KEY = 'presensi_random_call_sound';
+const WHEEL_COLORS = ['#7c3aed', '#db2777', '#2563eb', '#0891b2', '#ea580c', '#16a34a', '#9333ea', '#e11d48'];
+const WHEEL_LABEL_LIMIT = 12;
+const WHEEL_SPIN_DURATION_MS = 4800;
 
 export const RandomCallView: React.FC = () => {
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
@@ -16,6 +19,12 @@ export const RandomCallView: React.FC = () => {
   });
 
   const previousSelectedRef = useRef<string | null>(null);
+  const spinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [wheelRotation, setWheelRotation] = useState(0);
+
+  useEffect(() => () => {
+    if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+  }, []);
 
   const activePool = useMemo(() => {
     if (!selected) return siswaList;
@@ -114,8 +123,16 @@ export const RandomCallView: React.FC = () => {
     const sourcePool = activePool.length > 0 ? activePool : siswaList;
     const randomIndex = Math.floor(Math.random() * sourcePool.length);
     const nextSelected = sourcePool[randomIndex];
+    const studentIndex = siswaList.findIndex((student) => student.nomorQr === nextSelected.nomorQr);
+    const sliceSize = 360 / siswaList.length;
+    const selectedSliceCenter = studentIndex * sliceSize + sliceSize / 2;
+    const currentRotation = wheelRotation % 360;
+    const alignmentRotation = (360 - selectedSliceCenter - currentRotation + 360) % 360;
+    const nextRotation = wheelRotation + 360 * 6 + alignmentRotation;
 
-    setTimeout(() => {
+    setWheelRotation(nextRotation);
+    if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    spinTimeoutRef.current = setTimeout(() => {
       setSelected(nextSelected);
       previousSelectedRef.current = nextSelected.nomorQr;
       setIsCalling(false);
@@ -124,13 +141,33 @@ export const RandomCallView: React.FC = () => {
       // (dari render sebelum klik ini), makanya suara sebelumnya selalu
       // telat 1 putaran / hening di klik pertama.
       playCallSound(nextSelected);
-    }, 1200);
+      spinTimeoutRef.current = null;
+    }, WHEEL_SPIN_DURATION_MS);
   };
 
   const resetPick = () => {
+    if (spinTimeoutRef.current) {
+      clearTimeout(spinTimeoutRef.current);
+      spinTimeoutRef.current = null;
+    }
+    setIsCalling(false);
     setSelected(null);
     previousSelectedRef.current = null;
   };
+
+  const wheelGradient = siswaList.length > 0
+    ? `conic-gradient(${siswaList.map((_, index) => {
+      const start = (index / siswaList.length) * 100;
+      const end = ((index + 1) / siswaList.length) * 100;
+      return `${WHEEL_COLORS[index % WHEEL_COLORS.length]} ${start}% ${end}%`;
+    }).join(', ')})`
+    : 'conic-gradient(#7c3aed 0% 100%)';
+  const wheelLabels = siswaList.length <= WHEEL_LABEL_LIMIT
+    ? siswaList.map((student, index) => ({ student, index }))
+    : Array.from({ length: WHEEL_LABEL_LIMIT }, (_, labelIndex) => {
+      const index = Math.floor((labelIndex * siswaList.length) / WHEEL_LABEL_LIMIT);
+      return { student: siswaList[index], index };
+    });
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
@@ -171,7 +208,8 @@ export const RandomCallView: React.FC = () => {
             <button
               type="button"
               onClick={loadSiswa}
-              className="inline-flex items-center gap-2 rounded-xl bg-white text-fuchsia-700 hover:bg-fuchsia-50 px-4 py-2.5 text-sm font-bold shadow-lg active:scale-98 transition"
+              disabled={isCalling}
+              className="inline-flex items-center gap-2 rounded-xl bg-white text-fuchsia-700 hover:bg-fuchsia-50 disabled:cursor-not-allowed disabled:opacity-50 px-4 py-2.5 text-sm font-bold shadow-lg active:scale-98 transition"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               Muat Ulang
@@ -189,39 +227,64 @@ export const RandomCallView: React.FC = () => {
             </span>
           </div>
 
-          <div className="relative flex items-center justify-center min-h-[360px] rounded-3xl bg-slate-100 border border-slate-200 overflow-hidden">
-            <div
-              className={[
-                'absolute inset-8 rounded-full border-[10px] border-violet-200/80',
-                isCalling ? 'animate-spin [animation-duration:1.2s]' : ''
-              ].join(' ')}
-            />
-            <div className="absolute inset-16 rounded-full border-4 border-dashed border-violet-300/80" />
-
-            <div className="relative z-10 w-full max-w-md text-center px-6 py-8">
-              <div className="mb-4 inline-flex items-center justify-center w-16 h-16 rounded-full bg-violet-100 text-violet-700 shadow-inner">
-                <BellRing className={`w-8 h-8 ${isCalling ? 'animate-bounce' : ''}`} />
+          <div className="flex min-h-[480px] flex-col items-center justify-center gap-5 rounded-3xl border border-slate-200 bg-slate-100 px-4 py-8">
+            <div className="relative w-full max-w-[390px]">
+              <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2 -translate-y-1">
+                <div className="h-0 w-0 border-x-[15px] border-t-[30px] border-x-transparent border-t-rose-600 drop-shadow-md" />
               </div>
-
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.25em] text-blue-700">
-                <span className="inline-flex h-2.5 w-2.5 rounded-full bg-blue-600" />
-                {isCalling ? 'Memanggil...' : selected ? 'Siswa Terpilih' : 'Siap Memanggil'}
+              <div
+                role="img"
+                aria-label={`Papan putar berisi ${siswaList.length} siswa${isCalling ? ', sedang berputar' : ''}`}
+                className="relative aspect-square overflow-hidden rounded-full border-[10px] border-amber-300 shadow-[0_12px_35px_rgba(15,23,42,0.3)] ring-4 ring-violet-800"
+                style={{
+                  background: wheelGradient,
+                  transform: `rotate(${wheelRotation}deg)`,
+                  transition: isCalling
+                    ? `transform ${WHEEL_SPIN_DURATION_MS}ms cubic-bezier(0.12, 0.72, 0.08, 1)`
+                    : 'none'
+                }}
+              >
+                {wheelLabels.map(({ student, index }) => {
+                  const angle = (index + 0.5) * (360 / siswaList.length);
+                  const radius = 36;
+                  const radians = ((angle - 90) * Math.PI) / 180;
+                  const left = 50 + Math.cos(radians) * radius;
+                  const top = 50 + Math.sin(radians) * radius;
+                  return (
+                    <span
+                      key={student.nomorQr}
+                      className="absolute z-10 max-w-[28%] -translate-x-1/2 -translate-y-1/2 truncate rounded-full bg-slate-950/35 px-1.5 py-0.5 text-center text-[9px] font-bold text-white drop-shadow sm:text-[10px]"
+                      style={{ left: `${left}%`, top: `${top}%` }}
+                      title={student.nama}
+                    >
+                      {student.nama.split(/\s+/)[0]}
+                    </span>
+                  );
+                })}
+                <div
+                  className="absolute left-1/2 top-1/2 z-10 flex h-[27%] w-[27%] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-4 border-amber-200 bg-white text-center shadow-[0_3px_12px_rgba(15,23,42,0.3)]"
+                  style={{ transform: `translate(-50%, -50%) rotate(${-wheelRotation}deg)` }}
+                >
+                  <span className="text-[9px] font-black uppercase tracking-widest text-violet-500">Kelas</span>
+                  <span className="text-sm font-black text-violet-800 sm:text-base">VIII.G</span>
+                  <Dice5 className={`mt-0.5 h-4 w-4 text-fuchsia-600 ${isCalling ? 'animate-pulse' : ''}`} />
+                </div>
               </div>
+            </div>
 
-              <div className="mb-4 rounded-2xl border border-yellow-200 bg-gradient-to-r from-yellow-100 via-white to-blue-50 px-3 py-2 shadow-sm">
-                <div className="text-[10px] font-black uppercase tracking-[0.35em] text-blue-800">KELAS</div>
-                <div className="mt-1 text-2xl sm:text-3xl font-black tracking-tight text-violet-700">VIII.G</div>
+            <div className="text-center">
+              <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.25em] text-blue-700">
+                <span className={`inline-flex h-2.5 w-2.5 rounded-full bg-blue-600 ${isCalling ? 'animate-ping' : ''}`} />
+                {isCalling ? 'Memutar papan...' : selected ? 'Siswa Terpilih' : 'Siap Memanggil'}
               </div>
-
-              <h3 className={`font-black tracking-tight text-slate-900 transition-all duration-500 ${isCalling ? 'text-3xl sm:text-4xl animate-pulse' : 'text-4xl sm:text-5xl'}`}>
-                {isCalling ? '...' : selected ? selected.nama : 'Belum Dipilih'}
+              <h3 aria-live="polite" className="min-h-10 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
+                {isCalling ? 'Memilih siswa...' : selected ? selected.nama : 'Belum Dipilih'}
               </h3>
-
-              {selected && (
-                <div className="mt-6 space-y-2 text-sm text-slate-600">
-                  <div className="font-mono text-base font-bold text-violet-700">{selected.nomorQr}</div>
-                  <div className="inline-flex items-center gap-2 rounded-full bg-violet-100 px-3 py-1 text-violet-700 font-semibold">
-                    <Dice5 className="w-4 h-4" />
+              {selected && !isCalling && (
+                <div className="mt-2 space-y-1 text-sm text-slate-600">
+                  <div className="font-mono font-bold text-violet-700">{selected.nomorQr}</div>
+                  <div className="inline-flex items-center gap-2 rounded-full bg-violet-100 px-3 py-1 font-semibold text-violet-700">
+                    <Dice5 className="h-4 w-4" />
                     {selected.kelas}
                   </div>
                 </div>
@@ -242,7 +305,8 @@ export const RandomCallView: React.FC = () => {
             <button
               type="button"
               onClick={resetPick}
-              className="px-5 py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition"
+              disabled={isCalling}
+              className="px-5 py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50 text-slate-700 font-semibold transition"
             >
               Reset
             </button>
