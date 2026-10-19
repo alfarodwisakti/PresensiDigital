@@ -15,6 +15,7 @@ import {
 import * as XLSX from 'xlsx';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { RekapPeriodeData, SiswaRekapStat } from '../types';
+import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
 
 interface RekapViewProps {
   userRole?: string;
@@ -71,11 +72,18 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
   useEffect(() => {
     loadRekap();
 
-    const syncTimer = setInterval(() => {
-      loadRekap();
-    }, 15000);
+    const channel = supabase
+      ?.channel(CLASS_REALTIME_TOPIC)
+      .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
+        void loadRekap();
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') void loadRekap();
+      });
 
-    return () => clearInterval(syncTimer);
+    return () => {
+      if (channel && supabase) void supabase.removeChannel(channel);
+    };
   }, [tglMulai, tglSelesai]);
 
   // Quick Date Presets

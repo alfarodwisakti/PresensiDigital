@@ -28,3 +28,17 @@ Setelah sheet dibuat, ganti nilai `SPREADSHEET_ID` di [apps-script/PresensiDigit
 Sheet `Presensi Mapel` akan dibuat otomatis ketika konfirmasi presensi per mata pelajaran pertama kali berhasil. Jangan ubah nama atau header kolom sheet tersebut setelah dibuat. Setelah memperbarui kode Apps Script, buka **Deploy > Manage deployments**, edit deployment Web App, pilih **New version**, lalu deploy agar aksi konfirmasi tersedia di aplikasi.
 
 Presensi harian hanya memiliki satu catatan per siswa. Status **Hadir** yang dicatat setelah pukul 08.00 otomatis menjadi **Terlambat**. Setelah pukul 14.15 WIB pada Senin–Jumat, siswa yang belum tercatat akan diberi status **Alpa** otomatis. Jika siswa tersebut hadir kemudian, scan akan memperbarui catatan Alpa otomatis menjadi **Terlambat**. Pemicu Apps Script berjalan sekitar pukul 14.16–14.46; saat dashboard memuat rekap setelah pukul 14.15, penandaan Alpa juga langsung dijalankan. Untuk libur mendadak, admin dapat mengelola tanggal di menu **Aturan Kehadiran > Libur Manual**. Jika Alpa otomatis sudah terlanjur dibuat untuk tanggal itu, penyimpanan tanggal libur akan menghapus catatan Alpa otomatis tersebut.
+
+## Supabase Realtime
+
+Kartu jumlah siswa, persentase hadir, dan status **LIVE** pada halaman login memakai data Google Sheets yang sebenarnya. Perubahan data dikirim ke browser melalui Supabase Realtime Broadcast; tidak ada polling berkala.
+
+1. Di Supabase, siapkan URL proyek dan **Secret key** (`sb_secret_...`). Jangan pernah menaruh Secret key di file `.env` frontend atau kode browser.
+2. Di Apps Script, buka **Project Settings > Script Properties** dan tambahkan:
+   - `SUPABASE_URL`: URL proyek, misalnya `https://<project-ref>.supabase.co`
+   - `SUPABASE_SECRET_KEY`: Secret key Supabase
+3. Pastikan konfigurasi frontend `VITE_SUPABASE_URL` dan `VITE_SUPABASE_ANON_KEY` mengarah ke proyek Supabase yang sama.
+4. Setelah memperbarui `PresensiDigital.gs`, deploy versi baru lewat **Deploy > Manage deployments > Edit > New version > Deploy**.
+5. Setelah deploy, jalankan ulang `setupAutomaticAlpa` satu kali dari editor Apps Script dan setujui izin. Fungsi ini juga memasang pemicu edit spreadsheet agar perubahan manual di sheet Siswa/Presensi ikut disiarkan.
+
+Tanpa konfigurasi frontend, Script Properties, atau koneksi Realtime, kartu menampilkan `SETUP`/`OFF`, bukan mengklaim data sedang live.

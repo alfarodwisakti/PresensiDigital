@@ -7,8 +7,8 @@ import {
   ArrowRight,
   Chrome
 } from 'lucide-react';
-import { callAPI, saveSession } from '../services/api';
-import { supabase } from '../lib/supabase';
+import { callAPI, DEFAULT_KELAS, formatTanggal, saveSession } from '../services/api';
+import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
 import { UserSession } from '../types';
 
 interface LoginViewProps {
@@ -22,9 +22,76 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [liveStats, setLiveStats] = useState<{ students: number; present: number } | null>(null);
+  const [realtimeState, setRealtimeState] = useState<'connecting' | 'live' | 'setup' | 'offline'>('connecting');
 
   const visitorLabel = 'Masuk sebagai Pengunjung';
   const adminLabel = 'Masuk sebagai Admin';
+
+  useEffect(() => {
+    let mounted = true;
+    let backendConfigured = false;
+    let socketConnected = false;
+
+    const updateRealtimeState = () => {
+      if (!supabase || !backendConfigured) {
+        setRealtimeState('setup');
+      } else if (socketConnected) {
+        setRealtimeState('live');
+      } else {
+        setRealtimeState('offline');
+      }
+    };
+
+    const loadLiveStats = async () => {
+      try {
+        const [studentsRes, attendanceRes, realtimeRes] = await Promise.all([
+          callAPI('getDaftarSiswa', { kelas: DEFAULT_KELAS }),
+          callAPI('getRekapHarian', { tanggal: formatTanggal(), kelas: DEFAULT_KELAS }),
+          callAPI('getRealtimeStatus')
+        ]);
+
+        if (!mounted) return;
+        if (
+          !studentsRes.success ||
+          !Array.isArray(studentsRes.data) ||
+          !attendanceRes.success ||
+          !attendanceRes.data ||
+          !realtimeRes.success
+        ) {
+          setRealtimeState('offline');
+          return;
+        }
+
+        setLiveStats({
+          students: studentsRes.data.length,
+          present: attendanceRes.data.hadir
+        });
+        backendConfigured = Boolean(realtimeRes.data?.configured);
+        updateRealtimeState();
+      } catch {
+        if (mounted) setRealtimeState('offline');
+      }
+    };
+
+    const channel = supabase
+      ?.channel(CLASS_REALTIME_TOPIC)
+      .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
+        void loadLiveStats();
+      })
+      .subscribe((status) => {
+        if (!mounted) return;
+        socketConnected = status === 'SUBSCRIBED';
+        updateRealtimeState();
+      });
+
+    void loadLiveStats();
+
+    return () => {
+      mounted = false;
+      if (channel && supabase) void supabase.removeChannel(channel);
+    };
+  }, []);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -151,9 +218,23 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
           <div className="grid grid-cols-3 gap-3 mt-2">
             {[
-              ['768', 'Siswa'],
-              ['96%', 'Hadir'],
-              ['24/7', 'Realtime']
+              [liveStats ? String(liveStats.students) : '—', 'Siswa'],
+              [
+                liveStats
+                  ? `${liveStats.students > 0 ? Math.round((liveStats.present / liveStats.students) * 100) : 0}%`
+                  : '—',
+                'Hadir'
+              ],
+              [
+                realtimeState === 'live'
+                  ? 'LIVE'
+                  : realtimeState === 'connecting'
+                    ? '...'
+                    : realtimeState === 'setup'
+                      ? 'SETUP'
+                      : 'OFF',
+                'Realtime'
+              ]
             ].map(([value, label]) => (
               <div key={label} className="rounded-2xl border border-white/10 bg-white/5 p-4 text-center backdrop-blur-sm">
                 <div className="text-2xl font-black text-white">{value}</div>

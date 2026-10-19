@@ -17,6 +17,7 @@ import {
 import { callAPI, formatTanggal, formatJam, DEFAULT_KELAS } from '../services/api';
 import { RekapHarianData, StatusPresensi } from '../types';
 import { NavTab } from './Sidebar';
+import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
 
 interface DashboardViewProps {
   onNavigate: (tab: NavTab) => void;
@@ -34,10 +35,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
   });
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [realtimeConfigured, setRealtimeConfigured] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [currentTime, setCurrentTime] = useState(formatJam());
   const [searchQuery, setSearchQuery] = useState('');
   const todayStr = formatTanggal();
   const isVisitor = userRole === 'Pengunjung';
+  const realtimeActive = realtimeConfigured && realtimeConnected && !syncError;
   const totalToday = data.hadir + data.izin + data.sakit + data.alpa || 1;
   const hadirPct = Math.round((data.hadir / totalToday) * 100);
 
@@ -75,13 +79,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
       setCurrentTime(formatJam());
     }, 1000);
 
-    const syncTimer = setInterval(() => {
-      loadData();
-    }, 15000);
+    let mounted = true;
+    const checkRealtimeConfig = async () => {
+      const res = await callAPI('getRealtimeStatus');
+      if (mounted) setRealtimeConfigured(Boolean(res.success && res.data?.configured));
+    };
+    void checkRealtimeConfig();
+
+    const channel = supabase
+      ?.channel(CLASS_REALTIME_TOPIC)
+      .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
+        void loadData();
+      })
+      .subscribe((status) => {
+        if (!mounted) return;
+        const connected = status === 'SUBSCRIBED';
+        setRealtimeConnected(connected);
+        if (connected) void loadData();
+      });
 
     return () => {
+      mounted = false;
       clearInterval(timer);
-      clearInterval(syncTimer);
+      if (channel && supabase) void supabase.removeChannel(channel);
     };
   }, []);
 
@@ -161,10 +181,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
           <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
             <div className="text-xs uppercase tracking-[0.18em] text-slate-500">Status</div>
             <div className="mt-3 flex items-center gap-2 text-lg font-bold text-slate-800">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500" />
-              Online & sinkron
+              <span className={`inline-block w-2.5 h-2.5 rounded-full ${realtimeActive ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+              {realtimeActive ? 'Live & sinkron' : realtimeConfigured ? 'Realtime offline' : 'Realtime belum aktif'}
             </div>
-            <div className="mt-2 text-sm text-slate-500">Data terhubung dengan admin</div>
+            <div className="mt-2 text-sm text-slate-500">
+              {realtimeActive ? 'Perubahan diterima langsung' : 'Periksa konfigurasi Supabase dan Apps Script'}
+            </div>
           </div>
         </div>
       )}

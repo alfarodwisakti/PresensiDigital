@@ -29,6 +29,42 @@ function getWaToken() {
   return asText(props.getProperty("WA_TOKEN") || props.getProperty("FONNTE_TOKEN"));
 }
 
+function getSupabaseRealtimeConfig() {
+  const properties = PropertiesService.getScriptProperties();
+  return {
+    url: asText(properties.getProperty("SUPABASE_URL")).replace(/\/+$/, ""),
+    key: asText(properties.getProperty("SUPABASE_SECRET_KEY"))
+  };
+}
+
+function notifyRealtimeClassDataChanged() {
+  const config = getSupabaseRealtimeConfig();
+  if (!config.url || !config.key) {
+    Logger.log("Realtime belum dikonfigurasi: isi SUPABASE_URL dan SUPABASE_SECRET_KEY di Script Properties.");
+    return false;
+  }
+
+  try {
+    const response = UrlFetchApp.fetch(
+      config.url + "/realtime/v1/api/broadcast/presensi-kelas-8-g/events/class-data-updated",
+      {
+        method: "post",
+        contentType: "application/json",
+        headers: { apikey: config.key },
+        payload: JSON.stringify({ changedAt: new Date().toISOString() }),
+        muteHttpExceptions: true
+      }
+    );
+    const status = response.getResponseCode();
+    if (status >= 200 && status < 300) return true;
+    Logger.log("Realtime gagal mengirim notifikasi. Status Supabase: " + status + ".");
+  } catch (error) {
+    Logger.log("Realtime gagal menghubungi Supabase; perubahan data tetap tersimpan.");
+    return false;
+  }
+  return false;
+}
+
 function getSpreadsheet() {
   if (!SPREADSHEET_ID) throw new Error("Spreadsheet ID tidak ditemukan.");
   return SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -332,6 +368,7 @@ function removeAutomaticAlpaForHolidays(dates) {
   }
 
   rowsToDelete.reverse().forEach((rowNumber) => sheet.deleteRow(rowNumber));
+  if (rowsToDelete.length > 0) notifyRealtimeClassDataChanged();
   return rowsToDelete.length;
 }
 
@@ -351,6 +388,7 @@ function createAutomaticAlpaRecords(tanggal) {
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
+  let appendedCount = 0;
   try {
     const values = sheet.getDataRange().getDisplayValues();
     const headerIndex = findHeaderRowIndex(values, ["nomorqr", "nama", "tanggal"]);
@@ -402,11 +440,13 @@ function createAutomaticAlpaRecords(tanggal) {
 
     if (rowsToAppend.length > 0) {
       sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, width).setValues(rowsToAppend);
+      appendedCount = rowsToAppend.length;
     }
-    return rowsToAppend.length;
   } finally {
     lock.releaseLock();
   }
+  if (appendedCount > 0) notifyRealtimeClassDataChanged();
+  return appendedCount;
 }
 
 function updateAutomaticAlpaRecord(sheet, nomorQr, tanggal, jam, status, metode, keterangan) {
@@ -460,7 +500,27 @@ function setupAutomaticAlpa() {
     .everyDays(1)
     .inTimezone(ATTENDANCE_TIME_ZONE)
     .create();
+  setupRealtimeAttendanceTrigger();
   Logger.log("Pemicu Alpa otomatis dibuat. Jalankan sekitar pukul 14.16–14.46 WIB setiap hari.");
+}
+
+function setupRealtimeAttendanceTrigger() {
+  ScriptApp.getProjectTriggers()
+    .filter((trigger) => trigger.getHandlerFunction() === "notifyRealtimeSheetEdit")
+    .forEach((trigger) => ScriptApp.deleteTrigger(trigger));
+  ScriptApp.newTrigger("notifyRealtimeSheetEdit")
+    .forSpreadsheet(SPREADSHEET_ID)
+    .onEdit()
+    .create();
+  Logger.log("Pemicu perubahan sheet untuk Supabase Realtime berhasil dibuat.");
+}
+
+function notifyRealtimeSheetEdit(event) {
+  if (!event || !event.range) return;
+  const sheetName = event.range.getSheet().getName();
+  if (sheetName === SHEET_DATA_SISWA || sheetName === SHEET_PRESENSI || sheetName === SHEET_PRESENSI_MAPEL) {
+    notifyRealtimeClassDataChanged();
+  }
 }
 
 function runAutomaticAlpa() {
@@ -543,6 +603,14 @@ function doPost(e) {
         return outputJson({ success: true, data: getSchoolHolidayDates().sort() });
       }
 
+      case "getRealtimeStatus": {
+        const realtimeConfig = getSupabaseRealtimeConfig();
+        return outputJson({
+          success: true,
+          data: { configured: Boolean(realtimeConfig.url && realtimeConfig.key) }
+        });
+      }
+
       case "setSchoolHolidays": {
         const adminSession = getAdminSession(body.token);
         if (!adminSession) {
@@ -604,6 +672,7 @@ function doPost(e) {
           return "";
         });
         sheetSiswa.appendRow(rowArr);
+        notifyRealtimeClassDataChanged();
         return outputJson({ success: true, message: "Siswa berhasil ditambahkan." });
       }
 
@@ -633,6 +702,7 @@ function doPost(e) {
             if (kelasIdx >= 0 && body.kelas != null) values[i][kelasIdx] = asText(body.kelas);
             if (ortuIdx >= 0 && body.noOrtu != null) values[i][ortuIdx] = asText(body.noOrtu);
             sheetSiswa.getRange(i + 1, 1, 1, values[i].length).setValues([values[i]]);
+            notifyRealtimeClassDataChanged();
             return outputJson({ success: true, message: "Data siswa berhasil diperbarui." });
           }
         }
@@ -654,6 +724,7 @@ function doPost(e) {
         for (let i = 1; i < values.length; i++) {
           if (asText(values[i][qrCol]).toLowerCase() === nomorQr) {
             sheetSiswa.deleteRow(i + 1);
+            notifyRealtimeClassDataChanged();
             return outputJson({ success: true, message: "Data siswa berhasil dihapus." });
           }
         }
@@ -808,6 +879,7 @@ function doPost(e) {
           lock.releaseLock();
         }
 
+        notifyRealtimeClassDataChanged();
         return outputJson({
           success: true,
           saved: rowsToAppend.length,
@@ -845,6 +917,7 @@ function doPost(e) {
         lock.waitLock(10000);
         let sudahAbsen = false;
         let diperbaruiDariAlpa = false;
+        let presensiBerubah = false;
         try {
           sudahAbsen = getPresensiRows().some(r =>
             r.nomorQr.toLowerCase() === cleanQr && normalizeDate(r.tanggal) === tanggal
@@ -864,10 +937,14 @@ function doPost(e) {
             const id = "P-" + Math.random().toString(36).substr(2, 8).toUpperCase();
             const sheetPresensi = getSpreadsheet().getSheetByName(SHEET_PRESENSI);
             sheetPresensi.appendRow([id, tanggal, jam, nomorQr, siswa.nama, siswa.kelas, status, metode, ""]);
+            presensiBerubah = true;
           }
+          if (diperbaruiDariAlpa) presensiBerubah = true;
         } finally {
           lock.releaseLock();
         }
+
+        if (presensiBerubah) notifyRealtimeClassDataChanged();
 
         if (sudahAbsen && !diperbaruiDariAlpa) {
           // Duplikat scan tetap memberi info status ke frontend. Notifikasi WA
