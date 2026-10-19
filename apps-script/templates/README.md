@@ -33,7 +33,9 @@ Presensi harian hanya memiliki satu catatan per siswa. Status **Hadir** yang dic
 
 Menu **Presensi Daring** dapat digunakan oleh semua role yang berhasil login untuk membuat tautan sesi acak yang kedaluwarsa dalam 2 jam. Sesi hanya dapat ditutup oleh akun pembuatnya. Apps Script menyimpan hash token, bukan token tautan mentah. Untuk mengaktifkan fondasi ini, salin perubahan terbaru dari `PresensiDigital.gs` ke Apps Script lalu deploy **New version**.
 
-Tautan sesi saat ini hanya fondasi: halaman siswa memvalidasi masa aktif tautan, tetapi pencocokan wajah, pengumpulan tanggal lahir, pendaftaran wajah, dan pencatatan hadir tetap dinonaktifkan. Jangan menganggap tautan aktif sebagai bukti kehadiran. Pencocokan otomatis memerlukan server sekolah yang di-host sendiri, penyimpanan biometrik yang dilindungi, persetujuan yang sesuai, prosedur penghapusan data, serta pengujian anti-penipuan sebelum diaktifkan.
+Tautan sesi saat ini hanya fondasi: halaman siswa memvalidasi masa aktif tautan, tetapi pencocokan wajah, pengumpulan tanggal lahir, pendaftaran wajah, dan pencatatan hadir tetap dinonaktifkan. Jangan menganggap tautan aktif sebagai bukti kehadiran. API Express di `server.js` menyediakan status dan endpoint biometrik yang menolak permintaan secara default; form pendaftaran di aplikasi juga dinonaktifkan. Kode ini tidak menyimpan atau mencocokkan wajah. Jangan aktifkan pengambilan data nyata sebelum layanan pencocokan, database terenkripsi, autentikasi, persetujuan yang sesuai, retensi/penghapusan, dan pengujian anti-penipuan siap serta ditinjau.
+
+Untuk menjalankan API dan aplikasi hasil build pada satu layanan Node seperti Azure App Service, jalankan `npm run build` lalu `npm start`. Endpoint pemeriksaan tersedia di `/api/healthz`; endpoint biometrik akan tetap nonaktif dan membalas HTTP 503 sampai implementasi produksi selesai. Deployment Vercel statis tidak menjalankan `server.js`.
 
 ## Supabase Realtime
 
