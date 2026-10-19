@@ -14,9 +14,19 @@ app.get('/api/healthz', (_request, response) => {
 });
 
 app.get('/api/biometrics/status', (_request, response) => {
+  const configuration = {
+    database: Boolean(process.env.BIOMETRICS_DATABASE_URL),
+    encryptionKey: Boolean(process.env.BIOMETRICS_ENCRYPTION_KEY),
+    livenessProvider: Boolean(
+      process.env.FACE_LIVENESS_PROVIDER_URL &&
+      process.env.FACE_LIVENESS_PROVIDER_API_KEY
+    )
+  };
+
   response.json({
     enabled: false,
-    message: 'Pendaftaran dan pencocokan wajah belum dikonfigurasi.'
+    configuration,
+    message: 'Pendaftaran dan pencocokan wajah belum diimplementasikan. Endpoint tetap nonaktif.'
   });
 });
 
