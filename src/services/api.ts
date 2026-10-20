@@ -1,7 +1,7 @@
 import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzdsisCHiHcxlW4j_NAOKawxNpPktZ16WEcR5ONt0ZvT51nSAGuD7Gl6MVqx_xurczsrg/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbx710yIxOuY2ON44NrvHJYZ4QPomBbM50p4nmrX-Tda1f8NvxkLrEfdcePhH8ClA5M0qg/exec";
 
 const INITIAL_SISWA: Siswa[] = [];
 
@@ -37,7 +37,14 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
 }
 
 export async function submitOnlineAttendance(sessionToken: string, nomorQr: string): Promise<ApiResponse> {
-  return callAPI("simpanPresensiDaring", { sessionToken, nomorQr });
+  const response = await callAPI("simpanPresensiDaring", { sessionToken, nomorQr });
+  if (!response.success && response.message?.includes("Action simpanPresensiDaring belum diimplementasi")) {
+    return {
+      ...response,
+      message: "Backend Apps Script yang digunakan belum mendukung presensi daring. Perbarui deployment: buka Apps Script, pilih Deploy > Manage deployments, edit deployment Web App, pilih New version, lalu Deploy. Setelah itu coba lagi."
+    };
+  }
+  return response;
 }
 
 // Session Storage
