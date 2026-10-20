@@ -21,19 +21,18 @@ interface RowState {
 }
 
 const DAFTAR_MAPEL = [
-  'Matematika',
-  'Bahasa Indonesia',
-  'Bahasa Inggris',
-  'Ilmu Pengetahuan Alam (IPA)',
-  'Ilmu Pengetahuan Sosial (IPS)',
-  'Pendidikan Pancasila',
-  'Pendidikan Agama',
-  'Seni Budaya',
-  'Pendidikan Jasmani (PJOK)',
-  'Prakarya',
-  'Informatika',
-  'Bahasa Daerah / Muatan Lokal',
-  'Lainnya (isi manual)'
+  'IPA',
+  'IPS',
+  'MATEMATIKA',
+  'MULOK',
+  'PRAKARYA/SENIBUDAYA',
+  'PAI',
+  'PJOK',
+  'BK',
+  'INFORMATIKA',
+  'BAHASA INDONESIA',
+  'BAHASA INGGRIS',
+  'PKN'
 ];
 
 const STATUS_OPTIONS: { value: StatusPresensi; label: string; activeClass: string }[] = [
@@ -48,14 +47,13 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama }
   const [loadingSiswa, setLoadingSiswa] = useState(true);
 
   const [mapelPilihan, setMapelPilihan] = useState(DAFTAR_MAPEL[0]);
-  const [mapelManual, setMapelManual] = useState('');
 
   const [rows, setRows] = useState<RowState[]>([]);
   const [confirmChecked, setConfirmChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notif, setNotif] = useState<{ message: string; isError: boolean } | null>(null);
 
-  const mapelAktif = mapelPilihan === 'Lainnya (isi manual)' ? mapelManual.trim() : mapelPilihan;
+  const mapelAktif = mapelPilihan;
 
   useEffect(() => {
     const loadStudents = async () => {
@@ -170,18 +168,6 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama }
             ))}
           </select>
 
-          {mapelPilihan === 'Lainnya (isi manual)' && (
-            <input
-              type="text"
-              value={mapelManual}
-              onChange={(e) => {
-                setMapelManual(e.target.value);
-                setConfirmChecked(false);
-              }}
-              placeholder="Ketik nama mata pelajaran..."
-              className="w-full bg-slate-50 text-slate-800 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500 outline-hidden"
-            />
-          )}
         </div>
         <p className="text-[11px] text-slate-400">
           Guru: <span className="font-semibold text-slate-600">{guruNama}</span> • Kelas {DEFAULT_KELAS} • Tanggal {formatTanggal()}
