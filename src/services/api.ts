@@ -41,7 +41,7 @@ export async function submitOnlineAttendance(sessionToken: string, nomorQr: stri
   if (!response.success && response.message?.includes("Action simpanPresensiDaring belum diimplementasi")) {
     return {
       ...response,
-      message: "Backend Apps Script yang digunakan belum mendukung presensi daring. Perbarui deployment: buka Apps Script, pilih Deploy > Manage deployments, edit deployment Web App, pilih New version, lalu Deploy. Setelah itu coba lagi."
+      message: "URL Apps Script yang tersimpan di browser mengarah ke backend lama. Buka Pengaturan > URL Web App, klik Kembalikan Default (atau masukkan URL deployment terbaru), lalu Simpan URL dan muat ulang aplikasi. Setelah itu buat tautan sesi baru dan coba kembali."
     };
   }
   return response;
