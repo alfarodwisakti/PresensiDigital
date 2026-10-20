@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, Copy, Link2, Loader2, XCircle } from 'lucide-react';
+import { Check, Copy, Link2, Loader2, XCircle } from 'lucide-react';
 import {
   closeOnlineAttendanceSession,
   createOnlineAttendanceSession,
@@ -38,7 +38,7 @@ export const PresensiDaringView: React.FC = () => {
         kelas: result.attendanceSession.kelas,
         expiresAt: result.attendanceSession.expiresAt
       });
-      setNotice({ message: 'Tautan sesi dibuat. Siswa belum dapat menyelesaikan presensi wajah karena layanan pencocokan belum tersedia.', error: false });
+      setNotice({ message: 'Tautan sesi berhasil dibuat.', error: false });
     } catch {
       setNotice({ message: 'Tidak dapat menghubungi server presensi.', error: true });
     } finally {
@@ -88,53 +88,6 @@ export const PresensiDaringView: React.FC = () => {
       </header>
 
       <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-          <p>
-            Pencocokan wajah mandiri belum dikonfigurasi. Tautan yang dibuat saat ini hanya menyiapkan sesi;
-            sistem tidak akan meminta foto, memeriksa tanggal lahir, atau mencatat kehadiran siswa.
-          </p>
-        </div>
-
-        <section aria-labelledby="face-enrollment-title" className="space-y-3 rounded-xl border border-slate-200 p-4">
-          <div>
-            <h2 id="face-enrollment-title" className="font-semibold text-slate-800">
-              Pendaftaran data wajah
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Belum aktif. Form ini dinonaktifkan; aplikasi tidak mengambil atau mengirim foto wajah.
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs font-medium text-slate-600">
-              Nomor QR siswa
-              <input
-                type="text"
-                disabled
-                placeholder="Tersedia setelah backend siap"
-                className="w-full rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="space-y-1 text-xs font-medium text-slate-600">
-              Foto wajah
-              <input
-                type="file"
-                accept="image/*"
-                capture="user"
-                disabled
-                className="w-full rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm disabled:cursor-not-allowed"
-              />
-            </label>
-          </div>
-          <button
-            type="button"
-            disabled
-            className="rounded-lg bg-slate-300 px-3 py-2 text-sm font-semibold text-slate-600"
-          >
-            Daftarkan wajah (belum aktif)
-          </button>
-        </section>
-
         <div className="flex flex-wrap gap-3">
           <button
             type="button"

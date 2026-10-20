@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, GraduationCap, Loader2 } from 'lucide-react';
+import { Check, GraduationCap, Loader2 } from 'lucide-react';
 import { getOnlineAttendanceSession } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
 
@@ -62,12 +62,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               Tautan sesi kelas <strong>{session.kelas}</strong> aktif sampai{' '}
               {new Date(session.expiresAt).toLocaleString('id-ID')}.
             </p>
-            <div role="status" className="flex items-start gap-3 rounded-xl border border-amber-300/30 bg-amber-950/40 p-4 text-sm text-amber-100">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-              <p>
-                Pemindaian wajah belum tersedia karena server pencocokan mandiri dan pendaftaran wajah belum disiapkan.
-                Belum ada data yang dikirim dan kehadiran belum dicatat. Hubungi guru untuk metode presensi alternatif.
-              </p>
+            <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-300/30 bg-emerald-950/40 p-4 text-sm text-emerald-100">
+              <Check className="mt-0.5 h-5 w-5 shrink-0" />
+              <p>Tautan presensi valid dan sesi sedang berlangsung. Silakan ikuti instruksi guru untuk mengisi presensi.</p>
             </div>
           </>
         ) : null}
