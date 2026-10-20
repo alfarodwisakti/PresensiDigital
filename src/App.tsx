@@ -73,17 +73,37 @@ export default function App() {
     }
 
     if (supabase) {
-      const hydrateSupabaseUser = (session: any) => {
+      let authEventVersion = 0;
+      let mounted = true;
+      const hydrateSupabaseUser = async (session: any, requestVersion: number) => {
         if (!session?.user) {
+          if (!mounted || authEventVersion !== requestVersion) return;
           clearSession();
           setUser(null);
           return;
         }
 
+        let role = 'Pengunjung';
+        if (import.meta.env.VITE_ATTENDANCE_BACKEND === 'supabase') {
+          const { data, error } = await supabase
+            .from('presensi8g_staff_roles')
+            .select('role')
+            .eq('user_id', session.user.id)
+            .maybeSingle();
+          if (error) {
+            console.error('Gagal memuat peran petugas dari Supabase:', error);
+          } else if (data?.role === 'admin') {
+            role = 'Admin';
+          } else if (data?.role === 'teacher') {
+            role = 'Guru';
+          }
+        }
+
+        if (!mounted || authEventVersion !== requestVersion) return;
         const nextUser: UserSession = {
           username: session.user.email || session.user.user_metadata?.full_name || 'user',
           nama: session.user.user_metadata?.full_name || session.user.email || 'User',
-          role: 'Pengunjung',
+          role,
           token: session.access_token,
           email: session.user.email || undefined,
           provider: 'supabase'
@@ -93,15 +113,11 @@ export default function App() {
         setUser(nextUser);
       };
 
-      let mounted = true;
-      let authEventVersion = 0;
       const hydrate = async () => {
         const requestVersion = authEventVersion;
         try {
           const { data: { session } } = await supabase.auth.getSession();
-          if (mounted && authEventVersion === requestVersion) {
-            hydrateSupabaseUser(session);
-          }
+          await hydrateSupabaseUser(session, requestVersion);
         } finally {
           if (mounted) setIsReady(true);
         }
@@ -109,7 +125,7 @@ export default function App() {
 
       const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
         authEventVersion += 1;
-        if (mounted) hydrateSupabaseUser(session);
+        if (mounted) void hydrateSupabaseUser(session, authEventVersion);
       });
 
       void hydrate();

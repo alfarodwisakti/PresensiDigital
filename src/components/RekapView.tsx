@@ -77,6 +77,9 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
         void loadRekap();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
+        void loadRekap();
+      })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') void loadRekap();
       });

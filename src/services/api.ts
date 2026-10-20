@@ -1,9 +1,21 @@
 import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat } from '../types';
+import { supabase } from '../lib/supabase';
+import { callSupabaseAttendanceAPI } from './supabaseAttendance';
 
 export const DEFAULT_KELAS = "8.G";
 const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbxNod1zZQju0zO_i1XTfwIA2PY74mksAEh3fx6kEOeXMr8ZKT29-wMsKk_uNRUQ5yuFGA/exec";
 
 const INITIAL_SISWA: Siswa[] = [];
+const USE_SUPABASE_ATTENDANCE = import.meta.env.VITE_ATTENDANCE_BACKEND === 'supabase';
+const SUPABASE_ATTENDANCE_ACTIONS = new Set([
+  'getDaftarSiswa',
+  'tambahSiswa',
+  'editSiswa',
+  'hapusSiswa',
+  'getRekapHarian',
+  'getRekapPeriode',
+  'simpanPresensi'
+]);
 
 export function getApiUrl(): string {
   return localStorage.getItem("presensi_api_url") || DEFAULT_API_URL;
@@ -297,6 +309,26 @@ function executeLocalAction(action: string, payload: any): ApiResponse {
 
 // Master API caller with robust mapping for Uppercase Spreadsheet headers
 export async function callAPI(action: string, payload: Record<string, any> = {}): Promise<ApiResponse> {
+  if (USE_SUPABASE_ATTENDANCE && SUPABASE_ATTENDANCE_ACTIONS.has(action)) {
+    if (!supabase) {
+      return {
+        success: false,
+        offline: true,
+        message: 'Backend presensi Supabase dipilih, tetapi VITE_SUPABASE_URL atau VITE_SUPABASE_ANON_KEY belum dikonfigurasi.'
+      };
+    }
+    try {
+      return await callSupabaseAttendanceAPI(action, payload);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
+      return {
+        success: false,
+        offline: true,
+        message: `Tidak dapat menghubungi Supabase. Data tidak tersimpan. Detail: ${detail}`
+      };
+    }
+  }
+
   const apiUrl = getApiUrl();
   const session = getSession();
 

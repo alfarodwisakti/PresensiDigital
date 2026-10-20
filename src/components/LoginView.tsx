@@ -79,6 +79,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
         void loadLiveStats();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
+        void loadLiveStats();
+      })
       .subscribe((status) => {
         if (!mounted) return;
         socketConnected = status === 'SUBSCRIBED';

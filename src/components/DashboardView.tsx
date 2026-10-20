@@ -91,6 +91,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
       .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
         void loadData();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
+        void loadData();
+      })
       .subscribe((status) => {
         if (!mounted) return;
         const connected = status === 'SUBSCRIBED';
