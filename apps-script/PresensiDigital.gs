@@ -1022,6 +1022,82 @@ function doPost(e) {
         });
       }
 
+      case "simpanPresensiDaring": {
+        const sessionToken = asText(body.sessionToken);
+        const onlineSession = getOnlineAttendanceSession(sessionToken);
+        if (!onlineSession) {
+          return outputJson({ success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." });
+        }
+
+        const nomorQr = asText(body.nomorQr);
+        if (!nomorQr) return outputJson({ success: false, message: "Nomor QR wajib diisi." });
+
+        const cleanQr = nomorQr.toLowerCase();
+        const siswa = getDaftarSiswa(onlineSession.kelas).find((item) =>
+          item.nomorQr.toLowerCase() === cleanQr
+        );
+        if (!siswa) {
+          return outputJson({ success: false, message: "Nomor QR tidak terdaftar di kelas sesi ini." });
+        }
+
+        const attendanceTime = getAttendanceDateTime();
+        const tanggal = attendanceTime.tanggal;
+        const jam = attendanceTime.jam;
+        const status = resolveAttendanceStatus("Hadir", jam);
+        if (isSchoolDay(new Date()) && isAfterAlpaCutoff(jam)) createAutomaticAlpaRecords(tanggal);
+
+        const lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        let sudahAbsen = false;
+        let diperbaruiDariAlpa = false;
+        try {
+          sudahAbsen = getPresensiRows().some((record) =>
+            record.nomorQr.toLowerCase() === cleanQr && normalizeDate(record.tanggal) === tanggal
+          );
+          if (sudahAbsen) {
+            diperbaruiDariAlpa = updateAutomaticAlpaRecord(
+              getSpreadsheet().getSheetByName(SHEET_PRESENSI),
+              siswa.nomorQr,
+              tanggal,
+              jam,
+              status,
+              "Daring",
+              status === "Terlambat" ? "Presensi daring setelah batas pukul 08.00" : "Presensi melalui tautan daring"
+            );
+          } else {
+            const id = "P-" + Math.random().toString(36).substr(2, 8).toUpperCase();
+            getSpreadsheet().getSheetByName(SHEET_PRESENSI).appendRow([
+              id, tanggal, jam, siswa.nomorQr, siswa.nama, siswa.kelas, status, "Daring", "Presensi melalui tautan daring"
+            ]);
+          }
+        } finally {
+          lock.releaseLock();
+        }
+
+        if (sudahAbsen && !diperbaruiDariAlpa) {
+          return outputJson({
+            success: true,
+            duplicate: true,
+            nama: siswa.nama,
+            message: siswa.nama + " sudah presensi hari ini; presensi tidak dicatat ulang."
+          });
+        }
+
+        notifyRealtimeClassDataChanged();
+        const noOrtu = asText(siswa.noOrtu || "");
+        const whatsapp = noOrtu
+          ? kirimWaOrtu(siswa.nama, status, noOrtu, jam.substring(0, 5), tanggal)
+          : { success: false, message: "Nomor WhatsApp wali murid belum diisi di data siswa." };
+
+        return outputJson({
+          success: true,
+          nama: siswa.nama,
+          status: status,
+          whatsapp: whatsapp,
+          message: "Presensi daring berhasil dicatat."
+        });
+      }
+
       case "simpanPresensi": {
         const nomorQr = asText(body.nomorQr);
         if (!nomorQr) return outputJson({ success: false, message: "Nomor QR kosong." });

@@ -36,6 +36,10 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
   return callAPI("getSesiPresensiDaring", { sessionToken: token });
 }
 
+export async function submitOnlineAttendance(sessionToken: string, nomorQr: string): Promise<ApiResponse> {
+  return callAPI("simpanPresensiDaring", { sessionToken, nomorQr });
+}
+
 // Session Storage
 export function saveSession(user: UserSession): void {
   localStorage.setItem("presensi_user", JSON.stringify(user));

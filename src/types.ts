@@ -8,7 +8,7 @@ export interface Siswa {
 }
 
 export type StatusPresensi = 'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa';
-export type MetodePresensi = 'Scan' | 'Manual' | 'Otomatis' | 'Observasi';
+export type MetodePresensi = 'Scan' | 'Manual' | 'Daring' | 'Otomatis' | 'Observasi';
 
 export interface PresensiRecord {
   id: string;
