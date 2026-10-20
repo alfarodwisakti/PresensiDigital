@@ -1,7 +1,7 @@
 import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbyC_Pr3HwVDiCeILitqLKzgdkizrVsiHpfo1cDjoEyZkVPam3h04LePu1QgoMSgcf_KyQ/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzdsisCHiHcxlW4j_NAOKawxNpPktZ16WEcR5ONt0ZvT51nSAGuD7Gl6MVqx_xurczsrg/exec";
 
 const INITIAL_SISWA: Siswa[] = [];
 
