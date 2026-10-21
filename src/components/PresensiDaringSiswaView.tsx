@@ -1,5 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Check, GraduationCap, Loader2, Send } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Check, CircleAlert, GraduationCap, Loader2, ScanFace, Square } from 'lucide-react';
+import type { FaceLandmarker } from '@mediapipe/tasks-vision';
+import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
+import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { getOnlineAttendanceSession, submitOnlineAttendance } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
 
@@ -11,9 +14,18 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const [session, setSession] = useState<OnlineAttendanceSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [nomorQr, setNomorQr] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [studentIdentifier, setStudentIdentifier] = useState('');
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanStatus, setScanStatus] = useState('');
   const [submission, setSubmission] = useState<{ message: string; error: boolean } | null>(null);
+  const [completed, setCompleted] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const landmarkerRef = useRef<FaceLandmarker | null>(null);
+  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const consecutiveFaceFramesRef = useRef(0);
+  const attendanceRequestRef = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -38,19 +50,36 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     };
   }, [token]);
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const cleanNomorQr = nomorQr.trim();
-    if (!cleanNomorQr || !session || submitting) return;
+  useEffect(() => () => {
+    if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    landmarkerRef.current?.close();
+  }, []);
 
-    setSubmitting(true);
+  const stopCamera = () => {
+    if (scanTimerRef.current) {
+      clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setIsScanning(false);
+    setCameraStarting(false);
+  };
+
+  const saveAttendance = async () => {
+    if (attendanceRequestRef.current) return;
+    attendanceRequestRef.current = true;
+    stopCamera();
     setSubmission(null);
     try {
-      const response = await submitOnlineAttendance(token, cleanNomorQr);
+      const response = await submitOnlineAttendance(token, studentIdentifier.trim());
       if (!response.success) {
         setSubmission({ message: response.message || 'Presensi gagal disimpan. Silakan coba lagi.', error: true });
         return;
       }
+      setCompleted(true);
       setSubmission({
         message: response.duplicate
           ? response.message || 'Presensi siswa ini sudah tercatat hari ini.'
@@ -60,7 +89,88 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     } catch {
       setSubmission({ message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.', error: true });
     } finally {
-      setSubmitting(false);
+      attendanceRequestRef.current = false;
+    }
+  };
+
+  const detectFace = () => {
+    const video = videoRef.current;
+    const landmarker = landmarkerRef.current;
+    if (!video || !landmarker || !streamRef.current || attendanceRequestRef.current) return;
+
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      try {
+        const result = landmarker.detectForVideo(video, performance.now());
+        const faceCount = result.faceLandmarks.length;
+        if (faceCount === 1) {
+          consecutiveFaceFramesRef.current += 1;
+          const framesNeeded = 3;
+          if (consecutiveFaceFramesRef.current >= framesNeeded) {
+            void saveAttendance();
+            return;
+          }
+          setScanStatus(`Wajah terdeteksi. Tahan posisi (${consecutiveFaceFramesRef.current}/${framesNeeded})...`);
+        } else {
+          consecutiveFaceFramesRef.current = 0;
+          setScanStatus(faceCount > 1
+            ? 'Pastikan hanya wajah siswa yang terlihat di kamera.'
+            : 'Posisikan wajah di tengah kamera.');
+        }
+      } catch (scanError) {
+        stopCamera();
+        const detail = scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
+        setSubmission({ message: `Pemindaian wajah gagal: ${detail}`, error: true });
+        return;
+      }
+    }
+
+    scanTimerRef.current = setTimeout(detectFace, 150);
+  };
+
+  const startFaceScan = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!studentIdentifier.trim() || !session || cameraStarting || isScanning) return;
+
+    setCameraStarting(true);
+    setSubmission(null);
+    setScanStatus('Menyiapkan pemindaian wajah...');
+    consecutiveFaceFramesRef.current = 0;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Browser ini tidak mendukung akses kamera.');
+      }
+
+      if (!landmarkerRef.current) {
+        const { FaceLandmarker } = await import('@mediapipe/tasks-vision');
+        landmarkerRef.current = await FaceLandmarker.createFromOptions(
+          { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
+          {
+            baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
+            runningMode: 'VIDEO',
+            numFaces: 2,
+            minFaceDetectionConfidence: 0.6,
+            minFacePresenceConfidence: 0.6
+          }
+        );
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+      });
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (!video) throw new Error('Tampilan kamera tidak tersedia.');
+      video.srcObject = stream;
+      await video.play();
+      setCameraStarting(false);
+      setIsScanning(true);
+      setScanStatus('Posisikan wajah di tengah kamera.');
+      detectFace();
+    } catch (scanError) {
+      stopCamera();
+      const detail = scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
+      setSubmission({ message: `Pemindaian wajah tidak dapat dimulai: ${detail}`, error: true });
     }
   };
 
@@ -88,49 +198,106 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         ) : session ? (
           <>
             <p className="text-sm text-slate-300">
-              Tautan sesi kelas <strong>{session.kelas}</strong> aktif sampai{' '}
+              Sesi kelas <strong>{session.kelas}</strong> aktif sampai{' '}
               {new Date(session.expiresAt).toLocaleString('id-ID')}.
             </p>
-            <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-300/30 bg-emerald-950/40 p-4 text-sm text-emerald-100">
-              <Check className="mt-0.5 h-5 w-5 shrink-0" />
-              <p>Tautan presensi valid. Isi nomor QR milik Anda untuk mencatat kehadiran.</p>
-            </div>
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <label htmlFor="online-attendance-student-id" className="block text-sm font-medium text-slate-200">
-                Nomor QR siswa
-              </label>
-              <input
-                id="online-attendance-student-id"
-                type="text"
-                autoComplete="off"
-                required
-                maxLength={64}
-                value={nomorQr}
-                onChange={(event) => setNomorQr(event.target.value)}
-                placeholder="Masukkan nomor QR pada kartu siswa"
-                disabled={submitting}
-                className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-400 disabled:opacity-60"
-              />
-              <p className="text-xs text-slate-400">
-                Pastikan nomor QR benar. Jangan mengisi atas nama siswa lain; tautan bersama tidak memverifikasi identitas pengisi.
-              </p>
-              <button
-                type="submit"
-                disabled={submitting || !nomorQr.trim()}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                {submitting ? 'Menyimpan presensi...' : 'Kirim presensi'}
-              </button>
-              {submission && (
-                <p
-                  role={submission.error ? 'alert' : 'status'}
-                  className={`text-sm ${submission.error ? 'text-rose-300' : 'text-emerald-300'}`}
-                >
-                  {submission.message}
+
+            {!isScanning && !cameraStarting && !completed && (
+              <form onSubmit={startFaceScan} className="space-y-3">
+                <label htmlFor="online-attendance-student-id" className="block text-sm font-medium text-slate-200">
+                  Nama siswa atau nomor QR
+                </label>
+                <input
+                  id="online-attendance-student-id"
+                  type="text"
+                  autoComplete="off"
+                  required
+                  maxLength={64}
+                  value={studentIdentifier}
+                  onChange={(event) => setStudentIdentifier(event.target.value)}
+                  placeholder="Masukkan nama lengkap atau nomor QR"
+                  disabled={cameraStarting}
+                  className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-400 disabled:opacity-60"
+                />
+                <p className="text-xs text-slate-400">
+                  Setelah mengisi data, lanjutkan ke pemindaian wajah untuk mengirim presensi.
                 </p>
-              )}
-            </form>
+                <button
+                  type="submit"
+                  disabled={cameraStarting || !studentIdentifier.trim()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {cameraStarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+                  {cameraStarting ? 'Menyiapkan kamera...' : 'Lanjutkan ke scan wajah'}
+                </button>
+              </form>
+            )}
+
+            {(isScanning || cameraStarting) && (
+              <div className="space-y-3">
+                <div className="overflow-hidden rounded-xl border border-slate-700 bg-black">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    aria-label="Pratinjau kamera untuk pemindaian wajah"
+                    className={`aspect-video w-full object-cover ${isScanning ? '' : 'invisible'}`}
+                  />
+                  {cameraStarting && (
+                    <p className="flex items-center justify-center gap-2 p-5 text-sm text-slate-300">
+                      <Loader2 className="h-4 w-4 animate-spin" /> Membuka kamera...
+                    </p>
+                  )}
+                </div>
+                <p role="status" className="flex items-center gap-2 text-sm text-slate-200">
+                  <ScanFace className="h-5 w-5 shrink-0 text-cyan-300" />
+                  {scanStatus}
+                </p>
+                {isScanning && (
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    <Square className="h-4 w-4" /> Hentikan kamera
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-blue-300/20 bg-blue-950/30 p-3 text-xs text-blue-100">
+              Pemindaian hanya mendeteksi keberadaan satu wajah melalui kamera. Gambar diproses di perangkat dan tidak
+              dikirim atau disimpan, tetapi ini bukan verifikasi identitas wajah.
+            </div>
+
+            {submission && (
+              <div
+                role={submission.error ? 'alert' : 'status'}
+                className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${
+                  submission.error
+                    ? 'border-rose-300/30 bg-rose-950/40 text-rose-200'
+                    : 'border-emerald-300/30 bg-emerald-950/40 text-emerald-100'
+                }`}
+              >
+                {submission.error ? <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" /> : <Check className="mt-0.5 h-4 w-4 shrink-0" />}
+                <span>{submission.message}</span>
+              </div>
+            )}
+
+            {completed && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCompleted(false);
+                  setSubmission(null);
+                  setStudentIdentifier('');
+                }}
+                className="rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                Selesai
+              </button>
+            )}
           </>
         ) : null}
       </section>

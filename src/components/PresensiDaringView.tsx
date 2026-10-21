@@ -89,11 +89,12 @@ export const PresensiDaringView: React.FC = () => {
 
       <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
-          <h2 className="font-semibold">Cara kerja dan akurasi</h2>
+          <h2 className="font-semibold">Cara kerja presensi</h2>
           <ul className="mt-2 list-inside list-disc space-y-1 text-blue-900">
-            <li>Siswa mengisi nomor QR yang dicocokkan dengan daftar siswa kelas.</li>
+            <li>Siswa membuka tautan, mengisi nama atau nomor QR, lalu memindai wajah melalui kamera.</li>
             <li>Waktu dan status presensi ditentukan server; satu siswa hanya dapat tercatat sekali per hari.</li>
-            <li>Tautan yang dibagikan tidak membuktikan siapa yang mengisi. Untuk verifikasi lebih kuat, gunakan akun siswa terverifikasi yang terhubung ke data sekolah.</li>
+            <li>Pemindaian hanya mendeteksi keberadaan satu wajah di perangkat; gambar tidak dikirim dan identitas wajah tidak diverifikasi.</li>
+            <li>Nama harus cocok tepat dan nama yang sama perlu menggunakan nomor QR. Tautan bersama tetap dapat digunakan orang lain.</li>
           </ul>
         </div>
 

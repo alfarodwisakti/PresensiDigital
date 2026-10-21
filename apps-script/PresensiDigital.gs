@@ -1029,15 +1029,30 @@ function doPost(e) {
           return outputJson({ success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." });
         }
 
-        const nomorQr = asText(body.nomorQr);
-        if (!nomorQr) return outputJson({ success: false, message: "Nomor QR wajib diisi." });
+        const studentIdentifier = asText(body.nomorQr || body.nama);
+        if (!studentIdentifier) return outputJson({ success: false, message: "Nama siswa atau nomor QR wajib diisi." });
 
-        const cleanQr = nomorQr.toLowerCase();
-        const siswa = getDaftarSiswa(onlineSession.kelas).find((item) =>
-          item.nomorQr.toLowerCase() === cleanQr
-        );
+        const cleanIdentifier = studentIdentifier.toLowerCase();
+        const cleanName = cleanIdentifier.replace(/\s+/g, " ");
+        const sessionStudents = getDaftarSiswa(onlineSession.kelas);
+        const siswa = sessionStudents.find((item) =>
+          item.nomorQr.toLowerCase() === cleanIdentifier
+        ) || (() => {
+          const nameMatches = sessionStudents.filter((item) =>
+            item.nama.toLowerCase().replace(/\s+/g, " ") === cleanName
+          );
+          return nameMatches.length === 1 ? nameMatches[0] : null;
+        })();
         if (!siswa) {
-          return outputJson({ success: false, message: "Nomor QR tidak terdaftar di kelas sesi ini." });
+          const duplicateName = sessionStudents.some((item) =>
+            item.nama.toLowerCase().replace(/\s+/g, " ") === cleanName
+          );
+          return outputJson({
+            success: false,
+            message: duplicateName
+              ? "Nama siswa tidak unik di kelas sesi ini. Gunakan nomor QR."
+              : "Nama siswa atau nomor QR tidak terdaftar di kelas sesi ini."
+          });
         }
 
         const attendanceTime = getAttendanceDateTime();
@@ -1052,7 +1067,7 @@ function doPost(e) {
         let diperbaruiDariAlpa = false;
         try {
           sudahAbsen = getPresensiRows().some((record) =>
-            record.nomorQr.toLowerCase() === cleanQr && normalizeDate(record.tanggal) === tanggal
+            record.nomorQr.toLowerCase() === siswa.nomorQr.toLowerCase() && normalizeDate(record.tanggal) === tanggal
           );
           if (sudahAbsen) {
             diperbaruiDariAlpa = updateAutomaticAlpaRecord(

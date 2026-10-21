@@ -48,8 +48,8 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
   return callAPI("getSesiPresensiDaring", { sessionToken: token });
 }
 
-export async function submitOnlineAttendance(sessionToken: string, nomorQr: string): Promise<ApiResponse> {
-  const response = await callAPI("simpanPresensiDaring", { sessionToken, nomorQr });
+export async function submitOnlineAttendance(sessionToken: string, studentIdentifier: string): Promise<ApiResponse> {
+  const response = await callAPI("simpanPresensiDaring", { sessionToken, nomorQr: studentIdentifier });
   if (!response.success && response.message?.includes("Action simpanPresensiDaring belum diimplementasi")) {
     return {
       ...response,
