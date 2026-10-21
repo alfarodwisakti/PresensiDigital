@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { callSupabaseAttendanceAPI } from './supabaseAttendance';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbxNod1zZQju0zO_i1XTfwIA2PY74mksAEh3fx6kEOeXMr8ZKT29-wMsKk_uNRUQ5yuFGA/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzotsk1nzXkB4oEsV_lzycVr85ccGNWYVQGk0F34C-csCy1qiTrrZPP5wzHDdhQ1ViSUw/exec";
 
 const INITIAL_SISWA: Siswa[] = [];
 const USE_SUPABASE_ATTENDANCE = import.meta.env.VITE_ATTENDANCE_BACKEND === 'supabase';
