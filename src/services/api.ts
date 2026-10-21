@@ -7,6 +7,7 @@ const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzotsk1nzXkB4oE
 
 const INITIAL_SISWA: Siswa[] = [];
 const USE_SUPABASE_ATTENDANCE = import.meta.env.VITE_ATTENDANCE_BACKEND === 'supabase';
+// Online sessions and their student lookup remain in Apps Script/Google Sheets.
 const SUPABASE_ATTENDANCE_ACTIONS = new Set([
   'getDaftarSiswa',
   'tambahSiswa',
@@ -50,6 +51,12 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
 
 export async function submitOnlineAttendance(sessionToken: string, studentIdentifier: string): Promise<ApiResponse> {
   const response = await callAPI("simpanPresensiDaring", { sessionToken, nomorQr: studentIdentifier });
+  if (!response.success && response.message?.toLowerCase().includes("nomor qr tidak terdaftar di kelas sesi ini")) {
+    return {
+      ...response,
+      message: "Backend presensi daring masih menggunakan versi lama atau data QR belum cocok. Deploy ulang Apps Script dengan versi terbaru, pastikan URL Web App di Pengaturan mengarah ke deployment tersebut, lalu buat tautan sesi baru. Kode terbaru mencocokkan nomor QR, barcode, atau nama siswa."
+    };
+  }
   if (!response.success && response.message?.includes("Action simpanPresensiDaring belum diimplementasi")) {
     return {
       ...response,

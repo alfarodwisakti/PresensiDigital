@@ -240,7 +240,8 @@ function getDaftarSiswa(kelasFilter) {
   const sampleKeys = Object.keys(rawRows[0]);
 
   const rows = rawRows.map(function (row) {
-    const nomorQr = asText(row.nomorQr || row["nomorqr"] || row["noqr"] || row.nis || row.nisn || row.kode || row.id || "");
+    const barcode = asText(row.barcode || "");
+    const nomorQr = asText(row.nomorQr || row["nomorqr"] || row["noqr"] || row.nis || row.nisn || row.kode || row.id || barcode);
     const noOrtu = asText(row.noOrtu || row["noortu"] || row["nohportu"] || row.notelp || row.notelepon || row.hportu || row.nohp || row.waortu || "");
     const kelas = asText(row.kelas || row.rombel || row.ruangankelas || "") || DEFAULT_KELAS;
 
@@ -257,7 +258,7 @@ function getDaftarSiswa(kelasFilter) {
 
     return {
       nomorQr: nomorQr,
-      barcode: nomorQr,
+      barcode: barcode || nomorQr,
       nama: nama,
       kelas: kelas,
       noOrtu: noOrtu
@@ -268,7 +269,8 @@ function getDaftarSiswa(kelasFilter) {
   });
 
   if (!kelasFilter) return rows;
-  return rows.filter((item) => item.kelas.toUpperCase() === kelasFilter.toUpperCase());
+  const normalizedClassFilter = kelasFilter.trim().toUpperCase();
+  return rows.filter((item) => item.kelas.trim().toUpperCase() === normalizedClassFilter);
 }
 
 function getPresensiRows() {
@@ -1036,7 +1038,8 @@ function doPost(e) {
         const cleanName = cleanIdentifier.replace(/\s+/g, " ");
         const sessionStudents = getDaftarSiswa(onlineSession.kelas);
         const siswa = sessionStudents.find((item) =>
-          item.nomorQr.toLowerCase() === cleanIdentifier
+          item.nomorQr.trim().toLowerCase() === cleanIdentifier ||
+          item.barcode.trim().toLowerCase() === cleanIdentifier
         ) || (() => {
           const nameMatches = sessionStudents.filter((item) =>
             item.nama.toLowerCase().replace(/\s+/g, " ") === cleanName
