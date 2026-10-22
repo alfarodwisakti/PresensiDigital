@@ -5,7 +5,7 @@ const DEFAULT_API_URL = "";
 
 const INITIAL_SISWA: Siswa[] = [];
 
-export function getApiUrl(): string {https://script.google.com/macros/s/AKfycbzESnoEa6OLfYQES6YpfuxNiuAivEDbheeTVlhhIMMMxCxBSfJ-vVDMr_3lXaH4q01r/exec
+export function getApiUrl(): string {
   return localStorage.getItem("presensi_api_url") || DEFAULT_API_URL;
 }
 
