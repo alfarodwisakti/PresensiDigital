@@ -1,7 +1,7 @@
 import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbwu9APAKs1EAG7zAiVFUKtUxALEFFP-oeH6zqd4HbS91U-397fp2bRzDRXWYrP8SByS2Q/exec";
 
 const INITIAL_SISWA: Siswa[] = [];
 
@@ -153,7 +153,8 @@ function normalizeSiswaRecord(student: any): Siswa {
     barcode: barcode || nomorQr,
     nama: String(student?.nama ?? student?.Nama ?? "").trim(),
     kelas: String(student?.kelas ?? student?.Kelas ?? "").trim(),
-    noOrtu: noOrtu || undefined
+    noOrtu: noOrtu || undefined,
+    faceRegistered: Boolean(student?.faceRegistered)
   };
 }
 
@@ -242,7 +243,13 @@ function executeLocalAction(action: string, payload: any): ApiResponse {
     }
     const cleanBarcode = String(barcode ?? nomorQr).trim();
     const list = getLocalSiswa();
-    list.push({ nomorQr: nomorQr.trim(), barcode: cleanBarcode || nomorQr.trim(), nama: nama.trim(), kelas: kelas.trim() });
+    list.push({
+      nomorQr: nomorQr.trim(),
+      barcode: cleanBarcode || nomorQr.trim(),
+      nama: nama.trim(),
+      kelas: kelas.trim(),
+      faceRegistered: Array.isArray(payload.faceDescriptor) && payload.faceDescriptor.length === 128
+    });
     saveLocalSiswa(list);
     return { success: true };
   }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Users, 
   UserPlus, 
@@ -11,10 +11,13 @@ import {
   CheckCircle2, 
   X,
   Sparkles,
-  QrCode
+  QrCode,
+  Camera,
+  ScanFace
 } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { Siswa } from '../types';
+import { FaceEnrollmentCamera } from './FaceEnrollmentCamera';
 
 export const SiswaView: React.FC = () => {
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
@@ -27,6 +30,11 @@ export const SiswaView: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [faceDescriptor, setFaceDescriptor] = useState<number[] | null>(null);
+  const [faceRegistered, setFaceRegistered] = useState(false);
+  const [faceDescriptorChanged, setFaceDescriptorChanged] = useState(false);
+  const [faceConsent, setFaceConsent] = useState(false);
+  const [showFaceCamera, setShowFaceCamera] = useState(false);
 
   // Delete Confirm Modal
   const [deleteTarget, setDeleteTarget] = useState<Siswa | null>(null);
@@ -79,6 +87,11 @@ export const SiswaView: React.FC = () => {
       return;
     }
 
+    if (faceDescriptorChanged && faceDescriptor && !faceConsent) {
+      setFormError('Persetujuan siswa dan orang tua/wali diperlukan untuk menyimpan data wajah.');
+      return;
+    }
+
     if (/\s/.test(cleanQr)) {
       setFormError('Nomor QR tidak boleh mengandung spasi.');
       return;
@@ -98,12 +111,14 @@ export const SiswaView: React.FC = () => {
     setSaving(true);
     try {
       const action = isEditing ? "editSiswa" : "tambahSiswa";
-      const res = await callAPI(action, {
+      const payload: Record<string, unknown> = {
         nomorQr: cleanQr,
         barcode: cleanQr,
         nama: cleanNama,
         kelas: DEFAULT_KELAS
-      });
+      };
+      if (faceDescriptorChanged) payload.faceDescriptor = faceDescriptor;
+      const res = await callAPI(action, payload);
 
       if (res.success) {
         showToast(isEditing ? `Data ${cleanNama} berhasil diperbarui!` : `Siswa ${cleanNama} berhasil ditambahkan!`);
@@ -124,6 +139,10 @@ export const SiswaView: React.FC = () => {
     setNama(s.nama);
     setIsEditing(true);
     setFormError('');
+    setFaceDescriptor(null);
+    setFaceRegistered(Boolean(s.faceRegistered));
+    setFaceDescriptorChanged(false);
+    setFaceConsent(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -132,7 +151,18 @@ export const SiswaView: React.FC = () => {
     setNama('');
     setIsEditing(false);
     setFormError('');
+    setFaceDescriptor(null);
+    setFaceRegistered(false);
+    setFaceDescriptorChanged(false);
+    setFaceConsent(false);
+    setShowFaceCamera(false);
   };
+
+  const handleFaceCapture = useCallback((descriptor: number[]) => {
+    setFaceDescriptor(descriptor);
+    setFaceDescriptorChanged(true);
+    setShowFaceCamera(false);
+  }, []);
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
@@ -350,6 +380,60 @@ export const SiswaView: React.FC = () => {
             </div>
           </div>
 
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                  <ScanFace className="h-4 w-4 text-blue-600" /> Data wajah
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {faceDescriptorChanged
+                    ? faceDescriptor
+                      ? 'Vektor wajah siap disimpan.'
+                      : 'Data wajah akan dihapus saat disimpan.'
+                    : faceRegistered
+                      ? 'Vektor wajah sudah terdaftar.'
+                      : 'Opsional. Foto diproses di perangkat dan tidak disimpan.'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Jika direkam, descriptor 128 angka disimpan pada Sheet Siswa; foto tidak dikirim atau disimpan.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFaceCamera(true)}
+                  disabled={!faceConsent || saving}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Camera className="h-4 w-4" />
+                  {faceRegistered || faceDescriptor ? 'Rekam ulang wajah' : 'Rekam wajah'}
+                </button>
+                {(faceRegistered || faceDescriptor) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFaceDescriptor(null);
+                      setFaceDescriptorChanged(true);
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-white"
+                  >
+                    Hapus data wajah
+                  </button>
+                )}
+              </div>
+            </div>
+            <label className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-slate-600">
+              <input
+                type="checkbox"
+                checked={faceConsent}
+                onChange={(event) => setFaceConsent(event.target.checked)}
+                className="mt-0.5"
+              />
+              Saya telah memperoleh persetujuan siswa dan orang tua/wali untuk merekam serta menyimpan data biometrik wajah.
+            </label>
+          </div>
+
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
@@ -423,7 +507,14 @@ export const SiswaView: React.FC = () => {
                 filtered.map((s) => (
                   <tr key={s.nomorQr} className="hover:bg-slate-50/70 transition">
                     <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-600">{s.nomorQr}</td>
-                    <td className="py-3 px-4 font-semibold text-slate-800">{s.nama}</td>
+                    <td className="py-3 px-4 font-semibold text-slate-800">
+                      {s.nama}
+                      {s.faceRegistered && (
+                        <span className="mt-1 flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+                          <ScanFace className="h-3 w-3" /> Data wajah terdaftar
+                        </span>
+                      )}
+                    </td>
                     <td className="py-3 px-4">
                       <span className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium">
                         {s.kelas}
@@ -492,6 +583,13 @@ export const SiswaView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {showFaceCamera && (
+        <FaceEnrollmentCamera
+          onCapture={handleFaceCapture}
+          onClose={() => setShowFaceCamera(false)}
+        />
       )}
 
     </div>

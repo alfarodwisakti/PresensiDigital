@@ -1,0 +1,163 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Loader2, X } from 'lucide-react';
+import type * as FaceApi from 'face-api.js';
+import '@tensorflow/tfjs-core/dist/backends/cpu/backend_cpu';
+import '@tensorflow/tfjs-core/dist/backends/webgl/backend_webgl';
+
+interface FaceEnrollmentCameraProps {
+  onCapture: (descriptor: number[]) => void;
+  onClose: () => void;
+}
+
+let modelsPromise: Promise<typeof FaceApi> | null = null;
+
+function loadFaceModels(): Promise<typeof FaceApi> {
+  if (!modelsPromise) {
+    modelsPromise = import('face-api.js').then(async (faceapi) => {
+      const modelUrl = `${import.meta.env.BASE_URL}face-models`;
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
+        faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
+        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl)
+      ]);
+      return faceapi;
+    }).catch((error: unknown) => {
+      modelsPromise = null;
+      throw error;
+    });
+  }
+  return modelsPromise;
+}
+
+export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCapture, onClose }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(false);
+  const scanningRef = useRef(false);
+  const samplesRef = useRef<number[][]>([]);
+  const [status, setStatus] = useState('Meminta akses kamera...');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let faceapi: typeof FaceApi;
+
+    const stopCamera = () => {
+      scanningRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
+    };
+
+    const scan = async () => {
+      if (!mountedRef.current || !scanningRef.current) return;
+      const video = videoRef.current;
+      if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        try {
+          const detections = await faceapi
+            .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+            .withFaceLandmarks(true)
+            .withFaceDescriptors();
+
+          if (!mountedRef.current || !scanningRef.current) return;
+          if (detections.length === 1) {
+            samplesRef.current.push(Array.from(detections[0].descriptor));
+            if (samplesRef.current.length >= 3) {
+              const descriptor = samplesRef.current[0].map((_, index) =>
+                samplesRef.current.reduce((sum, sample) => sum + sample[index], 0) / samplesRef.current.length
+              );
+              stopCamera();
+              onCapture(descriptor);
+              return;
+            }
+            setStatus(`Wajah terdeteksi. Tahan posisi (${samplesRef.current.length}/3)...`);
+          } else {
+            samplesRef.current = [];
+            setStatus(detections.length > 1
+              ? 'Pastikan hanya satu wajah terlihat.'
+              : 'Posisikan wajah di tengah kamera.');
+          }
+        } catch (scanError) {
+          stopCamera();
+          setError(scanError instanceof Error ? scanError.message : 'Gagal memproses wajah.');
+          return;
+        }
+      }
+      timerRef.current = setTimeout(() => void scan(), 250);
+    };
+
+    const startCamera = async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Browser ini tidak mendukung akses kamera.');
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+        });
+        if (!mountedRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        const video = videoRef.current;
+        if (!video) throw new Error('Tampilan kamera tidak tersedia.');
+        video.srcObject = stream;
+        await video.play();
+        setStatus('Memuat model pengenalan wajah...');
+        faceapi = await loadFaceModels();
+        if (!mountedRef.current) return;
+        scanningRef.current = true;
+        setStatus('Posisikan wajah di tengah kamera.');
+        void scan();
+      } catch (cameraError) {
+        if (!mountedRef.current) return;
+        setError(cameraError instanceof Error ? cameraError.message : 'Kamera tidak dapat dimulai.');
+        streamRef.current?.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+    };
+
+    void startCamera();
+    return () => {
+      mountedRef.current = false;
+      scanningRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    };
+  }, [onCapture]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+      <section role="dialog" aria-modal="true" aria-labelledby="face-enrollment-title" className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+        <div className="flex items-center justify-between">
+          <h2 id="face-enrollment-title" className="flex items-center gap-2 text-lg font-bold text-slate-900">
+            <Camera className="h-5 w-5 text-blue-600" /> Rekam data wajah
+          </h2>
+          <button type="button" onClick={onClose} aria-label="Tutup kamera" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="overflow-hidden rounded-xl bg-slate-950">
+          <video ref={videoRef} autoPlay muted playsInline className="aspect-video w-full object-cover [transform:scaleX(-1)]" />
+        </div>
+
+        <p role={error ? 'alert' : 'status'} className={`text-sm ${error ? 'text-rose-700' : 'text-slate-600'}`}>
+          {error ? error : <><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />{status}</>}
+        </p>
+        <p className="text-xs leading-relaxed text-slate-500">
+          Kamera diproses di perangkat ini. Foto tidak disimpan atau dikirim; hanya descriptor vektor wajah yang direkam.
+        </p>
+        <div className="flex justify-end">
+          <button type="button" onClick={onClose} className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200">
+            Tutup
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+};

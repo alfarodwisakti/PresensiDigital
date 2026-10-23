@@ -250,7 +250,7 @@ function getDaftarSiswa(kelasFilter) {
     let nama = asText(row.nama || row["namasiswa"] || row["namalengkap"] || "");
     if (!nama) {
       sampleKeys.forEach(function (k) {
-        if (k === "nomorqr" || k === "noqr" || k === "nis" || k === "nisn" || k === "kode" || k === "id" || k === "kelas" || k === "barcode") return;
+        if (k === "nomorqr" || k === "noqr" || k === "nis" || k === "nisn" || k === "kode" || k === "id" || k === "kelas" || k === "barcode" || k === "facedescriptor") return;
         const cell = asText(row[k]);
         if (cell && isNaN(Number(cell)) && cell !== kelas && cell.length > nama.length) nama = cell;
       });
@@ -261,7 +261,8 @@ function getDaftarSiswa(kelasFilter) {
       barcode: barcode || nomorQr,
       nama: nama,
       kelas: kelas,
-      noOrtu: noOrtu
+      noOrtu: noOrtu,
+      faceRegistered: Boolean(parseFaceDescriptor(row.facedescriptor))
     };
   }).filter(function (s) {
     // Buang baris kop/kosong/catatan: siswa valid minimal punya Nomor QR dan Nama.
@@ -271,6 +272,23 @@ function getDaftarSiswa(kelasFilter) {
   if (!kelasFilter) return rows;
   const normalizedClassFilter = kelasFilter.trim().toUpperCase();
   return rows.filter((item) => item.kelas.trim().toUpperCase() === normalizedClassFilter);
+}
+
+function parseFaceDescriptor(value) {
+  if (Array.isArray(value)) {
+    var descriptor = value;
+  } else {
+    try {
+      descriptor = JSON.parse(asText(value));
+    } catch (error) {
+      return null;
+    }
+  }
+  if (!Array.isArray(descriptor) || descriptor.length !== 128) return null;
+  for (var i = 0; i < descriptor.length; i++) {
+    if (typeof descriptor[i] !== "number" || !isFinite(descriptor[i])) return null;
+  }
+  return descriptor;
 }
 
 function getPresensiRows() {
@@ -799,12 +817,26 @@ function doPost(e) {
         const dup = existing.find(s => s.nomorQr.toLowerCase() === nomorQr.toLowerCase());
         if (dup) return outputJson({ success: false, message: "Nomor QR '" + nomorQr + "' sudah terdaftar atas nama " + dup.nama + "." });
 
-        const headerRow = sheetSiswa.getDataRange().getDisplayValues()[0].map(h => asText(h).toLowerCase().replace(/\s+/g, ""));
+        const faceDescriptor = body.faceDescriptor == null ? null : parseFaceDescriptor(body.faceDescriptor);
+        if (body.faceDescriptor != null && !faceDescriptor) {
+          return outputJson({ success: false, message: "Data vektor wajah tidak valid." });
+        }
+        const sheetValues = sheetSiswa.getDataRange().getDisplayValues();
+        const headerIndex = findHeaderRowIndex(sheetValues, QR_HEADER_CANDIDATES.concat(NAMA_HEADER_CANDIDATES));
+        if (headerIndex < 0) return outputJson({ success: false, message: "Header kolom siswa tidak ditemukan." });
+        const headerRow = sheetValues[headerIndex].map(h => asText(h).toLowerCase().replace(/[^a-z0-9]/g, ""));
+        let faceDescriptorCol = headerRow.indexOf("facedescriptor");
+        if (faceDescriptorCol < 0) {
+          faceDescriptorCol = headerRow.length;
+          headerRow.push("facedescriptor");
+          sheetSiswa.getRange(headerIndex + 1, faceDescriptorCol + 1).setValue("Face Descriptor");
+        }
         const rowArr = headerRow.map(h => {
           if (h === "nomorqr" || h === "noqr" || h === "nisn" || h === "nis") return nomorQr;
           if (h === "barcode") return asText(body.barcode) || nomorQr;
           if (h === "nama") return nama;
           if (h === "kelas") return kelas;
+          if (h === "facedescriptor") return faceDescriptor ? JSON.stringify(faceDescriptor) : "";
           if (getOrtuHeaderCandidates().indexOf(h.replace(/[^a-z0-9]/g, "")) >= 0) return noOrtu;
           return "";
         });
@@ -821,23 +853,40 @@ function doPost(e) {
         if (!sheetSiswa) return outputJson({ success: false, message: "Sheet '" + SHEET_DATA_SISWA + "' tidak ditemukan." });
 
         const values = sheetSiswa.getDataRange().getValues();
-        const headers = values[0].map(h => asText(h).toLowerCase().replace(/\s+/g, ""));
+        const headerIndex = findHeaderRowIndex(values, QR_HEADER_CANDIDATES.concat(NAMA_HEADER_CANDIDATES));
+        if (headerIndex < 0) return outputJson({ success: false, message: "Header kolom siswa tidak ditemukan." });
+        const headers = values[headerIndex].map(h => asText(h).toLowerCase().replace(/[^a-z0-9]/g, ""));
         const qrCol = headers.findIndex(h => h === "nomorqr" || h === "noqr" || h === "nisn" || h === "nis");
         if (qrCol < 0) return outputJson({ success: false, message: "Kolom Nomor QR tidak ditemukan di sheet Siswa." });
+
+        const hasFaceDescriptor = Object.prototype.hasOwnProperty.call(body, "faceDescriptor");
+        const faceDescriptor = body.faceDescriptor == null ? null : parseFaceDescriptor(body.faceDescriptor);
+        if (hasFaceDescriptor && body.faceDescriptor != null && !faceDescriptor) {
+          return outputJson({ success: false, message: "Data vektor wajah tidak valid." });
+        }
 
         if (body.noOrtu != null && asText(body.noOrtu) !== "") {
           const cekFormat = normalizeWhatsAppNumber(asText(body.noOrtu));
           if (!cekFormat.success) return outputJson({ success: false, message: "Nomor WhatsApp orang tua tidak valid: " + cekFormat.message });
         }
 
-        for (let i = 1; i < values.length; i++) {
+        for (let i = headerIndex + 1; i < values.length; i++) {
           if (asText(values[i][qrCol]).toLowerCase() === nomorQr) {
             const namaIdx = headers.indexOf("nama");
             const kelasIdx = headers.indexOf("kelas");
             const ortuIdx = headers.findIndex(h => getOrtuHeaderCandidates().indexOf(h.replace(/[^a-z0-9]/g, "")) >= 0);
+            let faceDescriptorIdx = headers.indexOf("facedescriptor");
             if (namaIdx >= 0 && body.nama != null) values[i][namaIdx] = asText(body.nama);
             if (kelasIdx >= 0 && body.kelas != null) values[i][kelasIdx] = asText(body.kelas);
             if (ortuIdx >= 0 && body.noOrtu != null) values[i][ortuIdx] = asText(body.noOrtu);
+            if (hasFaceDescriptor) {
+              if (faceDescriptorIdx < 0) {
+                faceDescriptorIdx = headers.length;
+                headers.push("facedescriptor");
+                sheetSiswa.getRange(headerIndex + 1, faceDescriptorIdx + 1).setValue("Face Descriptor");
+              }
+              values[i][faceDescriptorIdx] = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
+            }
             sheetSiswa.getRange(i + 1, 1, 1, values[i].length).setValues([values[i]]);
             notifyRealtimeClassDataChanged();
             return outputJson({ success: true, message: "Data siswa berhasil diperbarui." });

@@ -5,6 +5,7 @@ export interface Siswa {
   kelas: string;
   email?: string;
   noOrtu?: string;
+  faceRegistered?: boolean;
 }
 
 export type StatusPresensi = 'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa';
