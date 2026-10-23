@@ -5,7 +5,6 @@ import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-core/dist/backends/webgl/backend_webgl';
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
