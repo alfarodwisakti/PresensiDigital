@@ -4,7 +4,8 @@ import type * as FaceApi from 'face-api.js';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import '@tensorflow/tfjs-core/dist/backends/cpu/backend_cpu';
+import * as tf from '@tensorflow/tfjs-core';
+import '@tensorflow/tfjs-core/dist/backends/webgl/backend_webgl';
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
@@ -50,14 +51,7 @@ function loadFaceRuntime(): Promise<FaceRuntime> {
       import('@mediapipe/tasks-vision')
     ]).then(async ([faceapi, vision]) => {
       const modelUrl = `${import.meta.env.BASE_URL}face-models`;
-      const backendReady = await faceapi.tf.setBackend('cpu');
-      if (!backendReady) {
-        throw new Error('Backend TensorFlow CPU tidak tersedia untuk membuat vektor wajah.');
-      }
       await faceapi.tf.ready();
-      if (faceapi.tf.getBackend() !== 'cpu') {
-        throw new Error('Backend TensorFlow CPU gagal diaktifkan.');
-      }
       const [landmarker] = await Promise.all([
         vision.FaceLandmarker.createFromOptions(
           { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
@@ -147,7 +141,16 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             }
             context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
             stage = 'membuat vektor wajah';
-            const descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+            let descriptorResult: Float32Array | Float32Array[];
+            try {
+              descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+            } catch (gpuError) {
+              console.warn('Backend GPU gagal saat membuat vektor wajah; mencoba backend CPU.', gpuError);
+              const cpuReady = await runtime.faceapi.tf.setBackend('cpu');
+              if (!cpuReady) throw gpuError;
+              await runtime.faceapi.tf.ready();
+              descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+            }
             if (!mountedRef.current || !scanningRef.current) return;
             const descriptor = Array.isArray(descriptorResult) ? descriptorResult[0] : descriptorResult;
             if (!descriptor || descriptor.length !== 128) {

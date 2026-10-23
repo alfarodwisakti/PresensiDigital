@@ -9,9 +9,14 @@ export default defineConfig(() => {
     base: '/',
     plugins: [react(), tailwindcss()],
     resolve: {
-      alias: {
-        '@': path.resolve(__dirname, '.'),
-      },
+      dedupe: ['@tensorflow/tfjs-core'],
+      alias: [
+        {
+          find: /^@tensorflow\/tfjs-core$/,
+          replacement: path.resolve(__dirname, 'node_modules/@tensorflow/tfjs-core/dist/index.js'),
+        },
+        { find: '@', replacement: path.resolve(__dirname, '.') },
+      ],
     },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
