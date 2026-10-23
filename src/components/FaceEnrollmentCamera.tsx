@@ -23,7 +23,6 @@ function checkFaceFrame(
   const centerY = (box.y + box.height / 2) / videoHeight;
   const width = box.width / videoWidth;
   const height = box.height / videoHeight;
-  const faceRatio = (box.width / box.height) * (videoWidth / videoHeight);
 
   if (centerX < 0.43) return { fits: false, status: 'Geser wajah sedikit ke kanan.' };
   if (centerX > 0.57) return { fits: false, status: 'Geser wajah sedikit ke kiri.' };
@@ -31,7 +30,6 @@ function checkFaceFrame(
   if (centerY > 0.60) return { fits: false, status: 'Naikkan posisi wajah ke dalam frame.' };
   if (width < 0.27 || height < 0.50) return { fits: false, status: 'Dekatkan wajah hingga memenuhi frame.' };
   if (width > 0.44 || height > 0.82) return { fits: false, status: 'Jauhkan wajah agar seluruhnya masuk frame.' };
-  if (faceRatio < 0.50 || faceRatio > 0.88) return { fits: false, status: 'Atur jarak agar rasio wajah pas di dalam frame.' };
 
   return { fits: true, status: 'Pas! Tahan posisi wajah di dalam frame.' };
 }
