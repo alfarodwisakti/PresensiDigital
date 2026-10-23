@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2, ScanFace, X } from 'lucide-react';
 import type * as FaceApi from 'face-api.js';
+import type { FaceLandmarker } from '@mediapipe/tasks-vision';
+import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
+import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import '@tensorflow/tfjs-core/dist/backends/cpu/backend_cpu';
 import '@tensorflow/tfjs-core/dist/backends/webgl/backend_webgl';
 
@@ -34,29 +37,46 @@ function checkFaceFrame(
   return { fits: true, status: 'Pas! Tahan posisi wajah di dalam frame.' };
 }
 
-let modelsPromise: Promise<typeof FaceApi> | null = null;
+interface FaceRuntime {
+  faceapi: typeof FaceApi;
+  landmarker: FaceLandmarker;
+}
 
-function loadFaceModels(): Promise<typeof FaceApi> {
-  if (!modelsPromise) {
-    modelsPromise = import('face-api.js').then(async (faceapi) => {
+let runtimePromise: Promise<FaceRuntime> | null = null;
+
+function loadFaceRuntime(): Promise<FaceRuntime> {
+  if (!runtimePromise) {
+    runtimePromise = Promise.all([
+      import('face-api.js'),
+      import('@mediapipe/tasks-vision')
+    ]).then(async ([faceapi, vision]) => {
       const modelUrl = `${import.meta.env.BASE_URL}face-models`;
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
-        faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl),
+      const [landmarker] = await Promise.all([
+        vision.FaceLandmarker.createFromOptions(
+          { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
+          {
+            baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
+            runningMode: 'VIDEO',
+            numFaces: 2,
+            minFaceDetectionConfidence: 0.4,
+            minFacePresenceConfidence: 0.4
+          }
+        ),
         faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl)
       ]);
-      return faceapi;
+      return { faceapi, landmarker };
     }).catch((error: unknown) => {
-      modelsPromise = null;
+      runtimePromise = null;
       throw error;
     });
   }
-  return modelsPromise;
+  return runtimePromise;
 }
 
 export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCapture, onClose }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const runtimeRef = useRef<FaceRuntime | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(false);
   const scanningRef = useRef(false);
@@ -69,8 +89,6 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
 
   useEffect(() => {
     mountedRef.current = true;
-    let faceapi: typeof FaceApi;
-
     const stopCamera = () => {
       scanningRef.current = false;
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -82,20 +100,22 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
     const scan = async () => {
       if (!mountedRef.current || !scanningRef.current) return;
       const video = videoRef.current;
-      if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      const runtime = runtimeRef.current;
+      if (video && runtime && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         try {
-          const detections = await faceapi
-            .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.3 }))
-            .withFaceLandmarks(true)
-            .withFaceDescriptors();
-
+          const result = runtime.landmarker.detectForVideo(video, performance.now());
           if (!mountedRef.current || !scanningRef.current) return;
-          if (detections.length === 1) {
-            const frame = checkFaceFrame(
-              detections[0].detection.box,
-              video.videoWidth,
-              video.videoHeight
-            );
+          const faces = result.faceLandmarks;
+          if (faces.length === 1) {
+            const points = faces[0];
+            const xs = points.map((point) => point.x * video.videoWidth);
+            const ys = points.map((point) => point.y * video.videoHeight);
+            const left = Math.max(0, Math.min(...xs));
+            const top = Math.max(0, Math.min(...ys));
+            const right = Math.min(video.videoWidth, Math.max(...xs));
+            const bottom = Math.min(video.videoHeight, Math.max(...ys));
+            const faceBox = { x: left, y: top, width: right - left, height: bottom - top };
+            const frame = checkFaceFrame(faceBox, video.videoWidth, video.videoHeight);
             if (!frame.fits) {
               samplesRef.current = [];
               setCaptureProgress(0);
@@ -105,7 +125,26 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
               return;
             }
             setFrameFits(true);
-            samplesRef.current.push(Array.from(detections[0].descriptor));
+            setStatus('Wajah pas. Membaca ciri wajah...');
+            const size = Math.max(faceBox.width, faceBox.height) * 1.35;
+            const sourceX = Math.max(0, faceBox.x + faceBox.width / 2 - size / 2);
+            const sourceY = Math.max(0, faceBox.y + faceBox.height / 2 - size / 2);
+            const sourceSize = Math.min(size, video.videoWidth - sourceX, video.videoHeight - sourceY);
+            const crop = document.createElement('canvas');
+            crop.width = 256;
+            crop.height = 256;
+            const context = crop.getContext('2d');
+            if (!context || sourceSize <= 0) {
+              throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
+            }
+            context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
+            const descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+            if (!mountedRef.current || !scanningRef.current) return;
+            const descriptor = Array.isArray(descriptorResult) ? descriptorResult[0] : descriptorResult;
+            if (!descriptor || descriptor.length !== 128) {
+              throw new Error('Vektor wajah tidak berhasil dibuat. Coba tambah pencahayaan dan hadapkan wajah ke kamera.');
+            }
+            samplesRef.current.push(Array.from(descriptor));
             setCaptureProgress(samplesRef.current.length);
             if (samplesRef.current.length >= 3) {
               const descriptor = samplesRef.current[0].map((_, index) =>
@@ -120,8 +159,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             samplesRef.current = [];
             setCaptureProgress(0);
             setFrameFits(false);
-            setStatus(detections.length > 1
-              ? `Terdeteksi ${detections.length} wajah. Pastikan hanya satu wajah terlihat.`
+            setStatus(faces.length > 1
+              ? `Terdeteksi ${faces.length} wajah. Pastikan hanya satu wajah terlihat.`
               : 'Wajah belum terdeteksi. Hadapkan wajah ke kamera dan pastikan cahaya cukup.');
           }
         } catch (scanError) {
@@ -152,11 +191,11 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         video.srcObject = stream;
         await video.play();
         setStatus('Memuat model pengenalan wajah...');
-        faceapi = await loadFaceModels();
+        runtimeRef.current = await loadFaceRuntime();
         if (!mountedRef.current) return;
         scanningRef.current = true;
         setLoadingModels(false);
-        setStatus('Mencari wajah...');
+        setStatus('Kamera siap. Mencari wajah...');
         void scan();
       } catch (cameraError) {
         if (!mountedRef.current) return;
@@ -173,6 +212,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
       if (timerRef.current) clearTimeout(timerRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
     };
   }, [onCapture]);
 
