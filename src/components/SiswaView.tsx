@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Users, 
   UserPlus, 
@@ -20,6 +20,7 @@ import { Siswa } from '../types';
 import { FaceEnrollmentCamera } from './FaceEnrollmentCamera';
 
 export const SiswaView: React.FC = () => {
+  const studentFormRef = useRef<HTMLDivElement | null>(null);
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -143,7 +144,9 @@ export const SiswaView: React.FC = () => {
     setFaceRegistered(Boolean(s.faceRegistered));
     setFaceDescriptorChanged(false);
     setFaceConsent(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    requestAnimationFrame(() => {
+      studentFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   const resetForm = () => {
@@ -309,7 +312,7 @@ export const SiswaView: React.FC = () => {
       </div>
 
       {/* Form Tambah / Edit Siswa */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+      <div ref={studentFormRef} className="scroll-mt-4 bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2 font-bold text-sm text-slate-800">
             {isEditing ? <Edit3 className="w-4 h-4 text-blue-600" /> : <UserPlus className="w-4 h-4 text-blue-600" />}
@@ -432,6 +435,11 @@ export const SiswaView: React.FC = () => {
               />
               Saya telah memperoleh persetujuan siswa dan orang tua/wali untuk merekam serta menyimpan data biometrik wajah.
             </label>
+            {!faceConsent && (
+              <p className="text-xs font-medium text-amber-700">
+                Centang persetujuan di atas untuk mengaktifkan tombol rekam wajah.
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-3 pt-2">
