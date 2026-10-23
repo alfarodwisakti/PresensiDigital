@@ -36,6 +36,10 @@ export const SiswaView: React.FC = () => {
   const [faceDescriptorChanged, setFaceDescriptorChanged] = useState(false);
   const [faceConsent, setFaceConsent] = useState(false);
   const [showFaceCamera, setShowFaceCamera] = useState(false);
+  const [quickEnrollmentTarget, setQuickEnrollmentTarget] = useState<Siswa | null>(null);
+  const [quickEnrollmentConsent, setQuickEnrollmentConsent] = useState(false);
+  const [quickEnrollmentSaving, setQuickEnrollmentSaving] = useState(false);
+  const quickEnrollmentTargetRef = useRef<Siswa | null>(null);
 
   // Delete Confirm Modal
   const [deleteTarget, setDeleteTarget] = useState<Siswa | null>(null);
@@ -161,11 +165,55 @@ export const SiswaView: React.FC = () => {
     setShowFaceCamera(false);
   };
 
-  const handleFaceCapture = useCallback((descriptor: number[]) => {
+  const handleFaceCapture = useCallback(async (descriptor: number[]) => {
     setFaceDescriptor(descriptor);
     setFaceDescriptorChanged(true);
     setShowFaceCamera(false);
+
+    const student = quickEnrollmentTargetRef.current;
+    if (!student) return;
+
+    quickEnrollmentTargetRef.current = null;
+    setQuickEnrollmentTarget(null);
+    setQuickEnrollmentSaving(true);
+    showToast(`Wajah ${student.nama} tertangkap. Menyimpan data...`);
+    try {
+      const response = await callAPI('editSiswa', {
+        nomorQr: student.nomorQr,
+        nama: student.nama,
+        kelas: student.kelas || DEFAULT_KELAS,
+        faceDescriptor: descriptor
+      });
+      if (!response.success) {
+        showToast(response.message || `Gagal menyimpan data wajah ${student.nama}.`, 'error');
+        return;
+      }
+      showToast(`Data wajah ${student.nama} berhasil direkam.`);
+      await loadSiswa();
+    } catch {
+      showToast(`Terjadi kesalahan saat menyimpan data wajah ${student.nama}.`, 'error');
+    } finally {
+      setQuickEnrollmentSaving(false);
+    }
   }, []);
+
+  const openQuickEnrollment = (student: Siswa) => {
+    quickEnrollmentTargetRef.current = student;
+    setQuickEnrollmentTarget(student);
+    setQuickEnrollmentConsent(false);
+  };
+
+  const startQuickEnrollmentCamera = () => {
+    if (!quickEnrollmentTarget || !quickEnrollmentConsent) return;
+    setQuickEnrollmentTarget(null);
+    setShowFaceCamera(true);
+  };
+
+  const cancelQuickEnrollment = () => {
+    quickEnrollmentTargetRef.current = null;
+    setQuickEnrollmentTarget(null);
+    setQuickEnrollmentConsent(false);
+  };
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
@@ -533,12 +581,15 @@ export const SiswaView: React.FC = () => {
                       <div className="flex items-center justify-end gap-1.5">
                         {!s.faceRegistered && (
                           <button
-                            onClick={() => handleEdit(s)}
+                            onClick={() => openQuickEnrollment(s)}
+                            disabled={quickEnrollmentSaving}
                             title={`Rekam wajah ${s.nama}`}
-                            className="flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                            className="flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-wait disabled:opacity-50"
                           >
-                            <Camera className="h-3.5 w-3.5" />
-                            <span>Rekam wajah</span>
+                            {quickEnrollmentSaving
+                              ? <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                              : <Camera className="h-3.5 w-3.5" />}
+                            <span>{quickEnrollmentSaving ? 'Menyimpan...' : 'Rekam wajah'}</span>
                           </button>
                         )}
                         <button
@@ -604,10 +655,54 @@ export const SiswaView: React.FC = () => {
         </div>
       )}
 
+      {quickEnrollmentTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="quick-face-consent-title" className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div>
+              <h2 id="quick-face-consent-title" className="text-lg font-bold text-slate-900">
+                Rekam wajah {quickEnrollmentTarget.nama}
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                Kamera memproses wajah di perangkat. Foto tidak disimpan; hanya descriptor wajah yang disimpan pada data siswa.
+              </p>
+            </div>
+            <label className="flex items-start gap-2 text-sm leading-relaxed text-slate-700">
+              <input
+                type="checkbox"
+                checked={quickEnrollmentConsent}
+                onChange={(event) => setQuickEnrollmentConsent(event.target.checked)}
+                className="mt-1"
+              />
+              Persetujuan siswa dan orang tua/wali sudah diperoleh untuk menyimpan data biometrik wajah.
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={cancelQuickEnrollment}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={startQuickEnrollmentCamera}
+                disabled={!quickEnrollmentConsent}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Camera className="h-4 w-4" /> Buka kamera
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
       {showFaceCamera && (
         <FaceEnrollmentCamera
           onCapture={handleFaceCapture}
-          onClose={() => setShowFaceCamera(false)}
+          onClose={() => {
+            setShowFaceCamera(false);
+            quickEnrollmentTargetRef.current = null;
+          }}
         />
       )}
 

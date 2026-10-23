@@ -24,12 +24,12 @@ function checkFaceFrame(
   const width = box.width / videoWidth;
   const height = box.height / videoHeight;
 
-  if (centerX < 0.43) return { fits: false, status: 'Geser wajah sedikit ke kanan.' };
-  if (centerX > 0.57) return { fits: false, status: 'Geser wajah sedikit ke kiri.' };
-  if (centerY < 0.40) return { fits: false, status: 'Turunkan posisi wajah ke dalam frame.' };
-  if (centerY > 0.60) return { fits: false, status: 'Naikkan posisi wajah ke dalam frame.' };
-  if (width < 0.27 || height < 0.50) return { fits: false, status: 'Dekatkan wajah hingga memenuhi frame.' };
-  if (width > 0.44 || height > 0.82) return { fits: false, status: 'Jauhkan wajah agar seluruhnya masuk frame.' };
+  if (centerX < 0.36) return { fits: false, status: 'Geser wajah sedikit ke kanan.' };
+  if (centerX > 0.64) return { fits: false, status: 'Geser wajah sedikit ke kiri.' };
+  if (centerY < 0.30) return { fits: false, status: 'Turunkan posisi wajah ke dalam frame.' };
+  if (centerY > 0.70) return { fits: false, status: 'Naikkan posisi wajah ke dalam frame.' };
+  if (width < 0.18 || height < 0.30) return { fits: false, status: 'Dekatkan wajah sedikit ke kamera.' };
+  if (width > 0.55 || height > 0.90) return { fits: false, status: 'Jauhkan wajah agar seluruhnya masuk frame.' };
 
   return { fits: true, status: 'Pas! Tahan posisi wajah di dalam frame.' };
 }
