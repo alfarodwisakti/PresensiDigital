@@ -51,6 +51,7 @@ function loadFaceRuntime(): Promise<FaceRuntime> {
       import('@mediapipe/tasks-vision')
     ]).then(async ([faceapi, vision]) => {
       const modelUrl = `${import.meta.env.BASE_URL}face-models`;
+      await faceapi.tf.ready();
       const [landmarker] = await Promise.all([
         vision.FaceLandmarker.createFromOptions(
           { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
@@ -102,6 +103,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
       const video = videoRef.current;
       const runtime = runtimeRef.current;
       if (video && runtime && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        let stage = 'mendeteksi wajah';
         try {
           const result = runtime.landmarker.detectForVideo(video, performance.now());
           if (!mountedRef.current || !scanningRef.current) return;
@@ -138,7 +140,17 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
               throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
             }
             context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
-            const descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+            stage = 'membuat vektor wajah';
+            let descriptorResult: Float32Array | Float32Array[];
+            try {
+              descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+            } catch (gpuError) {
+              console.warn('Backend GPU gagal saat membuat vektor wajah; mencoba backend CPU.', gpuError);
+              const cpuReady = await runtime.faceapi.tf.setBackend('cpu');
+              if (!cpuReady) throw gpuError;
+              await runtime.faceapi.tf.ready();
+              descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+            }
             if (!mountedRef.current || !scanningRef.current) return;
             const descriptor = Array.isArray(descriptorResult) ? descriptorResult[0] : descriptorResult;
             if (!descriptor || descriptor.length !== 128) {
@@ -165,7 +177,9 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           }
         } catch (scanError) {
           stopCamera();
-          setError(scanError instanceof Error ? scanError.message : 'Gagal memproses wajah.');
+          const detail = scanError instanceof Error ? scanError.message : String(scanError);
+          console.error(`Perekaman wajah gagal saat ${stage}:`, scanError);
+          setError(`Gagal ${stage}: ${detail}`);
           return;
         }
       }
@@ -190,16 +204,19 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         if (!video) throw new Error('Tampilan kamera tidak tersedia.');
         video.srcObject = stream;
         await video.play();
-        setStatus('Memuat model pengenalan wajah...');
+        setStatus('Memuat model deteksi dan pengenalan wajah...');
         runtimeRef.current = await loadFaceRuntime();
         if (!mountedRef.current) return;
         scanningRef.current = true;
         setLoadingModels(false);
-        setStatus('Kamera siap. Mencari wajah...');
+        setStatus('Model siap. Kamera sedang mencari wajah...');
         void scan();
       } catch (cameraError) {
         if (!mountedRef.current) return;
-        setError(cameraError instanceof Error ? cameraError.message : 'Kamera tidak dapat dimulai.');
+        const detail = cameraError instanceof Error ? cameraError.message : String(cameraError);
+        console.error('Gagal menyiapkan kamera atau model wajah:', cameraError);
+        setLoadingModels(false);
+        setError(`Gagal menyiapkan kamera/model wajah: ${detail}`);
         streamRef.current?.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
       }
