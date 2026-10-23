@@ -509,11 +509,12 @@ export const SiswaView: React.FC = () => {
                     <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-600">{s.nomorQr}</td>
                     <td className="py-3 px-4 font-semibold text-slate-800">
                       {s.nama}
-                      {s.faceRegistered && (
-                        <span className="mt-1 flex items-center gap-1 text-[10px] font-medium text-emerald-700">
-                          <ScanFace className="h-3 w-3" /> Data wajah terdaftar
-                        </span>
-                      )}
+                      <span className={`mt-1 flex items-center gap-1 text-[10px] font-semibold ${
+                        s.faceRegistered ? 'text-emerald-700' : 'text-amber-700'
+                      }`}>
+                        <ScanFace className="h-3 w-3" />
+                        {s.faceRegistered ? 'Wajah sudah direkam' : 'Wajah belum direkam'}
+                      </span>
                     </td>
                     <td className="py-3 px-4">
                       <span className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium">
@@ -522,6 +523,16 @@ export const SiswaView: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        {!s.faceRegistered && (
+                          <button
+                            onClick={() => handleEdit(s)}
+                            title={`Rekam wajah ${s.nama}`}
+                            className="flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                          >
+                            <Camera className="h-3.5 w-3.5" />
+                            <span>Rekam wajah</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => handleEdit(s)}
                           title="Edit Siswa"
