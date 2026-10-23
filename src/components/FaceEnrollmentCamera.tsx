@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Loader2, X } from 'lucide-react';
+import { Camera, Loader2, ScanFace, X } from 'lucide-react';
 import type * as FaceApi from 'face-api.js';
 import '@tensorflow/tfjs-core/dist/backends/cpu/backend_cpu';
 import '@tensorflow/tfjs-core/dist/backends/webgl/backend_webgl';
@@ -24,12 +24,12 @@ function checkFaceFrame(
   const width = box.width / videoWidth;
   const height = box.height / videoHeight;
 
-  if (centerX < 0.36) return { fits: false, status: 'Geser wajah sedikit ke kanan.' };
-  if (centerX > 0.64) return { fits: false, status: 'Geser wajah sedikit ke kiri.' };
-  if (centerY < 0.30) return { fits: false, status: 'Turunkan posisi wajah ke dalam frame.' };
-  if (centerY > 0.70) return { fits: false, status: 'Naikkan posisi wajah ke dalam frame.' };
-  if (width < 0.18 || height < 0.30) return { fits: false, status: 'Dekatkan wajah sedikit ke kamera.' };
-  if (width > 0.55 || height > 0.90) return { fits: false, status: 'Jauhkan wajah agar seluruhnya masuk frame.' };
+  if (centerX < 0.28) return { fits: false, status: 'Geser wajah sedikit ke kanan.' };
+  if (centerX > 0.72) return { fits: false, status: 'Geser wajah sedikit ke kiri.' };
+  if (centerY < 0.25) return { fits: false, status: 'Turunkan posisi wajah ke dalam frame.' };
+  if (centerY > 0.75) return { fits: false, status: 'Naikkan posisi wajah ke dalam frame.' };
+  if (width < 0.15 || height < 0.20) return { fits: false, status: 'Dekatkan wajah sedikit ke kamera.' };
+  if (width > 0.72 || height > 0.98) return { fits: false, status: 'Jauhkan wajah agar seluruhnya masuk frame.' };
 
   return { fits: true, status: 'Pas! Tahan posisi wajah di dalam frame.' };
 }
@@ -63,6 +63,9 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
   const samplesRef = useRef<number[][]>([]);
   const [status, setStatus] = useState('Meminta akses kamera...');
   const [error, setError] = useState('');
+  const [loadingModels, setLoadingModels] = useState(true);
+  const [frameFits, setFrameFits] = useState(false);
+  const [captureProgress, setCaptureProgress] = useState(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -82,7 +85,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
       if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         try {
           const detections = await faceapi
-            .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+            .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.3 }))
             .withFaceLandmarks(true)
             .withFaceDescriptors();
 
@@ -95,11 +98,15 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             );
             if (!frame.fits) {
               samplesRef.current = [];
+              setCaptureProgress(0);
+              setFrameFits(false);
               setStatus(frame.status);
               timerRef.current = setTimeout(() => void scan(), 250);
               return;
             }
+            setFrameFits(true);
             samplesRef.current.push(Array.from(detections[0].descriptor));
+            setCaptureProgress(samplesRef.current.length);
             if (samplesRef.current.length >= 3) {
               const descriptor = samplesRef.current[0].map((_, index) =>
                 samplesRef.current.reduce((sum, sample) => sum + sample[index], 0) / samplesRef.current.length
@@ -111,9 +118,11 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             setStatus(`Tahan posisi (${samplesRef.current.length}/3)...`);
           } else {
             samplesRef.current = [];
+            setCaptureProgress(0);
+            setFrameFits(false);
             setStatus(detections.length > 1
-              ? 'Pastikan hanya satu wajah terlihat.'
-              : 'Sejajarkan wajah dengan frame.');
+              ? `Terdeteksi ${detections.length} wajah. Pastikan hanya satu wajah terlihat.`
+              : 'Wajah belum terdeteksi. Hadapkan wajah ke kamera dan pastikan cahaya cukup.');
           }
         } catch (scanError) {
           stopCamera();
@@ -146,7 +155,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         faceapi = await loadFaceModels();
         if (!mountedRef.current) return;
         scanningRef.current = true;
-        setStatus('Sejajarkan wajah dengan frame.');
+        setLoadingModels(false);
+        setStatus('Mencari wajah...');
         void scan();
       } catch (cameraError) {
         if (!mountedRef.current) return;
@@ -188,15 +198,15 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           >
             <path
               d="M320 45 C238 45 190 112 190 200 L190 252 C190 331 247 397 320 435 C393 397 450 331 450 252 L450 200 C450 112 402 45 320 45 Z"
-              fill="rgba(15,23,42,0.12)"
-              stroke="white"
-              strokeWidth="5"
+                fill={frameFits ? 'rgba(16,185,129,0.16)' : 'rgba(15,23,42,0.12)'}
+                stroke={frameFits ? '#34d399' : 'white'}
+                strokeWidth={frameFits ? '8' : '5'}
               strokeDasharray="12 9"
             />
             <path
               d="M145 105 V65 H185 M455 65 H495 V105 M145 375 V415 H185 M455 415 H495 V375"
               fill="none"
-              stroke="rgba(255,255,255,0.8)"
+                stroke={frameFits ? '#34d399' : 'rgba(255,255,255,0.8)'}
               strokeWidth="7"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -204,9 +214,31 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           </svg>
         </div>
 
-        <p role={error ? 'alert' : 'status'} className={`text-sm ${error ? 'text-rose-700' : 'text-slate-600'}`}>
-          {error ? error : <><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />{status}</>}
+        <p role={error ? 'alert' : 'status'} aria-live="polite" className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold ${
+          error
+            ? 'bg-rose-50 text-rose-700'
+            : frameFits
+              ? 'bg-emerald-50 text-emerald-800'
+              : loadingModels
+                ? 'bg-blue-50 text-blue-800'
+                : 'bg-amber-50 text-amber-900'
+        }`}>
+          {loadingModels && !error && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+          {!loadingModels && !error && <ScanFace className="h-4 w-4 shrink-0" />}
+          <span>{error || status}</span>
         </p>
+        {!error && !loadingModels && (
+          <div aria-label={`Progres perekaman ${captureProgress} dari 3`} className="flex gap-2">
+            {[1, 2, 3].map((sample) => (
+              <div
+                key={sample}
+                className={`h-2 flex-1 rounded-full ${
+                  captureProgress >= sample ? 'bg-emerald-500' : 'bg-slate-200'
+                }`}
+              />
+            ))}
+          </div>
+        )}
         <p className="text-xs leading-relaxed text-slate-500">
           Kamera diproses di perangkat ini. Foto tidak disimpan atau dikirim; hanya descriptor vektor wajah yang direkam.
         </p>
