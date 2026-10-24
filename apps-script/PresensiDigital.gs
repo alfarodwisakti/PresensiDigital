@@ -291,6 +291,22 @@ function parseFaceDescriptor(value) {
   return descriptor;
 }
 
+function ensureFaceDescriptorColumn(sheet, headerIndex, headers) {
+  var columnIndex = headers.indexOf("facedescriptor");
+  if (columnIndex >= 0) return columnIndex;
+
+  var lastHeaderIndex = headers.length - 1;
+  while (lastHeaderIndex >= 0 && !headers[lastHeaderIndex]) lastHeaderIndex--;
+  columnIndex = lastHeaderIndex + 1;
+
+  if (columnIndex >= sheet.getMaxColumns()) {
+    sheet.insertColumnAfter(sheet.getMaxColumns());
+  }
+  sheet.getRange(headerIndex + 1, columnIndex + 1).setValue("Face Descriptor");
+  headers[columnIndex] = "facedescriptor";
+  return columnIndex;
+}
+
 function getPresensiRows() {
   return readSheetRows(SHEET_PRESENSI).map((row) => ({
     id: asText(row.id),
@@ -825,12 +841,7 @@ function doPost(e) {
         const headerIndex = findHeaderRowIndex(sheetValues, QR_HEADER_CANDIDATES.concat(NAMA_HEADER_CANDIDATES));
         if (headerIndex < 0) return outputJson({ success: false, message: "Header kolom siswa tidak ditemukan." });
         const headerRow = sheetValues[headerIndex].map(h => asText(h).toLowerCase().replace(/[^a-z0-9]/g, ""));
-        let faceDescriptorCol = headerRow.indexOf("facedescriptor");
-        if (faceDescriptorCol < 0) {
-          faceDescriptorCol = headerRow.length;
-          headerRow.push("facedescriptor");
-          sheetSiswa.getRange(headerIndex + 1, faceDescriptorCol + 1).setValue("Face Descriptor");
-        }
+        const faceDescriptorCol = ensureFaceDescriptorColumn(sheetSiswa, headerIndex, headerRow);
         const rowArr = headerRow.map(h => {
           if (h === "nomorqr" || h === "noqr" || h === "nisn" || h === "nis") return nomorQr;
           if (h === "barcode") return asText(body.barcode) || nomorQr;
@@ -840,7 +851,12 @@ function doPost(e) {
           if (getOrtuHeaderCandidates().indexOf(h.replace(/[^a-z0-9]/g, "")) >= 0) return noOrtu;
           return "";
         });
+        rowArr[faceDescriptorCol] = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
         sheetSiswa.appendRow(rowArr);
+        if (faceDescriptor) {
+          const savedDescriptor = parseFaceDescriptor(sheetSiswa.getRange(sheetSiswa.getLastRow(), headerRow.indexOf("facedescriptor") + 1).getValue());
+          if (!savedDescriptor) return outputJson({ success: false, message: "Descriptor wajah belum berhasil disimpan ke Sheet Siswa." });
+        }
         notifyRealtimeClassDataChanged();
         return outputJson({ success: true, message: "Siswa berhasil ditambahkan." });
       }
@@ -875,19 +891,25 @@ function doPost(e) {
             const namaIdx = headers.indexOf("nama");
             const kelasIdx = headers.indexOf("kelas");
             const ortuIdx = headers.findIndex(h => getOrtuHeaderCandidates().indexOf(h.replace(/[^a-z0-9]/g, "")) >= 0);
-            let faceDescriptorIdx = headers.indexOf("facedescriptor");
             if (namaIdx >= 0 && body.nama != null) values[i][namaIdx] = asText(body.nama);
             if (kelasIdx >= 0 && body.kelas != null) values[i][kelasIdx] = asText(body.kelas);
             if (ortuIdx >= 0 && body.noOrtu != null) values[i][ortuIdx] = asText(body.noOrtu);
+            let faceDescriptorIdx = headers.indexOf("facedescriptor");
             if (hasFaceDescriptor) {
-              if (faceDescriptorIdx < 0) {
-                faceDescriptorIdx = headers.length;
-                headers.push("facedescriptor");
-                sheetSiswa.getRange(headerIndex + 1, faceDescriptorIdx + 1).setValue("Face Descriptor");
-              }
-              values[i][faceDescriptorIdx] = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
+              faceDescriptorIdx = ensureFaceDescriptorColumn(sheetSiswa, headerIndex, headers);
             }
-            sheetSiswa.getRange(i + 1, 1, 1, values[i].length).setValues([values[i]]);
+            if (namaIdx >= 0 && body.nama != null) sheetSiswa.getRange(i + 1, namaIdx + 1).setValue(values[i][namaIdx]);
+            if (kelasIdx >= 0 && body.kelas != null) sheetSiswa.getRange(i + 1, kelasIdx + 1).setValue(values[i][kelasIdx]);
+            if (ortuIdx >= 0 && body.noOrtu != null) sheetSiswa.getRange(i + 1, ortuIdx + 1).setValue(values[i][ortuIdx]);
+            if (hasFaceDescriptor) {
+              const serializedDescriptor = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
+              sheetSiswa.getRange(i + 1, faceDescriptorIdx + 1).setValue(serializedDescriptor);
+              SpreadsheetApp.flush();
+              const savedDescriptor = parseFaceDescriptor(sheetSiswa.getRange(i + 1, faceDescriptorIdx + 1).getValue());
+              if (faceDescriptor && !savedDescriptor) {
+                return outputJson({ success: false, message: "Descriptor wajah belum berhasil disimpan ke Sheet Siswa." });
+              }
+            }
             notifyRealtimeClassDataChanged();
             return outputJson({ success: true, message: "Data siswa berhasil diperbarui." });
           }

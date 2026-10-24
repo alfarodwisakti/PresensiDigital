@@ -19,9 +19,6 @@ import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { Siswa } from '../types';
 import { FaceEnrollmentCamera } from './FaceEnrollmentCamera';
 
-const FACE_SAVE_UNCONFIRMED_MESSAGE =
-  'Server menerima permintaan, tetapi data wajah belum terkonfirmasi tersimpan. Pastikan Apps Script sudah di-deploy dengan versi terbaru dan URL Web App mengarah ke deployment tersebut.';
-
 export const SiswaView: React.FC = () => {
   const studentFormRef = useRef<HTMLDivElement | null>(null);
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
@@ -57,6 +54,23 @@ export const SiswaView: React.FC = () => {
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const getFaceSaveVerificationError = (students: Siswa[] | null, studentQr: string): string | null => {
+    if (!students) {
+      return 'Permintaan simpan berhasil, tetapi daftar siswa gagal dimuat ulang untuk memverifikasi data wajah. Periksa koneksi dan URL Web App di menu Pengaturan, lalu muat ulang daftar siswa.';
+    }
+
+    const savedStudent = students.find(
+      student => student.nomorQr.toLowerCase() === studentQr.toLowerCase()
+    );
+    if (!savedStudent) {
+      return 'Permintaan simpan berhasil, tetapi siswa tidak ditemukan saat verifikasi ulang. Periksa nomor QR dan daftar siswa di Sheet Siswa.';
+    }
+    if (!savedStudent.faceRegistered) {
+      return 'Siswa ditemukan, tetapi Apps Script tidak mengembalikan status data wajah tersimpan. Periksa apakah URL Web App di menu Pengaturan mengarah ke deployment yang diperbarui dan kolom Face Descriptor ada di Sheet Siswa.';
+    }
+    return null;
   };
 
   const loadSiswa = async (): Promise<Siswa[] | null> => {
@@ -133,11 +147,9 @@ export const SiswaView: React.FC = () => {
       if (res.success) {
         if (faceDescriptorChanged) {
           const refreshedStudents = await loadSiswa();
-          const savedStudent = refreshedStudents?.find(
-            student => student.nomorQr.toLowerCase() === cleanQr.toLowerCase()
-          );
-          if (!savedStudent || savedStudent.faceRegistered !== Boolean(faceDescriptor)) {
-            setFormError(FACE_SAVE_UNCONFIRMED_MESSAGE);
+          const verificationError = getFaceSaveVerificationError(refreshedStudents, cleanQr);
+          if (verificationError) {
+            setFormError(verificationError);
             return;
           }
         } else {
@@ -205,11 +217,9 @@ export const SiswaView: React.FC = () => {
         return;
       }
       const refreshedStudents = await loadSiswa();
-      const savedStudent = refreshedStudents?.find(
-        item => item.nomorQr.toLowerCase() === student.nomorQr.toLowerCase()
-      );
-      if (!savedStudent?.faceRegistered) {
-        showToast(FACE_SAVE_UNCONFIRMED_MESSAGE, 'error');
+      const verificationError = getFaceSaveVerificationError(refreshedStudents, student.nomorQr);
+      if (verificationError) {
+        showToast(verificationError, 'error');
         return;
       }
       showToast(`Data wajah ${student.nama} berhasil direkam.`);

@@ -18,6 +18,8 @@ nomorQr,barcode,nama,kelas
 2408002,2408002,AFIQAH KHAIRUNNISA RIZALOV,8.G
 2408003,2408003,ALFARIS ADRIAN AKBAR,8.G
 
+Kolom `Face Descriptor` dibuat otomatis saat data wajah siswa pertama kali disimpan. Jika kolom belum muncul setelah perekaman, pastikan Web App memakai deployment terbaru dan URL `/exec` deployment itu sudah disimpan di Pengaturan aplikasi.
+
 ## Presensi.csv
 tanggal,jam,nomorQr,nama,kelas,status,metode,keterangan
 2026-09-18,06:45:12,2408001,AFIFAH SYAHIRA FITRI,8.G,Hadir,Scan,
