@@ -19,6 +19,9 @@ import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { Siswa } from '../types';
 import { FaceEnrollmentCamera } from './FaceEnrollmentCamera';
 
+const FACE_SAVE_UNCONFIRMED_MESSAGE =
+  'Server menerima permintaan, tetapi data wajah belum terkonfirmasi tersimpan. Pastikan Apps Script sudah di-deploy dengan versi terbaru dan URL Web App mengarah ke deployment tersebut.';
+
 export const SiswaView: React.FC = () => {
   const studentFormRef = useRef<HTMLDivElement | null>(null);
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
@@ -56,13 +59,14 @@ export const SiswaView: React.FC = () => {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const loadSiswa = async () => {
+  const loadSiswa = async (): Promise<Siswa[] | null> => {
     setLoading(true);
     try {
       const res = await callAPI("getDaftarSiswa", { kelas: DEFAULT_KELAS });
       if (res.success && Array.isArray(res.data)) {
         const sorted = [...res.data].sort((a, b) => a.nama.localeCompare(b.nama, "id"));
         setSiswaList(sorted);
+        return sorted;
       } else {
         showToast(res.message || "Gagal memuat data siswa", "error");
       }
@@ -71,6 +75,7 @@ export const SiswaView: React.FC = () => {
     } finally {
       setLoading(false);
     }
+    return null;
   };
 
   useEffect(() => {
@@ -126,9 +131,20 @@ export const SiswaView: React.FC = () => {
       const res = await callAPI(action, payload);
 
       if (res.success) {
+        if (faceDescriptorChanged) {
+          const refreshedStudents = await loadSiswa();
+          const savedStudent = refreshedStudents?.find(
+            student => student.nomorQr.toLowerCase() === cleanQr.toLowerCase()
+          );
+          if (!savedStudent || savedStudent.faceRegistered !== Boolean(faceDescriptor)) {
+            setFormError(FACE_SAVE_UNCONFIRMED_MESSAGE);
+            return;
+          }
+        } else {
+          void loadSiswa();
+        }
         showToast(isEditing ? `Data ${cleanNama} berhasil diperbarui!` : `Siswa ${cleanNama} berhasil ditambahkan!`);
         resetForm();
-        loadSiswa();
       } else {
         setFormError(res.message || 'Gagal menyimpan data.');
       }
@@ -188,8 +204,15 @@ export const SiswaView: React.FC = () => {
         showToast(response.message || `Gagal menyimpan data wajah ${student.nama}.`, 'error');
         return;
       }
+      const refreshedStudents = await loadSiswa();
+      const savedStudent = refreshedStudents?.find(
+        item => item.nomorQr.toLowerCase() === student.nomorQr.toLowerCase()
+      );
+      if (!savedStudent?.faceRegistered) {
+        showToast(FACE_SAVE_UNCONFIRMED_MESSAGE, 'error');
+        return;
+      }
       showToast(`Data wajah ${student.nama} berhasil direkam.`);
-      await loadSiswa();
     } catch {
       showToast(`Terjadi kesalahan saat menyimpan data wajah ${student.nama}.`, 'error');
     } finally {
