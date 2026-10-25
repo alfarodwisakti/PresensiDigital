@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2, ScanFace, X } from 'lucide-react';
-import type * as FaceApi from 'face-api.js';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import * as tf from '@tensorflow/tfjs-core';
+import { computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
@@ -37,7 +36,6 @@ function checkFaceFrame(
 }
 
 interface FaceRuntime {
-  faceapi: typeof FaceApi;
   landmarker: FaceLandmarker;
 }
 
@@ -46,25 +44,20 @@ let runtimePromise: Promise<FaceRuntime> | null = null;
 function loadFaceRuntime(): Promise<FaceRuntime> {
   if (!runtimePromise) {
     runtimePromise = Promise.all([
-      import('face-api.js'),
+      loadFaceRecognitionModel(),
       import('@mediapipe/tasks-vision')
-    ]).then(async ([faceapi, vision]) => {
-      const modelUrl = `${import.meta.env.BASE_URL}face-models`;
-      await faceapi.tf.ready();
-      const [landmarker] = await Promise.all([
-        vision.FaceLandmarker.createFromOptions(
-          { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
-          {
-            baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
-            runningMode: 'VIDEO',
-            numFaces: 2,
-            minFaceDetectionConfidence: 0.4,
-            minFacePresenceConfidence: 0.4
-          }
-        ),
-        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl)
-      ]);
-      return { faceapi, landmarker };
+    ]).then(async ([, vision]) => {
+      const landmarker = await vision.FaceLandmarker.createFromOptions(
+        { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
+        {
+          baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
+          runningMode: 'VIDEO',
+          numFaces: 2,
+          minFaceDetectionConfidence: 0.4,
+          minFacePresenceConfidence: 0.4
+        }
+      );
+      return { landmarker };
     }).catch((error: unknown) => {
       runtimePromise = null;
       throw error;
@@ -140,22 +133,9 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             }
             context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
             stage = 'membuat vektor wajah';
-            let descriptorResult: Float32Array | Float32Array[];
-            try {
-              descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
-            } catch (gpuError) {
-              console.warn('Backend GPU gagal saat membuat vektor wajah; mencoba backend CPU.', gpuError);
-              const cpuReady = await runtime.faceapi.tf.setBackend('cpu');
-              if (!cpuReady) throw gpuError;
-              await runtime.faceapi.tf.ready();
-              descriptorResult = await runtime.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
-            }
+            const descriptor = await computeFaceDescriptor(crop);
             if (!mountedRef.current || !scanningRef.current) return;
-            const descriptor = Array.isArray(descriptorResult) ? descriptorResult[0] : descriptorResult;
-            if (!descriptor || descriptor.length !== 128) {
-              throw new Error('Vektor wajah tidak berhasil dibuat. Coba tambah pencahayaan dan hadapkan wajah ke kamera.');
-            }
-            samplesRef.current.push(Array.from(descriptor));
+            samplesRef.current.push(descriptor);
             setCaptureProgress(samplesRef.current.length);
             if (samplesRef.current.length >= 3) {
               const descriptor = samplesRef.current[0].map((_, index) =>
