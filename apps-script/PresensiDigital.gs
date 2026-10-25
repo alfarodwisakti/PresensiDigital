@@ -9,6 +9,7 @@ const ATTENDANCE_TIME_ZONE = "Asia/Jakarta";
 const LATE_AFTER = "08:00:00";
 const ALPA_AFTER = "14:15:00";
 const ONLINE_ATTENDANCE_SESSION_PREFIX = "PRESENSI_DARING_SESSION_";
+const ONLINE_ATTENDANCE_REQUEST_PREFIX = "PRESENSI_DARING_REQUEST_";
 const ONLINE_ATTENDANCE_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 // --- KONFIGURASI WHATSAPP GATEWAY ---
@@ -420,6 +421,82 @@ function removeExpiredOnlineAttendanceSessions() {
   return activeCount;
 }
 
+function removeOnlineAttendanceRequests(sessionHash) {
+  const properties = PropertiesService.getScriptProperties();
+  const allProperties = properties.getProperties();
+  Object.keys(allProperties).forEach(function (key) {
+    if (key.indexOf(ONLINE_ATTENDANCE_REQUEST_PREFIX) !== 0) return;
+    try {
+      const request = JSON.parse(allProperties[key]);
+      if (!request || !request.expiresAt || request.expiresAt <= Date.now() || request.sessionHash === sessionHash) {
+        properties.deleteProperty(key);
+      }
+    } catch (error) {
+      properties.deleteProperty(key);
+    }
+  });
+}
+
+function getOwnedOnlineAttendanceSession(body) {
+  const userSession = getAuthenticatedSession(body.token);
+  if (!userSession) return { error: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." };
+  const role = asText(userSession.role).toLowerCase();
+  if (role !== "admin" && role !== "guru") {
+    return { error: "Konfirmasi pengajuan presensi hanya dapat dilakukan oleh Admin atau Guru." };
+  }
+
+  const sessionHash = hashOnlineAttendanceToken(body.sessionToken);
+  if (!sessionHash) return { error: "Sesi presensi tidak valid atau telah berakhir." };
+  const session = getOnlineAttendanceSession(body.sessionToken);
+  if (!session) return { error: "Sesi presensi tidak valid, sudah ditutup, atau kedaluwarsa." };
+  if (session.createdBy !== asText(userSession.username)) {
+    return { error: "Hanya guru pembuat sesi yang dapat memeriksa pengajuan presensi." };
+  }
+  return { session: session, sessionHash: sessionHash };
+}
+
+function getPendingOnlineAttendanceRequests(sessionHash, kelas) {
+  const properties = PropertiesService.getScriptProperties();
+  const allProperties = properties.getProperties();
+  const students = getDaftarSiswa(kelas);
+  const requests = [];
+  Object.keys(allProperties).forEach(function (key) {
+    if (key.indexOf(ONLINE_ATTENDANCE_REQUEST_PREFIX) !== 0) return;
+    try {
+      const request = JSON.parse(allProperties[key]);
+      if (!request || !request.expiresAt || request.expiresAt <= Date.now()) {
+        properties.deleteProperty(key);
+        return;
+      }
+      if (request.sessionHash !== sessionHash) return;
+      const student = students.find((item) => item.nomorQr.toLowerCase() === asText(request.nomorQr).toLowerCase());
+      if (!student) return;
+      requests.push({
+        requestId: request.requestId,
+        nomorQr: student.nomorQr,
+        nama: student.nama,
+        submittedAt: request.submittedAt
+      });
+    } catch (error) {
+      properties.deleteProperty(key);
+    }
+  });
+  return requests.sort((left, right) => left.submittedAt - right.submittedAt);
+}
+
+function getOnlineAttendanceRequest(requestId) {
+  if (!/^pdr_[a-f0-9]{32}$/i.test(asText(requestId))) return null;
+  const key = ONLINE_ATTENDANCE_REQUEST_PREFIX + requestId;
+  const raw = PropertiesService.getScriptProperties().getProperty(key);
+  if (!raw) return null;
+  try {
+    const request = JSON.parse(raw);
+    return request && request.expiresAt > Date.now() ? request : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 function removeAutomaticAlpaForHolidays(dates) {
   if (dates.length === 0) return 0;
   const sheet = getSpreadsheet().getSheetByName(SHEET_PRESENSI);
@@ -688,6 +765,10 @@ function doPost(e) {
         if (!userSession) {
           return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
         }
+        const role = asText(userSession.role).toLowerCase();
+        if (role !== "admin" && role !== "guru") {
+          return outputJson({ success: false, message: "Hanya Admin atau Guru yang dapat membuat sesi presensi daring." });
+        }
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
         let sessionToken;
@@ -752,22 +833,148 @@ function doPost(e) {
         }
         const key = ONLINE_ATTENDANCE_SESSION_PREFIX + tokenHash;
         const properties = PropertiesService.getScriptProperties();
-        const raw = properties.getProperty(key);
-        if (!raw) {
-          return outputJson({ success: false, message: "Sesi tidak ditemukan atau sudah berakhir." });
-        }
-        let session;
+        const lock = LockService.getScriptLock();
+        lock.waitLock(10000);
         try {
-          session = JSON.parse(raw);
-        } catch (error) {
+          const raw = properties.getProperty(key);
+          if (!raw) {
+            return outputJson({ success: false, message: "Sesi tidak ditemukan atau sudah berakhir." });
+          }
+          let session;
+          try {
+            session = JSON.parse(raw);
+          } catch (error) {
+            properties.deleteProperty(key);
+            return outputJson({ success: false, message: "Data sesi tidak valid." });
+          }
+          if (session.createdBy !== asText(userSession.username)) {
+            return outputJson({ success: false, message: "Hanya pembuat sesi yang dapat menutupnya." });
+          }
           properties.deleteProperty(key);
-          return outputJson({ success: false, message: "Data sesi tidak valid." });
+          removeOnlineAttendanceRequests(tokenHash);
+        } finally {
+          lock.releaseLock();
         }
-        if (session.createdBy !== asText(userSession.username)) {
-          return outputJson({ success: false, message: "Hanya pembuat sesi yang dapat menutupnya." });
-        }
-        properties.deleteProperty(key);
         return outputJson({ success: true, message: "Sesi presensi daring berhasil ditutup." });
+      }
+
+      case "getPengajuanPresensiDaring": {
+        const ownedSession = getOwnedOnlineAttendanceSession(body);
+        if (ownedSession.error) return outputJson({ success: false, message: ownedSession.error });
+        return outputJson({
+          success: true,
+          data: getPendingOnlineAttendanceRequests(ownedSession.sessionHash, ownedSession.session.kelas)
+        });
+      }
+
+      case "konfirmasiPresensiDaring": {
+        const ownedSession = getOwnedOnlineAttendanceSession(body);
+        if (ownedSession.error) return outputJson({ success: false, message: ownedSession.error });
+        const requestId = asText(body.requestId);
+        const request = getOnlineAttendanceRequest(requestId);
+        if (!request || request.sessionHash !== ownedSession.sessionHash) {
+          return outputJson({ success: false, message: "Pengajuan tidak ditemukan atau sudah diproses." });
+        }
+
+        const siswa = getDaftarSiswa(ownedSession.session.kelas).find(
+          (student) => student.nomorQr.toLowerCase() === asText(request.nomorQr).toLowerCase()
+        );
+        if (!siswa) {
+          return outputJson({ success: false, message: "Data siswa pada pengajuan tidak lagi ditemukan di kelas sesi." });
+        }
+
+        const attendanceTime = getAttendanceDateTime();
+        const tanggal = attendanceTime.tanggal;
+        const jam = attendanceTime.jam;
+        const status = resolveAttendanceStatus("Hadir", jam);
+        if (isSchoolDay(new Date()) && isAfterAlpaCutoff(jam)) createAutomaticAlpaRecords(tanggal);
+
+        const lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        let alreadyRecorded = false;
+        let updatedAutomaticAlpa = false;
+        try {
+          if (!getOnlineAttendanceSession(body.sessionToken)) {
+            return outputJson({ success: false, message: "Sesi presensi sudah ditutup atau kedaluwarsa." });
+          }
+          const currentRequest = getOnlineAttendanceRequest(requestId);
+          if (!currentRequest || currentRequest.sessionHash !== ownedSession.sessionHash) {
+            return outputJson({ success: false, message: "Pengajuan sudah diproses oleh guru lain." });
+          }
+          alreadyRecorded = getPresensiRows().some((record) =>
+            record.nomorQr.toLowerCase() === siswa.nomorQr.toLowerCase() &&
+            normalizeDate(record.tanggal) === tanggal
+          );
+          if (alreadyRecorded) {
+            updatedAutomaticAlpa = updateAutomaticAlpaRecord(
+              getSpreadsheet().getSheetByName(SHEET_PRESENSI),
+              siswa.nomorQr,
+              tanggal,
+              jam,
+              status,
+              "Daring",
+              status === "Terlambat" ? "Presensi daring dikonfirmasi guru setelah batas pukul 08.00" : "Presensi daring dikonfirmasi guru"
+            );
+          } else {
+            getSpreadsheet().getSheetByName(SHEET_PRESENSI).appendRow([
+              "P-" + Utilities.getUuid(),
+              tanggal,
+              jam,
+              siswa.nomorQr,
+              siswa.nama,
+              siswa.kelas,
+              status,
+              "Daring",
+              "Presensi daring dikonfirmasi guru"
+            ]);
+          }
+          PropertiesService.getScriptProperties().deleteProperty(ONLINE_ATTENDANCE_REQUEST_PREFIX + requestId);
+        } finally {
+          lock.releaseLock();
+        }
+
+        if (alreadyRecorded && !updatedAutomaticAlpa) {
+          return outputJson({
+            success: true,
+            duplicate: true,
+            nama: siswa.nama,
+            message: siswa.nama + " sudah presensi hari ini; pengajuan ditutup tanpa mencatat duplikat."
+          });
+        }
+
+        notifyRealtimeClassDataChanged();
+        const noOrtu = asText(siswa.noOrtu || "");
+        const whatsapp = noOrtu
+          ? kirimWaOrtu(siswa.nama, status, noOrtu, jam.substring(0, 5), tanggal)
+          : { success: false, message: "Nomor WhatsApp wali murid belum diisi di data siswa." };
+        return outputJson({
+          success: true,
+          nama: siswa.nama,
+          status: status,
+          whatsapp: whatsapp,
+          message: "Pengajuan presensi dikonfirmasi dan berhasil dicatat."
+        });
+      }
+
+      case "tolakPresensiDaring": {
+        const ownedSession = getOwnedOnlineAttendanceSession(body);
+        if (ownedSession.error) return outputJson({ success: false, message: ownedSession.error });
+        const requestId = asText(body.requestId);
+        const lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        try {
+          if (!getOnlineAttendanceSession(body.sessionToken)) {
+            return outputJson({ success: false, message: "Sesi presensi sudah ditutup atau kedaluwarsa." });
+          }
+          const request = getOnlineAttendanceRequest(requestId);
+          if (!request || request.sessionHash !== ownedSession.sessionHash) {
+            return outputJson({ success: false, message: "Pengajuan tidak ditemukan atau sudah diproses." });
+          }
+          PropertiesService.getScriptProperties().deleteProperty(ONLINE_ATTENDANCE_REQUEST_PREFIX + requestId);
+        } finally {
+          lock.releaseLock();
+        }
+        return outputJson({ success: true, message: "Pengajuan presensi ditolak." });
       }
 
       case "getSchoolHolidays": {
@@ -1095,97 +1302,107 @@ function doPost(e) {
         });
       }
 
-      case "simpanPresensiDaring": {
+      case "ajukanPresensiDaring": {
         const sessionToken = asText(body.sessionToken);
         const onlineSession = getOnlineAttendanceSession(sessionToken);
         if (!onlineSession) {
           return outputJson({ success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." });
         }
 
-        const studentIdentifier = asText(body.nomorQr || body.nama);
-        if (!studentIdentifier) return outputJson({ success: false, message: "Nama siswa atau nomor QR wajib diisi." });
-
+        const studentIdentifier = asText(body.nomorQr);
+        if (!studentIdentifier) return outputJson({ success: false, message: "Nomor QR atau barcode siswa wajib diisi." });
+        if (studentIdentifier.length > 64) return outputJson({ success: false, message: "Nomor QR atau barcode maksimal 64 karakter." });
         const cleanIdentifier = studentIdentifier.toLowerCase();
-        const cleanName = cleanIdentifier.replace(/\s+/g, " ");
         const sessionStudents = getDaftarSiswa(onlineSession.kelas);
         const siswa = sessionStudents.find((item) =>
           item.nomorQr.trim().toLowerCase() === cleanIdentifier ||
           item.barcode.trim().toLowerCase() === cleanIdentifier
-        ) || (() => {
-          const nameMatches = sessionStudents.filter((item) =>
-            item.nama.toLowerCase().replace(/\s+/g, " ") === cleanName
-          );
-          return nameMatches.length === 1 ? nameMatches[0] : null;
-        })();
+        );
         if (!siswa) {
-          const duplicateName = sessionStudents.some((item) =>
-            item.nama.toLowerCase().replace(/\s+/g, " ") === cleanName
-          );
-          return outputJson({
-            success: false,
-            message: duplicateName
-              ? "Nama siswa tidak unik di kelas sesi ini. Gunakan nomor QR."
-              : "Nama siswa atau nomor QR tidak terdaftar di kelas sesi ini."
-          });
+          return outputJson({ success: false, message: "Nomor QR atau barcode tidak terdaftar di kelas sesi ini." });
         }
 
-        const attendanceTime = getAttendanceDateTime();
-        const tanggal = attendanceTime.tanggal;
-        const jam = attendanceTime.jam;
-        const status = resolveAttendanceStatus("Hadir", jam);
-        if (isSchoolDay(new Date()) && isAfterAlpaCutoff(jam)) createAutomaticAlpaRecords(tanggal);
-
+        const sessionHash = hashOnlineAttendanceToken(sessionToken);
+        const properties = PropertiesService.getScriptProperties();
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
-        let sudahAbsen = false;
-        let diperbaruiDariAlpa = false;
         try {
-          sudahAbsen = getPresensiRows().some((record) =>
-            record.nomorQr.toLowerCase() === siswa.nomorQr.toLowerCase() && normalizeDate(record.tanggal) === tanggal
-          );
-          if (sudahAbsen) {
-            diperbaruiDariAlpa = updateAutomaticAlpaRecord(
-              getSpreadsheet().getSheetByName(SHEET_PRESENSI),
-              siswa.nomorQr,
-              tanggal,
-              jam,
-              status,
-              "Daring",
-              status === "Terlambat" ? "Presensi daring setelah batas pukul 08.00" : "Presensi melalui tautan daring"
-            );
-          } else {
-            const id = "P-" + Math.random().toString(36).substr(2, 8).toUpperCase();
-            getSpreadsheet().getSheetByName(SHEET_PRESENSI).appendRow([
-              id, tanggal, jam, siswa.nomorQr, siswa.nama, siswa.kelas, status, "Daring", "Presensi melalui tautan daring"
-            ]);
+          const currentSession = getOnlineAttendanceSession(sessionToken);
+          if (!currentSession) {
+            return outputJson({ success: false, message: "Sesi presensi sudah ditutup atau kedaluwarsa." });
           }
+          const attendanceDate = getAttendanceDateTime().tanggal;
+          const existingAttendance = getPresensiRows().find((record) =>
+            record.nomorQr.toLowerCase() === siswa.nomorQr.toLowerCase() &&
+            normalizeDate(record.tanggal) === attendanceDate
+          );
+          if (existingAttendance && !(existingAttendance.status === "Alpa" && existingAttendance.metode === "Otomatis")) {
+            return outputJson({
+              success: true,
+              duplicate: true,
+              nama: siswa.nama,
+              message: siswa.nama + " sudah presensi hari ini."
+            });
+          }
+
+          const allProperties = properties.getProperties();
+          let pendingCount = 0;
+          let totalPendingCount = 0;
+          for (const key in allProperties) {
+            if (key.indexOf(ONLINE_ATTENDANCE_REQUEST_PREFIX) !== 0) continue;
+            let pendingRequest;
+            try {
+              pendingRequest = JSON.parse(allProperties[key]);
+            } catch (error) {
+              properties.deleteProperty(key);
+              continue;
+            }
+            if (!pendingRequest || !pendingRequest.expiresAt || pendingRequest.expiresAt <= Date.now()) {
+              properties.deleteProperty(key);
+              continue;
+            }
+            totalPendingCount++;
+            if (pendingRequest.sessionHash === sessionHash) {
+              pendingCount++;
+              if (asText(pendingRequest.nomorQr).toLowerCase() === siswa.nomorQr.toLowerCase()) {
+                return outputJson({
+                  success: true,
+                  pending: true,
+                  nama: siswa.nama,
+                  message: "Pengajuan presensi siswa ini sudah menunggu konfirmasi guru."
+                });
+              }
+            }
+          }
+          if (pendingCount >= 50) {
+            return outputJson({ success: false, message: "Antrean sesi penuh. Minta guru memproses pengajuan yang menunggu terlebih dahulu." });
+          }
+          if (totalPendingCount >= 500) {
+            return outputJson({ success: false, message: "Antrean presensi daring sedang penuh. Minta guru memproses pengajuan yang menunggu terlebih dahulu." });
+          }
+
+          const requestId = "pdr_" + Utilities.getUuid().replace(/-/g, "");
+          properties.setProperty(ONLINE_ATTENDANCE_REQUEST_PREFIX + requestId, JSON.stringify({
+            requestId: requestId,
+            sessionHash: sessionHash,
+            nomorQr: siswa.nomorQr,
+            submittedAt: Date.now(),
+            expiresAt: onlineSession.expiresAt
+          }));
         } finally {
           lock.releaseLock();
         }
 
-        if (sudahAbsen && !diperbaruiDariAlpa) {
-          return outputJson({
-            success: true,
-            duplicate: true,
-            nama: siswa.nama,
-            message: siswa.nama + " sudah presensi hari ini; presensi tidak dicatat ulang."
-          });
-        }
-
-        notifyRealtimeClassDataChanged();
-        const noOrtu = asText(siswa.noOrtu || "");
-        const whatsapp = noOrtu
-          ? kirimWaOrtu(siswa.nama, status, noOrtu, jam.substring(0, 5), tanggal)
-          : { success: false, message: "Nomor WhatsApp wali murid belum diisi di data siswa." };
-
         return outputJson({
           success: true,
           nama: siswa.nama,
-          status: status,
-          whatsapp: whatsapp,
-          message: "Presensi daring berhasil dicatat."
+          pending: true,
+          message: "Pengajuan presensi dikirim dan menunggu konfirmasi guru."
         });
       }
+
+      case "simpanPresensiDaring":
+        return outputJson({ success: false, message: "Pencatatan langsung melalui tautan daring dinonaktifkan. Ajukan presensi untuk dikonfirmasi guru." });
 
       case "simpanPresensi": {
         const nomorQr = asText(body.nomorQr);

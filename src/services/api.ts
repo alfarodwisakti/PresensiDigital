@@ -24,6 +24,13 @@ export interface OnlineAttendanceSession {
   active: boolean;
 }
 
+export interface PendingOnlineAttendanceRequest {
+  requestId: string;
+  nomorQr: string;
+  nama: string;
+  submittedAt: number;
+}
+
 export async function createOnlineAttendanceSession(kelas: string): Promise<ApiResponse<OnlineAttendanceSession>> {
   return callAPI("buatSesiPresensiDaring", { kelas });
 }
@@ -37,20 +44,34 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
 }
 
 export async function submitOnlineAttendance(sessionToken: string, studentIdentifier: string): Promise<ApiResponse> {
-  const response = await callAPI("simpanPresensiDaring", { sessionToken, nomorQr: studentIdentifier });
-  if (!response.success && response.message?.toLowerCase().includes("nomor qr tidak terdaftar di kelas sesi ini")) {
+  const response = await callAPI("ajukanPresensiDaring", { sessionToken, nomorQr: studentIdentifier });
+  if (!response.success && response.message?.includes("Action ajukanPresensiDaring belum diimplementasi")) {
     return {
       ...response,
-      message: "Backend presensi daring masih menggunakan versi lama atau data QR belum cocok. Deploy ulang Apps Script dengan versi terbaru, pastikan URL Web App di Pengaturan mengarah ke deployment tersebut, lalu buat tautan sesi baru. Kode terbaru mencocokkan nomor QR, barcode, atau nama siswa."
-    };
-  }
-  if (!response.success && response.message?.includes("Action simpanPresensiDaring belum diimplementasi")) {
-    return {
-      ...response,
-      message: "URL Apps Script yang tersimpan di browser mengarah ke backend lama. Buka Pengaturan > URL Web App, klik Kembalikan Default (atau masukkan URL deployment terbaru), lalu Simpan URL dan muat ulang aplikasi. Setelah itu buat tautan sesi baru dan coba kembali."
+      message: "Backend belum mendukung pengajuan presensi yang memerlukan konfirmasi guru. Deploy versi terbaru Apps Script, pastikan URL Web App di Pengaturan mengarah ke deployment tersebut, lalu buat sesi baru."
     };
   }
   return response;
+}
+
+export async function getPendingOnlineAttendanceRequests(
+  sessionToken: string
+): Promise<ApiResponse<PendingOnlineAttendanceRequest[]>> {
+  return callAPI("getPengajuanPresensiDaring", { sessionToken });
+}
+
+export async function approveOnlineAttendanceRequest(
+  sessionToken: string,
+  requestId: string
+): Promise<ApiResponse> {
+  return callAPI("konfirmasiPresensiDaring", { sessionToken, requestId });
+}
+
+export async function rejectOnlineAttendanceRequest(
+  sessionToken: string,
+  requestId: string
+): Promise<ApiResponse> {
+  return callAPI("tolakPresensiDaring", { sessionToken, requestId });
 }
 
 // Session Storage

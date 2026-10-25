@@ -17,6 +17,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const [studentIdentifier, setStudentIdentifier] = useState('');
   const [cameraStarting, setCameraStarting] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+  const [faceReady, setFaceReady] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
   const [submission, setSubmission] = useState<{ message: string; error: boolean } | null>(null);
   const [completed, setCompleted] = useState(false);
@@ -66,11 +68,14 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     if (videoRef.current) videoRef.current.srcObject = null;
     setIsScanning(false);
     setCameraStarting(false);
+    setFaceReady(false);
   };
 
-  const saveAttendance = async () => {
+  const submitAttendanceRequest = async () => {
+    if (!faceReady || !isScanning) return;
     if (attendanceRequestRef.current) return;
     attendanceRequestRef.current = true;
+    setSubmitting(true);
     stopCamera();
     setSubmission(null);
     try {
@@ -83,13 +88,14 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       setSubmission({
         message: response.duplicate
           ? response.message || 'Presensi siswa ini sudah tercatat hari ini.'
-          : `Presensi ${response.nama || 'siswa'} berhasil dicatat dengan status ${response.status || 'Hadir'}.`,
+          : `Pengajuan presensi ${response.nama || 'siswa'} sudah dikirim. Presensi baru dicatat setelah guru mengonfirmasi.`,
         error: false
       });
     } catch {
       setSubmission({ message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.', error: true });
     } finally {
       attendanceRequestRef.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -103,18 +109,46 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         const result = landmarker.detectForVideo(video, performance.now());
         const faceCount = result.faceLandmarks.length;
         if (faceCount === 1) {
-          consecutiveFaceFramesRef.current += 1;
-          const framesNeeded = 3;
-          if (consecutiveFaceFramesRef.current >= framesNeeded) {
-            void saveAttendance();
-            return;
+          const points = result.faceLandmarks[0];
+          const xs = points.map((point) => point.x);
+          const ys = points.map((point) => point.y);
+          const left = Math.min(...xs);
+          const right = Math.max(...xs);
+          const top = Math.min(...ys);
+          const bottom = Math.max(...ys);
+          const centerX = 1 - (left + right) / 2;
+          const centerY = (top + bottom) / 2;
+          const width = right - left;
+          const height = bottom - top;
+          let frameStatus = '';
+
+          if (centerX < 0.28) frameStatus = 'Geser wajah sedikit ke kanan.';
+          else if (centerX > 0.72) frameStatus = 'Geser wajah sedikit ke kiri.';
+          else if (centerY < 0.25) frameStatus = 'Turunkan posisi wajah ke dalam frame.';
+          else if (centerY > 0.75) frameStatus = 'Naikkan posisi wajah ke dalam frame.';
+          else if (left < 0.01 || right > 0.99 || top < 0.01 || bottom > 0.99) frameStatus = 'Pastikan seluruh wajah masuk ke dalam frame.';
+          else if (width < 0.15 || height < 0.20) frameStatus = 'Dekatkan wajah sedikit ke kamera.';
+          else if (width > 0.72 || height > 0.98) frameStatus = 'Jauhkan wajah agar masuk ke frame.';
+
+          if (frameStatus) {
+            consecutiveFaceFramesRef.current = 0;
+            setFaceReady(false);
+            setScanStatus(frameStatus);
+          } else {
+            consecutiveFaceFramesRef.current += 1;
+            const framesNeeded = 8;
+            const ready = consecutiveFaceFramesRef.current >= framesNeeded;
+            setFaceReady(ready);
+            setScanStatus(ready
+              ? 'Satu wajah terdeteksi dan posisinya sesuai. Tekan tombol untuk mengirim pengajuan ke guru.'
+              : `Satu wajah terdeteksi, posisi sesuai (${consecutiveFaceFramesRef.current}/${framesNeeded}). Tahan posisi.`);
           }
-          setScanStatus(`Wajah terdeteksi. Tahan posisi (${consecutiveFaceFramesRef.current}/${framesNeeded})...`);
         } else {
           consecutiveFaceFramesRef.current = 0;
+          setFaceReady(false);
           setScanStatus(faceCount > 1
             ? 'Pastikan hanya wajah siswa yang terlihat di kamera.'
-            : 'Posisikan wajah di tengah kamera.');
+            : 'Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
         }
       } catch (scanError) {
         stopCamera();
@@ -129,12 +163,13 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
 
   const startFaceScan = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!studentIdentifier.trim() || !session || cameraStarting || isScanning) return;
+    if (!studentIdentifier.trim() || !session || cameraStarting || isScanning || submitting) return;
 
     setCameraStarting(true);
     setSubmission(null);
     setScanStatus('Menyiapkan pemindaian wajah...');
     consecutiveFaceFramesRef.current = 0;
+    setFaceReady(false);
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Browser ini tidak mendukung akses kamera.');
@@ -205,7 +240,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             {!isScanning && !cameraStarting && !completed && (
               <form onSubmit={startFaceScan} className="space-y-3">
                 <label htmlFor="online-attendance-student-id" className="block text-sm font-medium text-slate-200">
-                  Nama siswa atau nomor QR
+                  Nomor QR atau barcode siswa
                 </label>
                 <input
                   id="online-attendance-student-id"
@@ -215,21 +250,26 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   maxLength={64}
                   value={studentIdentifier}
                   onChange={(event) => setStudentIdentifier(event.target.value)}
-                  placeholder="Masukkan nama lengkap atau nomor QR"
-                  disabled={cameraStarting}
+                  placeholder="Masukkan nomor QR atau barcode"
+                  disabled={cameraStarting || submitting}
                   className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-400 disabled:opacity-60"
                 />
                 <p className="text-xs text-slate-400">
-                  Setelah mengisi data, lanjutkan ke pemindaian wajah untuk mengirim presensi.
+                  QR/barcode akan divalidasi server. Setelah pemeriksaan kamera, pengajuan tetap menunggu konfirmasi guru.
                 </p>
                 <button
                   type="submit"
-                  disabled={cameraStarting || !studentIdentifier.trim()}
+                  disabled={cameraStarting || submitting || !studentIdentifier.trim()}
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {cameraStarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
-                  {cameraStarting ? 'Menyiapkan kamera...' : 'Lanjutkan ke scan wajah'}
+                  {cameraStarting ? 'Menyiapkan kamera...' : 'Periksa wajah dengan kamera'}
                 </button>
+                {submitting && (
+                  <p role="status" className="flex items-center gap-2 text-sm text-slate-300">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Mengirim pengajuan ke antrean guru...
+                  </p>
+                )}
               </form>
             )}
 
@@ -242,7 +282,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     muted
                     playsInline
                     aria-label="Pratinjau kamera untuk pemindaian wajah"
-                    className={`aspect-video w-full object-cover ${isScanning ? '' : 'invisible'}`}
+                    className={`aspect-video w-full -scale-x-100 object-cover ${isScanning ? '' : 'invisible'}`}
                   />
                   {cameraStarting && (
                     <p className="flex items-center justify-center gap-2 p-5 text-sm text-slate-300">
@@ -251,24 +291,35 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   )}
                 </div>
                 <p role="status" className="flex items-center gap-2 text-sm text-slate-200">
-                  <ScanFace className="h-5 w-5 shrink-0 text-cyan-300" />
+                  <ScanFace className={`h-5 w-5 shrink-0 ${faceReady ? 'text-emerald-300' : 'text-cyan-300'}`} />
                   {scanStatus}
                 </p>
                 {isScanning && (
-                  <button
-                    type="button"
-                    onClick={stopCamera}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
-                  >
-                    <Square className="h-4 w-4" /> Hentikan kamera
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void submitAttendanceRequest()}
+                      disabled={!faceReady || attendanceRequestRef.current}
+                      className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Check className="h-4 w-4" /> Ajukan ke guru
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+                    >
+                      <Square className="h-4 w-4" /> Hentikan kamera
+                    </button>
+                  </div>
                 )}
               </div>
             )}
 
             <div className="rounded-xl border border-blue-300/20 bg-blue-950/30 p-3 text-xs text-blue-100">
-              Pemindaian hanya mendeteksi keberadaan satu wajah melalui kamera. Gambar diproses di perangkat dan tidak
-              dikirim atau disimpan, tetapi ini bukan verifikasi identitas wajah.
+              Kamera hanya menunjukkan satu wajah terdeteksi dengan posisi sesuai. Foto tidak dikirim atau disimpan;
+              ini bukan pencocokan identitas, bukti siswa asli, maupun perlindungan dari pemalsuan. Guru tetap harus
+              memeriksa pengajuan sebelum presensi dicatat.
             </div>
 
             {submission && (
