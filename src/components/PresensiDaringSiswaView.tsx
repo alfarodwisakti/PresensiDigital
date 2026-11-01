@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Check, CircleAlert, GraduationCap, Loader2, ScanFace, Square } from 'lucide-react';
+import { Check, CircleAlert, GraduationCap, Loader2, ScanFace, Square } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
@@ -21,16 +21,13 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const [session, setSession] = useState<OnlineAttendanceSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [studentIdentifier, setStudentIdentifier] = useState('');
   const [cameraStarting, setCameraStarting] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [matchConsent, setMatchConsent] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
   const [submission, setSubmission] = useState<{ message: string; error: boolean } | null>(null);
   const [completed, setCompleted] = useState(false);
   const [verifiedAttendance, setVerifiedAttendance] = useState<{
-    studentIdentifier: string;
     descriptor: number[];
     nama: string;
   } | null>(null);
@@ -42,6 +39,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const samplesRef = useRef<number[][]>([]);
   const scanningRef = useRef(false);
   const attendanceRequestRef = useRef(false);
+  const cameraStartRequestRef = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -121,14 +119,13 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     setScanStatus('Mencocokkan descriptor dengan data terdaftar di server...');
     setSubmission(null);
     try {
-      const response = await verifyOnlineAttendance(token, studentIdentifier.trim(), descriptor);
+      const response = await verifyOnlineAttendance(token, descriptor);
       if (!response.success) {
         setSubmission({ message: response.message || 'Wajah tidak dapat diverifikasi. Coba lagi.', error: true });
         playFeedbackSound(false);
         return;
       }
       setVerifiedAttendance({
-        studentIdentifier: studentIdentifier.trim(),
         descriptor,
         nama: response.nama || 'Siswa'
       });
@@ -150,7 +147,6 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     try {
       const response = await submitOnlineAttendance(
         token,
-        verifiedAttendance.studentIdentifier,
         verifiedAttendance.descriptor
       );
       if (!response.success) {
@@ -259,18 +255,18 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     }
   };
 
-  const startFaceScan = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!studentIdentifier.trim() || !session || !matchConsent || cameraStarting || isScanning || submitting) return;
+  const startFaceScan = async () => {
+    if (!session || cameraStartRequestRef.current || streamRef.current || isScanning || submitting) return;
 
+    cameraStartRequestRef.current = true;
     setCameraStarting(true);
     setSubmission(null);
     setScanStatus('Menyiapkan kamera dan model pencocokan wajah...');
     samplesRef.current = [];
     try {
       if (typeof window.AudioContext !== 'undefined') {
-        audioContextRef.current = audioContextRef.current || new window.AudioContext();
         try {
+          audioContextRef.current = audioContextRef.current || new window.AudioContext();
           await audioContextRef.current.resume();
         } catch (audioError) {
           console.warn('Audio konfirmasi presensi tidak dapat diaktifkan:', audioError);
@@ -315,11 +311,17 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       stopCamera();
       const detail = scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
       setSubmission({ message: `Pemindaian wajah tidak dapat dimulai: ${detail}`, error: true });
+    } finally {
+      cameraStartRequestRef.current = false;
     }
   };
 
+  useEffect(() => {
+    if (session) void startFaceScan();
+  }, [session]);
+
   const showResultDialog = Boolean(submission?.error || verifiedAttendance || completed);
-  const cameraViewActive = isScanning || cameraStarting || submitting;
+  const cameraViewActive = Boolean(session) && !showResultDialog;
   const mobileScanMessage = submitting
     ? 'Memeriksa kecocokan wajah...'
     : scanStatus.startsWith('Terdeteksi lebih dari satu')
@@ -357,45 +359,6 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               Sesi kelas <strong>{session.kelas}</strong> aktif sampai{' '}
               {new Date(session.expiresAt).toLocaleString('id-ID')}.
             </p>
-
-            {!isScanning && !cameraStarting && !completed && !verifiedAttendance && (
-              <form onSubmit={startFaceScan} className="space-y-3">
-                <label htmlFor="online-attendance-student-id" className="block text-sm font-medium text-slate-200">
-                  Nomor QR atau barcode siswa
-                </label>
-                <input
-                  id="online-attendance-student-id"
-                  type="text"
-                  autoComplete="off"
-                  required
-                  maxLength={64}
-                  value={studentIdentifier}
-                  onChange={(event) => setStudentIdentifier(event.target.value)}
-                  placeholder="Masukkan nomor QR atau barcode"
-                  disabled={cameraStarting || submitting}
-                  className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-400 disabled:opacity-60"
-                />
-                <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={matchConsent}
-                    onChange={(event) => setMatchConsent(event.target.checked)}
-                    className="mt-0.5"
-                  />
-                  Saya memahami descriptor wajah dari kamera dikirim ke Apps Script untuk dibandingkan dengan data
-                  siswa. Foto tidak dikirim atau disimpan. Pemeriksaan ini bukan liveness dan tidak menjamin
-                  perlindungan dari foto, video, atau pemalsuan request.
-                </label>
-                <button
-                  type="submit"
-                  disabled={cameraStarting || submitting || !studentIdentifier.trim() || !matchConsent}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {cameraStarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
-                  {cameraStarting ? 'Menyiapkan model...' : 'Mulai pencocokan wajah'}
-                </button>
-              </form>
-            )}
 
             {cameraViewActive && (
               <div className="space-y-7 sm:space-y-3">
@@ -440,13 +403,13 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     <span className="sm:hidden">{mobileScanMessage}</span>
                   </p>
                 )}
-                {isScanning && (
+                {!cameraStarting && !submitting && (
                   <button
                     type="button"
-                    onClick={stopCamera}
+                    onClick={() => isScanning ? stopCamera() : void startFaceScan()}
                     className="hidden items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 sm:inline-flex"
                   >
-                    <Square className="h-4 w-4" /> Hentikan kamera
+                    <Square className="h-4 w-4" /> {isScanning ? 'Hentikan kamera' : 'Aktifkan kamera'}
                   </button>
                 )}
               </div>
@@ -470,11 +433,19 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               <p className="text-sm text-rose-100">{submission.message}</p>
               <button
                 type="button"
-                onClick={() => setSubmission(null)}
+                onClick={() => {
+                  if (verifiedAttendance) {
+                    setSubmission(null);
+                    void confirmAttendance();
+                  } else {
+                    setSubmission(null);
+                    void startFaceScan();
+                  }
+                }}
                 disabled={submitting}
                 className="w-full rounded-lg bg-rose-200 px-4 py-3 font-semibold text-rose-950 hover:bg-white disabled:opacity-50"
               >
-                Coba lagi
+                {verifiedAttendance ? 'Coba simpan lagi' : 'Coba lagi'}
               </button>
             </section>
           ) : verifiedAttendance ? (
@@ -498,6 +469,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 onClick={() => {
                   setVerifiedAttendance(null);
                   setSubmission(null);
+                  void startFaceScan();
                 }}
                 disabled={submitting}
                 className="w-full rounded-lg border border-emerald-200/50 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-900 disabled:opacity-50"
@@ -515,8 +487,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 onClick={() => {
                   setCompleted(false);
                   setSubmission(null);
-                  setStudentIdentifier('');
-                  setMatchConsent(false);
+                  void startFaceScan();
                 }}
                 className="w-full rounded-lg bg-emerald-300 px-4 py-3 font-semibold text-emerald-950 hover:bg-white"
               >

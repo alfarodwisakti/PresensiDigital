@@ -38,12 +38,10 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
 
 export async function verifyOnlineAttendance(
   sessionToken: string,
-  studentIdentifier: string,
   faceDescriptor: number[]
 ): Promise<ApiResponse> {
   const response = await callAPI("verifikasiPresensiDaring", {
     sessionToken,
-    nomorQr: studentIdentifier,
     faceDescriptor
   });
   if (
@@ -61,12 +59,10 @@ export async function verifyOnlineAttendance(
 
 export async function submitOnlineAttendance(
   sessionToken: string,
-  studentIdentifier: string,
   faceDescriptor: number[]
 ): Promise<ApiResponse> {
   const response = await callAPI("simpanPresensiDaring", {
     sessionToken,
-    nomorQr: studentIdentifier,
     faceDescriptor
   });
   if (

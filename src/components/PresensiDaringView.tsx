@@ -153,8 +153,8 @@ export const PresensiDaringView: React.FC = () => {
         <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
           <h2 className="font-semibold">Pencocokan wajah presensi</h2>
           <ul className="mt-2 list-inside list-disc space-y-1 text-blue-900">
-            <li>Siswa memasukkan QR/barcode dan kamera membuat tiga descriptor dari wajah yang terdeteksi.</li>
-            <li>Descriptor dikirim ke Apps Script, yang membandingkannya dengan descriptor tersimpan pada Sheet Siswa. Foto tidak dikirim.</li>
+            <li>Kamera langsung memindai wajah siswa dan membuat tiga descriptor dari wajah yang terdeteksi.</li>
+            <li>Apps Script mencocokkan descriptor dengan data wajah siswa di kelas sesi dan menampilkan nama yang cocok. Foto tidak dikirim.</li>
             <li>Setelah wajah cocok dan nama siswa ditampilkan, siswa mengonfirmasi agar presensi dicatat ke database.</li>
             <li>Ini belum memiliki liveness. Foto/video atau request yang dipalsukan masih dapat dicoba; jangan anggap sebagai sistem anti-kecurangan.</li>
           </ul>

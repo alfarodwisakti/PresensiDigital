@@ -232,7 +232,7 @@ function getAdminUsers() {
   }));
 }
 
-function getDaftarSiswa(kelasFilter) {
+function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
   // readSheetRows sudah mendeteksi baris header (melewati baris kop/judul
   // ala Excel) dan memetakan kolom secara fleksibel (nomorQr/nama/kelas/noOrtu).
   const rawRows = readSheetRows(SHEET_DATA_SISWA);
@@ -258,7 +258,7 @@ function getDaftarSiswa(kelasFilter) {
       });
     }
 
-    return {
+    const student = {
       nomorQr: nomorQr,
       barcode: barcode || nomorQr,
       nama: nama,
@@ -266,6 +266,10 @@ function getDaftarSiswa(kelasFilter) {
       noOrtu: noOrtu,
       faceRegistered: Boolean(parseFaceDescriptor(row.facedescriptor))
     };
+    if (includeFaceDescriptors) {
+      student.faceDescriptor = parseFaceDescriptor(row.facedescriptor);
+    }
+    return student;
   }).filter(function (s) {
     // Buang baris kop/kosong/catatan: siswa valid minimal punya Nomor QR dan Nama.
     return s.nomorQr !== "" && s.nama !== "";
@@ -293,32 +297,6 @@ function parseFaceDescriptor(value) {
   return descriptor;
 }
 
-function getStudentFaceDescriptor(nomorQr, kelas) {
-  const sheet = getSpreadsheet().getSheetByName(SHEET_DATA_SISWA);
-  if (!sheet) return null;
-  const values = sheet.getDataRange().getValues();
-  const headerIndex = findHeaderRowIndex(values, QR_HEADER_CANDIDATES.concat(NAMA_HEADER_CANDIDATES));
-  if (headerIndex < 0) return null;
-
-  const headers = values[headerIndex].map((value) =>
-    asText(value).toLowerCase().replace(/[^a-z0-9]/g, "")
-  );
-  const qrColumn = pickColumnIndex(headers, QR_HEADER_CANDIDATES);
-  const faceColumn = headers.indexOf("facedescriptor");
-  const classColumn = pickColumnIndex(headers, KELAS_HEADER_CANDIDATES);
-  if (qrColumn < 0 || faceColumn < 0) return null;
-
-  for (let rowIndex = headerIndex + 1; rowIndex < values.length; rowIndex++) {
-    if (asText(values[rowIndex][qrColumn]).toLowerCase() !== nomorQr.toLowerCase()) continue;
-    if (
-      classColumn >= 0 &&
-      asText(values[rowIndex][classColumn] || DEFAULT_KELAS).toUpperCase() !== asText(kelas).toUpperCase()
-    ) continue;
-    return parseFaceDescriptor(values[rowIndex][faceColumn]);
-  }
-  return null;
-}
-
 function getFaceDescriptorDistance(left, right) {
   if (!Array.isArray(left) || !Array.isArray(right) || left.length !== 128 || right.length !== 128) {
     return Infinity;
@@ -331,18 +309,10 @@ function getFaceDescriptorDistance(left, right) {
   return Math.sqrt(squaredDistance);
 }
 
-function verifyOnlineAttendanceCandidate(sessionToken, studentIdentifier, faceDescriptor) {
+function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor) {
   const onlineSession = getOnlineAttendanceSession(sessionToken);
   if (!onlineSession) {
     return { success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." };
-  }
-
-  const cleanIdentifier = asText(studentIdentifier);
-  if (!cleanIdentifier) {
-    return { success: false, message: "Nomor QR atau barcode siswa wajib diisi." };
-  }
-  if (cleanIdentifier.length > 64) {
-    return { success: false, message: "Nomor QR atau barcode maksimal 64 karakter." };
   }
 
   const submittedDescriptor = parseFaceDescriptor(faceDescriptor);
@@ -350,26 +320,28 @@ function verifyOnlineAttendanceCandidate(sessionToken, studentIdentifier, faceDe
     return { success: false, message: "Vektor wajah dari kamera tidak valid. Muat ulang halaman dan coba lagi." };
   }
 
-  const normalizedIdentifier = cleanIdentifier.toLowerCase();
-  const sessionStudents = getDaftarSiswa(onlineSession.kelas);
-  const siswa = sessionStudents.find((item) =>
-    item.nomorQr.trim().toLowerCase() === normalizedIdentifier ||
-    item.barcode.trim().toLowerCase() === normalizedIdentifier
-  );
-  if (!siswa) {
-    return { success: false, message: "Nomor QR atau barcode tidak terdaftar di kelas sesi ini." };
+  const sessionStudents = getDaftarSiswa(onlineSession.kelas, true);
+  const enrolledStudents = sessionStudents.filter((student) => student.faceDescriptor);
+  if (enrolledStudents.length === 0) {
+    return { success: false, message: "Belum ada data wajah siswa yang direkam di kelas sesi ini. Hubungi guru." };
   }
 
-  const enrolledDescriptor = getStudentFaceDescriptor(siswa.nomorQr, onlineSession.kelas);
-  if (!enrolledDescriptor) {
-    return { success: false, message: "Wajah siswa belum direkam atau descriptor di Sheet Siswa tidak valid. Hubungi guru untuk merekam ulang." };
+  const matches = enrolledStudents
+    .map((student) => ({
+      siswa: student,
+      distance: getFaceDescriptorDistance(submittedDescriptor, student.faceDescriptor)
+    }))
+    .filter((match) => match.distance <= ONLINE_FACE_MATCH_THRESHOLD)
+    .sort((left, right) => left.distance - right.distance);
+
+  if (matches.length === 0) {
+    return { success: false, message: "Wajah tidak cocok dengan data siswa pada kelas ini. Periksa pencahayaan, lalu coba lagi." };
   }
-  const distance = getFaceDescriptorDistance(submittedDescriptor, enrolledDescriptor);
-  if (distance > ONLINE_FACE_MATCH_THRESHOLD) {
-    return { success: false, message: "Wajah tidak cocok dengan data siswa yang terdaftar. Periksa QR, pencahayaan, lalu coba lagi." };
+  if (matches.length > 1) {
+    return { success: false, message: "Wajah terdeteksi cocok dengan lebih dari satu siswa. Hubungi guru untuk memeriksa data wajah." };
   }
 
-  return { success: true, siswa: siswa };
+  return { success: true, siswa: matches[0].siswa };
 }
 
 function ensureFaceDescriptorColumn(sheet, headerIndex, headers) {
@@ -1189,7 +1161,6 @@ function doPost(e) {
       case "verifikasiPresensiDaring": {
         const verification = verifyOnlineAttendanceCandidate(
           body.sessionToken,
-          body.nomorQr,
           body.faceDescriptor
         );
         if (!verification.success) return outputJson(verification);
@@ -1205,7 +1176,6 @@ function doPost(e) {
         const sessionToken = asText(body.sessionToken);
         const verification = verifyOnlineAttendanceCandidate(
           sessionToken,
-          body.nomorQr,
           body.faceDescriptor
         );
         if (!verification.success) return outputJson(verification);
