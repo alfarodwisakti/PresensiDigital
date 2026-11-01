@@ -156,7 +156,7 @@ export const PresensiDaringView: React.FC = () => {
             <li>Kamera langsung memindai wajah siswa dan membuat tiga descriptor dari wajah yang terdeteksi.</li>
             <li>Apps Script mencocokkan descriptor dengan data wajah siswa di kelas sesi dan menampilkan nama yang cocok. Foto tidak dikirim.</li>
             <li>Setelah wajah cocok dan nama siswa ditampilkan, siswa mengonfirmasi agar presensi dicatat ke database.</li>
-            <li>Ini belum memiliki liveness. Foto/video atau request yang dipalsukan masih dapat dicoba; jangan anggap sebagai sistem anti-kecurangan.</li>
+            <li>Pemindaian meminta siswa berkedip atau menoleh sebagai pemeriksaan liveness sederhana. Ini bukan anti-spoof yang kuat; video atau request buatan masih dapat melewatinya.</li>
           </ul>
         </div>
 
