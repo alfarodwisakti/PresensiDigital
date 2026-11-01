@@ -21,6 +21,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const [session, setSession] = useState<OnlineAttendanceSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [welcomeAcknowledged, setWelcomeAcknowledged] = useState(false);
+  const [cameraRestartKey, setCameraRestartKey] = useState(0);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -316,12 +318,30 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     }
   };
 
-  useEffect(() => {
-    if (session) void startFaceScan();
-  }, [session]);
-
   const showResultDialog = Boolean(submission?.error || verifiedAttendance || completed);
-  const cameraViewActive = Boolean(session) && !showResultDialog;
+  const cameraViewActive = Boolean(session) && welcomeAcknowledged && !showResultDialog;
+  const attendanceDate = new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Jakarta'
+  }).format(new Date());
+  const sessionDeadline = session
+    ? new Intl.DateTimeFormat('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Asia/Jakarta'
+    }).format(new Date(session.expiresAt))
+    : '';
+
+  useEffect(() => {
+    if (session && welcomeAcknowledged && !showResultDialog) void startFaceScan();
+  }, [session, welcomeAcknowledged, cameraRestartKey, showResultDialog]);
   const mobileScanMessage = submitting
     ? 'Memeriksa kecocokan wajah...'
     : scanStatus.startsWith('Terdeteksi lebih dari satu')
@@ -418,6 +438,46 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
           </>
         ) : null}
       </section>
+      {session && !welcomeAcknowledged && !showResultDialog && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 px-4 py-8">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="attendance-welcome-title"
+            className="w-full max-w-md space-y-5 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-slate-100 shadow-2xl sm:p-8"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600">
+                <GraduationCap className="h-7 w-7" />
+              </div>
+              <div>
+                <h2 id="attendance-welcome-title" className="text-xl font-bold">Selamat datang!</h2>
+                <p className="text-sm text-slate-400">Presensi Kelas {session.kelas}</p>
+              </div>
+            </div>
+            <p className="text-sm leading-relaxed text-slate-300">
+              Silakan rekam kehadiran untuk sesi hari ini. Sistem akan mengenali wajah dan menampilkan nama siswa yang cocok.
+            </p>
+            <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/80 p-4">
+              <p className="text-sm text-slate-300">
+                <span className="block text-xs font-semibold uppercase tracking-wide text-slate-400">Hari/tanggal presensi</span>
+                <strong className="mt-1 block text-base capitalize text-white">{attendanceDate}</strong>
+              </p>
+              <p className="text-sm text-slate-300">
+                <span className="block text-xs font-semibold uppercase tracking-wide text-slate-400">Batas sesi</span>
+                <strong className="mt-1 block text-base capitalize text-white">{sessionDeadline} WIB</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWelcomeAcknowledged(true)}
+              className="w-full rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-500"
+            >
+              Lanjutkan ke rekam kehadiran
+            </button>
+          </section>
+        </div>
+      )}
       {showResultDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 px-4 py-8" role="presentation">
           {submission?.error ? (
@@ -439,7 +499,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     void confirmAttendance();
                   } else {
                     setSubmission(null);
-                    void startFaceScan();
+                    setCameraRestartKey((key) => key + 1);
                   }
                 }}
                 disabled={submitting}
@@ -469,7 +529,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 onClick={() => {
                   setVerifiedAttendance(null);
                   setSubmission(null);
-                  void startFaceScan();
+                  setCameraRestartKey((key) => key + 1);
                 }}
                 disabled={submitting}
                 className="w-full rounded-lg border border-emerald-200/50 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-900 disabled:opacity-50"
@@ -487,7 +547,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 onClick={() => {
                   setCompleted(false);
                   setSubmission(null);
-                  void startFaceScan();
+                  setCameraRestartKey((key) => key + 1);
                 }}
                 className="w-full rounded-lg bg-emerald-300 px-4 py-3 font-semibold text-emerald-950 hover:bg-white"
               >
