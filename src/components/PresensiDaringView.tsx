@@ -155,7 +155,7 @@ export const PresensiDaringView: React.FC = () => {
           <ul className="mt-2 list-inside list-disc space-y-1 text-blue-900">
             <li>Siswa memasukkan QR/barcode dan kamera membuat tiga descriptor dari wajah yang terdeteksi.</li>
             <li>Descriptor dikirim ke Apps Script, yang membandingkannya dengan descriptor tersimpan pada Sheet Siswa. Foto tidak dikirim.</li>
-            <li>Presensi dicatat otomatis hanya jika QR/barcode valid dan jarak descriptor berada di bawah ambang pencocokan.</li>
+            <li>Setelah wajah cocok dan nama siswa ditampilkan, siswa mengonfirmasi agar presensi dicatat ke database.</li>
             <li>Ini belum memiliki liveness. Foto/video atau request yang dipalsukan masih dapat dicoba; jangan anggap sebagai sistem anti-kecurangan.</li>
           </ul>
         </div>

@@ -331,6 +331,47 @@ function getFaceDescriptorDistance(left, right) {
   return Math.sqrt(squaredDistance);
 }
 
+function verifyOnlineAttendanceCandidate(sessionToken, studentIdentifier, faceDescriptor) {
+  const onlineSession = getOnlineAttendanceSession(sessionToken);
+  if (!onlineSession) {
+    return { success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." };
+  }
+
+  const cleanIdentifier = asText(studentIdentifier);
+  if (!cleanIdentifier) {
+    return { success: false, message: "Nomor QR atau barcode siswa wajib diisi." };
+  }
+  if (cleanIdentifier.length > 64) {
+    return { success: false, message: "Nomor QR atau barcode maksimal 64 karakter." };
+  }
+
+  const submittedDescriptor = parseFaceDescriptor(faceDescriptor);
+  if (!submittedDescriptor) {
+    return { success: false, message: "Vektor wajah dari kamera tidak valid. Muat ulang halaman dan coba lagi." };
+  }
+
+  const normalizedIdentifier = cleanIdentifier.toLowerCase();
+  const sessionStudents = getDaftarSiswa(onlineSession.kelas);
+  const siswa = sessionStudents.find((item) =>
+    item.nomorQr.trim().toLowerCase() === normalizedIdentifier ||
+    item.barcode.trim().toLowerCase() === normalizedIdentifier
+  );
+  if (!siswa) {
+    return { success: false, message: "Nomor QR atau barcode tidak terdaftar di kelas sesi ini." };
+  }
+
+  const enrolledDescriptor = getStudentFaceDescriptor(siswa.nomorQr, onlineSession.kelas);
+  if (!enrolledDescriptor) {
+    return { success: false, message: "Wajah siswa belum direkam atau descriptor di Sheet Siswa tidak valid. Hubungi guru untuk merekam ulang." };
+  }
+  const distance = getFaceDescriptorDistance(submittedDescriptor, enrolledDescriptor);
+  if (distance > ONLINE_FACE_MATCH_THRESHOLD) {
+    return { success: false, message: "Wajah tidak cocok dengan data siswa yang terdaftar. Periksa QR, pencahayaan, lalu coba lagi." };
+  }
+
+  return { success: true, siswa: siswa };
+}
+
 function ensureFaceDescriptorColumn(sheet, headerIndex, headers) {
   var columnIndex = headers.indexOf("facedescriptor");
   if (columnIndex >= 0) return columnIndex;
@@ -1145,38 +1186,30 @@ function doPost(e) {
         });
       }
 
+      case "verifikasiPresensiDaring": {
+        const verification = verifyOnlineAttendanceCandidate(
+          body.sessionToken,
+          body.nomorQr,
+          body.faceDescriptor
+        );
+        if (!verification.success) return outputJson(verification);
+
+        return outputJson({
+          success: true,
+          nama: verification.siswa.nama,
+          message: "Wajah cocok dengan data siswa yang terdaftar. Konfirmasi untuk menyimpan presensi."
+        });
+      }
+
       case "simpanPresensiDaring": {
         const sessionToken = asText(body.sessionToken);
-        const onlineSession = getOnlineAttendanceSession(sessionToken);
-        if (!onlineSession) {
-          return outputJson({ success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." });
-        }
-
-        const studentIdentifier = asText(body.nomorQr);
-        if (!studentIdentifier) return outputJson({ success: false, message: "Nomor QR atau barcode siswa wajib diisi." });
-        if (studentIdentifier.length > 64) return outputJson({ success: false, message: "Nomor QR atau barcode maksimal 64 karakter." });
-        const submittedDescriptor = parseFaceDescriptor(body.faceDescriptor);
-        if (!submittedDescriptor) {
-          return outputJson({ success: false, message: "Vektor wajah dari kamera tidak valid. Muat ulang halaman dan coba lagi." });
-        }
-        const cleanIdentifier = studentIdentifier.toLowerCase();
-        const sessionStudents = getDaftarSiswa(onlineSession.kelas);
-        const siswa = sessionStudents.find((item) =>
-          item.nomorQr.trim().toLowerCase() === cleanIdentifier ||
-          item.barcode.trim().toLowerCase() === cleanIdentifier
+        const verification = verifyOnlineAttendanceCandidate(
+          sessionToken,
+          body.nomorQr,
+          body.faceDescriptor
         );
-        if (!siswa) {
-          return outputJson({ success: false, message: "Nomor QR atau barcode tidak terdaftar di kelas sesi ini." });
-        }
-
-        const enrolledDescriptor = getStudentFaceDescriptor(siswa.nomorQr, onlineSession.kelas);
-        if (!enrolledDescriptor) {
-          return outputJson({ success: false, message: "Wajah siswa belum direkam atau descriptor di Sheet Siswa tidak valid. Hubungi guru untuk merekam ulang." });
-        }
-        const distance = getFaceDescriptorDistance(submittedDescriptor, enrolledDescriptor);
-        if (distance > ONLINE_FACE_MATCH_THRESHOLD) {
-          return outputJson({ success: false, message: "Wajah tidak cocok dengan data siswa yang terdaftar. Periksa QR, pencahayaan, lalu coba lagi." });
-        }
+        if (!verification.success) return outputJson(verification);
+        const siswa = verification.siswa;
 
         const attendanceTime = getAttendanceDateTime();
         const tanggal = attendanceTime.tanggal;

@@ -3,7 +3,7 @@ import { Camera, Check, CircleAlert, GraduationCap, Loader2, ScanFace, Square } 
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import { getOnlineAttendanceSession, submitOnlineAttendance } from '../services/api';
+import { getOnlineAttendanceSession, submitOnlineAttendance, verifyOnlineAttendance } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
 import { computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
 
@@ -29,9 +29,15 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const [scanStatus, setScanStatus] = useState('');
   const [submission, setSubmission] = useState<{ message: string; error: boolean } | null>(null);
   const [completed, setCompleted] = useState(false);
+  const [verifiedAttendance, setVerifiedAttendance] = useState<{
+    studentIdentifier: string;
+    descriptor: number[];
+    nama: string;
+  } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
   const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const samplesRef = useRef<number[][]>([]);
   const scanningRef = useRef(false);
@@ -65,7 +71,33 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     landmarkerRef.current?.close();
+    if (audioContextRef.current) void audioContextRef.current.close();
   }, []);
+
+  const playFeedbackSound = (matched: boolean) => {
+    const audioContext = audioContextRef.current;
+    if (!audioContext) return;
+    if (audioContext.state === 'suspended') {
+      void audioContext.resume().catch((audioError: unknown) => {
+        console.warn('Suara konfirmasi presensi tidak dapat diputar:', audioError);
+      });
+    }
+
+    const frequencies = matched ? [880, 1174] : [330, 220];
+    frequencies.forEach((frequency, index) => {
+      const startAt = audioContext.currentTime + index * 0.18;
+      const oscillator = audioContext.createOscillator();
+      const volume = audioContext.createGain();
+      oscillator.frequency.setValueAtTime(frequency, startAt);
+      volume.gain.setValueAtTime(0.0001, startAt);
+      volume.gain.exponentialRampToValueAtTime(0.12, startAt + 0.02);
+      volume.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.15);
+      oscillator.connect(volume);
+      volume.connect(audioContext.destination);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 0.16);
+    });
+  };
 
   const stopCamera = () => {
     scanningRef.current = false;
@@ -81,7 +113,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     setCameraStarting(false);
   };
 
-  const submitAttendance = async (descriptor: number[]) => {
+  const verifyAttendance = async (descriptor: number[]) => {
     if (attendanceRequestRef.current) return;
     attendanceRequestRef.current = true;
     stopCamera();
@@ -89,20 +121,55 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     setScanStatus('Mencocokkan descriptor dengan data terdaftar di server...');
     setSubmission(null);
     try {
-      const response = await submitOnlineAttendance(token, studentIdentifier.trim(), descriptor);
+      const response = await verifyOnlineAttendance(token, studentIdentifier.trim(), descriptor);
       if (!response.success) {
         setSubmission({ message: response.message || 'Wajah tidak dapat diverifikasi. Coba lagi.', error: true });
+        playFeedbackSound(false);
+        return;
+      }
+      setVerifiedAttendance({
+        studentIdentifier: studentIdentifier.trim(),
+        descriptor,
+        nama: response.nama || 'Siswa'
+      });
+      playFeedbackSound(true);
+    } catch {
+      setSubmission({ message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.', error: true });
+      playFeedbackSound(false);
+    } finally {
+      attendanceRequestRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const confirmAttendance = async () => {
+    if (!verifiedAttendance || attendanceRequestRef.current) return;
+    attendanceRequestRef.current = true;
+    setSubmitting(true);
+    setSubmission(null);
+    try {
+      const response = await submitOnlineAttendance(
+        token,
+        verifiedAttendance.studentIdentifier,
+        verifiedAttendance.descriptor
+      );
+      if (!response.success) {
+        setSubmission({ message: response.message || 'Presensi tidak dapat disimpan. Coba lagi.', error: true });
+        playFeedbackSound(false);
         return;
       }
       setCompleted(true);
       setSubmission({
         message: response.duplicate
           ? response.message || 'Presensi siswa ini sudah tercatat hari ini.'
-          : `Wajah cocok dengan data terdaftar. Presensi ${response.nama || 'siswa'} berhasil dicatat dengan status ${response.status || 'Hadir'}.`,
+          : `Presensi ${response.nama || verifiedAttendance.nama} berhasil disimpan dengan status ${response.status || 'Hadir'}.`,
         error: false
       });
+      setVerifiedAttendance(null);
+      playFeedbackSound(true);
     } catch {
       setSubmission({ message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.', error: true });
+      playFeedbackSound(false);
     } finally {
       attendanceRequestRef.current = false;
       setSubmitting(false);
@@ -168,7 +235,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             if (samplesRef.current.length >= 3) {
               const averagedDescriptor = averageDescriptors(samplesRef.current.slice(0, 3));
               setScanStatus('Tiga sampel terkumpul. Memverifikasi kecocokan di server...');
-              await submitAttendance(averagedDescriptor);
+              await verifyAttendance(averagedDescriptor);
               return;
             }
             setScanStatus(`Wajah terdeteksi. Mengambil sampel (${samplesRef.current.length}/3)...`);
@@ -201,6 +268,14 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     setScanStatus('Menyiapkan kamera dan model pencocokan wajah...');
     samplesRef.current = [];
     try {
+      if (typeof window.AudioContext !== 'undefined') {
+        audioContextRef.current = audioContextRef.current || new window.AudioContext();
+        try {
+          await audioContextRef.current.resume();
+        } catch (audioError) {
+          console.warn('Audio konfirmasi presensi tidak dapat diaktifkan:', audioError);
+        }
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Browser ini tidak mendukung akses kamera.');
       }
@@ -243,10 +318,22 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     }
   };
 
+  const showResultDialog = Boolean(submission?.error || verifiedAttendance || completed);
+  const cameraViewActive = isScanning || cameraStarting || submitting;
+  const mobileScanMessage = submitting
+    ? 'Memeriksa kecocokan wajah...'
+    : scanStatus.startsWith('Terdeteksi lebih dari satu')
+      ? 'Pastikan hanya satu wajah terlihat'
+      : scanStatus.startsWith('Wajah belum terdeteksi')
+        ? 'Pastikan wajahmu terlihat jelas'
+        : scanStatus.startsWith('Wajah terdeteksi')
+          ? 'Wajah tertangkap, tahan posisi...'
+          : scanStatus || 'Posisikan wajahmu dalam lingkaran';
+
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10 text-slate-100">
-      <section className="w-full max-w-lg space-y-5 rounded-2xl border border-cyan-300/20 bg-slate-900 p-6 shadow-2xl">
-        <div className="flex items-center gap-3">
+    <main className={`flex min-h-screen items-center justify-center px-4 py-10 text-slate-100 ${cameraViewActive ? 'bg-white px-0 py-8 text-slate-900 sm:bg-slate-950 sm:px-4 sm:py-10 sm:text-slate-100' : submission?.error ? 'bg-rose-950' : 'bg-slate-950'}`}>
+      <section className={`w-full max-w-lg space-y-5 rounded-2xl ${cameraViewActive ? 'border-0 bg-transparent p-0 shadow-none sm:space-y-5 sm:border sm:border-cyan-300/20 sm:bg-slate-900 sm:p-6 sm:shadow-2xl' : 'border border-cyan-300/20 bg-slate-900 p-6 shadow-2xl'}`}>
+        <div className={`items-center gap-3 ${cameraViewActive ? 'hidden sm:flex' : 'flex'}`}>
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600">
             <GraduationCap className="h-7 w-7" />
           </div>
@@ -266,12 +353,12 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
           </p>
         ) : session ? (
           <>
-            <p className="text-sm text-slate-300">
+            <p className={`text-sm text-slate-300 ${cameraViewActive ? 'hidden sm:block' : ''}`}>
               Sesi kelas <strong>{session.kelas}</strong> aktif sampai{' '}
               {new Date(session.expiresAt).toLocaleString('id-ID')}.
             </p>
 
-            {!isScanning && !cameraStarting && !completed && (
+            {!isScanning && !cameraStarting && !completed && !verifiedAttendance && (
               <form onSubmit={startFaceScan} className="space-y-3">
                 <label htmlFor="online-attendance-student-id" className="block text-sm font-medium text-slate-200">
                   Nomor QR atau barcode siswa
@@ -310,35 +397,54 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               </form>
             )}
 
-            {(isScanning || cameraStarting || submitting) && (
-              <div className="space-y-3">
-                <div className="overflow-hidden rounded-xl border border-slate-700 bg-black">
+            {cameraViewActive && (
+              <div className="space-y-7 sm:space-y-3">
+                <h1 className="px-5 text-center text-2xl font-bold leading-tight text-[#25252a] sm:hidden">
+                  Posisikan wajahmu dalam lingkaran
+                </h1>
+                <div className="relative mx-auto aspect-square w-[min(68vw,430px)] rounded-full bg-[#e5e5e5] p-[2.5%] sm:w-full sm:rounded-xl sm:border sm:border-slate-700 sm:bg-black sm:p-0">
                   <video
                     ref={videoRef}
                     autoPlay
                     muted
                     playsInline
                     aria-label="Pratinjau kamera untuk pencocokan wajah"
-                    className={`aspect-video w-full -scale-x-100 object-cover ${isScanning ? '' : 'invisible'}`}
+                    className={`h-full w-full -scale-x-100 rounded-full object-cover sm:aspect-video sm:rounded-none ${isScanning ? '' : 'invisible'}`}
                   />
+                  <svg
+                    viewBox="0 0 200 200"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-[2.5%] h-[95%] w-[95%] -scale-x-100 sm:hidden"
+                  >
+                    <path
+                      d="M100 8 C61 8 38 38 39 76 C31 86 31 100 42 109 C47 145 69 178 100 191 C131 178 153 145 158 109 C169 100 169 86 161 76 C162 38 139 8 100 8 Z"
+                      fill="none"
+                      stroke={scanStatus.startsWith('Wajah terdeteksi') ? '#16a36a' : '#f23868'}
+                      strokeWidth="3"
+                    />
+                  </svg>
                   {(cameraStarting || submitting) && (
-                    <p className="flex items-center justify-center gap-2 p-5 text-sm text-slate-300">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {submitting ? 'Memeriksa kecocokan wajah...' : 'Membuka kamera dan model...'}
-                    </p>
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <p className="flex items-center gap-2 rounded-full bg-black/65 px-4 py-2 text-sm text-white">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        {submitting ? 'Memeriksa kecocokan wajah...' : 'Membuka kamera...'}
+                      </p>
+                    </div>
                   )}
                 </div>
                 {scanStatus && (
-                  <p role="status" className="flex items-center gap-2 text-sm text-slate-200">
-                    <ScanFace className="h-5 w-5 shrink-0 text-cyan-300" />
-                    {scanStatus}
+                  <p role="status" className="mx-auto flex min-h-24 w-[calc(100%-2rem)] items-center gap-4 rounded-2xl bg-[#1d1d1d] px-6 py-5 text-base font-semibold leading-snug text-white sm:min-h-0 sm:w-full sm:rounded-none sm:bg-transparent sm:px-0 sm:py-0 sm:text-sm sm:font-normal">
+                    <ScanFace className="hidden h-5 w-5 shrink-0 text-cyan-300 sm:block" />
+                    <CircleAlert className="h-7 w-7 shrink-0 fill-rose-500 text-[#1d1d1d] sm:hidden" />
+                    <span className="hidden sm:inline">{scanStatus}</span>
+                    <span className="sm:hidden">{mobileScanMessage}</span>
                   </p>
                 )}
                 {isScanning && (
                   <button
                     type="button"
                     onClick={stopCamera}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+                    className="hidden items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 sm:inline-flex"
                   >
                     <Square className="h-4 w-4" /> Hentikan kamera
                   </button>
@@ -346,23 +452,64 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               </div>
             )}
 
-            {submission && (
-              <div
-                role={submission.error ? 'alert' : 'status'}
-                className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${
-                  submission.error
-                    ? 'border-rose-300/30 bg-rose-950/40 text-rose-200'
-                    : 'border-emerald-300/30 bg-emerald-950/40 text-emerald-100'
-                }`}
+          </>
+        ) : null}
+      </section>
+      {showResultDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 px-4 py-8" role="presentation">
+          {submission?.error ? (
+            <section role="alertdialog" aria-modal="true" aria-labelledby="attendance-error-title" className="w-full max-w-md space-y-4 rounded-2xl border border-rose-300/50 bg-rose-950 p-6 text-center shadow-2xl">
+              <CircleAlert className="mx-auto h-14 w-14 text-rose-300" />
+              <h2 id="attendance-error-title" className="text-2xl font-bold text-rose-100">
+                {submission.message.includes('Wajah tidak cocok')
+                  ? 'Wajah tidak cocok'
+                  : verifiedAttendance
+                    ? 'Presensi belum tersimpan'
+                    : 'Verifikasi gagal'}
+              </h2>
+              <p className="text-sm text-rose-100">{submission.message}</p>
+              <button
+                type="button"
+                onClick={() => setSubmission(null)}
+                disabled={submitting}
+                className="w-full rounded-lg bg-rose-200 px-4 py-3 font-semibold text-rose-950 hover:bg-white disabled:opacity-50"
               >
-                {submission.error
-                  ? <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                  : <Check className="mt-0.5 h-4 w-4 shrink-0" />}
-                <span>{submission.message}</span>
-              </div>
-            )}
-
-            {completed && (
+                Coba lagi
+              </button>
+            </section>
+          ) : verifiedAttendance ? (
+            <section role="alertdialog" aria-modal="true" aria-labelledby="attendance-match-title" className="w-full max-w-md space-y-4 rounded-2xl border border-emerald-300/50 bg-emerald-950 p-6 text-center shadow-2xl">
+              <Check className="mx-auto h-14 w-14 text-emerald-300" />
+              <h2 id="attendance-match-title" className="text-2xl font-bold text-emerald-100">Wajah cocok</h2>
+              <p className="text-sm text-emerald-100">
+                Data wajah cocok dengan siswa <strong>{verifiedAttendance.nama}</strong>. Pastikan nama sudah benar, lalu konfirmasi presensi.
+              </p>
+              <button
+                type="button"
+                onClick={() => void confirmAttendance()}
+                disabled={submitting}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 py-3 font-semibold text-emerald-950 hover:bg-white disabled:opacity-50"
+              >
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                {submitting ? 'Menyimpan presensi...' : 'Konfirmasi & simpan presensi'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifiedAttendance(null);
+                  setSubmission(null);
+                }}
+                disabled={submitting}
+                className="w-full rounded-lg border border-emerald-200/50 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-900 disabled:opacity-50"
+              >
+                Pindai ulang
+              </button>
+            </section>
+          ) : completed && submission ? (
+            <section role="status" aria-labelledby="attendance-saved-title" className="w-full max-w-md space-y-4 rounded-2xl border border-emerald-300/50 bg-emerald-950 p-6 text-center shadow-2xl">
+              <Check className="mx-auto h-14 w-14 text-emerald-300" />
+              <h2 id="attendance-saved-title" className="text-2xl font-bold text-emerald-100">Presensi berhasil</h2>
+              <p className="text-sm text-emerald-100">{submission.message}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -371,14 +518,14 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   setStudentIdentifier('');
                   setMatchConsent(false);
                 }}
-                className="rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+                className="w-full rounded-lg bg-emerald-300 px-4 py-3 font-semibold text-emerald-950 hover:bg-white"
               >
                 Selesai
               </button>
-            )}
-          </>
-        ) : null}
-      </section>
+            </section>
+          ) : null}
+        </div>
+      )}
     </main>
   );
 };

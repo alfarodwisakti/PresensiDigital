@@ -36,6 +36,29 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
   return callAPI("getSesiPresensiDaring", { sessionToken: token });
 }
 
+export async function verifyOnlineAttendance(
+  sessionToken: string,
+  studentIdentifier: string,
+  faceDescriptor: number[]
+): Promise<ApiResponse> {
+  const response = await callAPI("verifikasiPresensiDaring", {
+    sessionToken,
+    nomorQr: studentIdentifier,
+    faceDescriptor
+  });
+  if (
+    !response.success &&
+    (response.message?.includes("Action verifikasiPresensiDaring belum diimplementasi") ||
+      response.message === "Aksi tidak dikenali.")
+  ) {
+    return {
+      ...response,
+      message: "Backend Apps Script belum menjalankan verifikasi wajah. Deploy versi terbaru Apps Script, pastikan URL Web App di Pengaturan mengarah ke deployment tersebut, lalu buat sesi baru."
+    };
+  }
+  return response;
+}
+
 export async function submitOnlineAttendance(
   sessionToken: string,
   studentIdentifier: string,
