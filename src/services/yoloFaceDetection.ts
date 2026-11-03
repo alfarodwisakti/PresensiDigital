@@ -36,10 +36,6 @@ export function loadYoloFaceDetector(): Promise<ort.InferenceSession> {
   return detectorPromise;
 }
 
-function sigmoid(value: number): number {
-  return 1 / (1 + Math.exp(-value));
-}
-
 export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFaceBox | null> {
   const session = await loadYoloFaceDetector();
   const width = 640;
@@ -65,17 +61,34 @@ export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFa
 
   const tensor = new ort.Tensor('float32', input, [1, 3, height, width]);
   const result = await session.run({ input: tensor });
-  const output = result.output0 as ort.Tensor;
-  const detections = output.data as Float32Array;
+  const output = result[session.outputNames[0]];
+  if (!(output instanceof ort.Tensor) || !(output.data instanceof Float32Array)) {
+    throw new Error('Format output model YOLO11 tidak valid.');
+  }
+
+  const [batchSize, firstDimension, secondDimension] = output.dims;
+  if (batchSize !== 1 || (firstDimension !== 5 && secondDimension !== 5)) {
+    throw new Error(`Bentuk output model YOLO11 tidak didukung: ${output.dims.join('x')}.`);
+  }
+
+  const channelsFirst = firstDimension === 5;
+  const candidateCount = channelsFirst ? secondDimension : firstDimension;
+  const channelCount = 5;
+  const detections = output.data;
+  const valueAt = (candidate: number, channel: number) => (
+    channelsFirst
+      ? detections[channel * candidateCount + candidate]
+      : detections[candidate * channelCount + channel]
+  );
 
   let best: YoloFaceBox | null = null;
-  for (let index = 0; index < detections.length; index += 5) {
-    const x = detections[index];
-    const y = detections[index + 1];
-    const boxWidth = detections[index + 2];
-    const boxHeight = detections[index + 3];
-    const confidence = sigmoid(detections[index + 4]);
-    if (confidence < 0.18) continue;
+  for (let index = 0; index < candidateCount; index += 1) {
+    const x = valueAt(index, 0);
+    const y = valueAt(index, 1);
+    const boxWidth = valueAt(index, 2);
+    const boxHeight = valueAt(index, 3);
+    const confidence = valueAt(index, 4);
+    if (![x, y, boxWidth, boxHeight, confidence].every(Number.isFinite) || confidence < 0.3) continue;
 
     const left = (x - boxWidth / 2) * (video.videoWidth / width);
     const top = (y - boxHeight / 2) * (video.videoHeight / height);
