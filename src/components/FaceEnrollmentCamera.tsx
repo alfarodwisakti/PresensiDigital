@@ -3,7 +3,8 @@ import { Camera, Loader2, ScanFace, X } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import { computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
+import { computeFaceDescriptor } from '../services/faceRecognition';
+import { detectBestFaceBox } from '../services/yoloFaceDetection';
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
@@ -39,37 +40,34 @@ interface FaceRuntime {
   landmarker: FaceLandmarker;
 }
 
-let runtimePromise: Promise<FaceRuntime> | null = null;
+let fallbackRuntimePromise: Promise<FaceRuntime> | null = null;
 
-function loadFaceRuntime(): Promise<FaceRuntime> {
-  if (!runtimePromise) {
-    runtimePromise = Promise.all([
-      loadFaceRecognitionModel(),
-      import('@mediapipe/tasks-vision')
-    ]).then(async ([, vision]) => {
+function loadFallbackRuntime(): Promise<FaceRuntime> {
+  if (!fallbackRuntimePromise) {
+    fallbackRuntimePromise = import('@mediapipe/tasks-vision').then(async (vision) => {
       const landmarker = await vision.FaceLandmarker.createFromOptions(
         { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
         {
           baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
           runningMode: 'VIDEO',
           numFaces: 2,
-          minFaceDetectionConfidence: 0.4,
-          minFacePresenceConfidence: 0.4
+          minFaceDetectionConfidence: 0.5,
+          minFacePresenceConfidence: 0.5
         }
       );
       return { landmarker };
     }).catch((error: unknown) => {
-      runtimePromise = null;
+      fallbackRuntimePromise = null;
       throw error;
     });
   }
-  return runtimePromise;
+  return fallbackRuntimePromise;
 }
 
 export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCapture, onClose }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const runtimeRef = useRef<FaceRuntime | null>(null);
+  const fallbackRuntimeRef = useRef<FaceRuntime | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(false);
   const scanningRef = useRef(false);
@@ -93,67 +91,75 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
     const scan = async () => {
       if (!mountedRef.current || !scanningRef.current) return;
       const video = videoRef.current;
-      const runtime = runtimeRef.current;
-      if (video && runtime && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         let stage = 'mendeteksi wajah';
         try {
-          const result = runtime.landmarker.detectForVideo(video, performance.now());
+          let faceBox = await detectBestFaceBox(video).catch(() => null);
+
+          if (!faceBox && fallbackRuntimeRef.current) {
+            const result = fallbackRuntimeRef.current.landmarker.detectForVideo(video, performance.now());
+            const faces = result.faceLandmarks;
+            if (faces.length === 1) {
+              const points = faces[0];
+              const xs = points.map((point) => point.x * video.videoWidth);
+              const ys = points.map((point) => point.y * video.videoHeight);
+              const left = Math.max(0, Math.min(...xs));
+              const top = Math.max(0, Math.min(...ys));
+              const right = Math.min(video.videoWidth, Math.max(...xs));
+              const bottom = Math.min(video.videoHeight, Math.max(...ys));
+              faceBox = { x: left, y: top, width: right - left, height: bottom - top, confidence: 0.8 };
+            }
+          }
+
           if (!mountedRef.current || !scanningRef.current) return;
-          const faces = result.faceLandmarks;
-          if (faces.length === 1) {
-            const points = faces[0];
-            const xs = points.map((point) => point.x * video.videoWidth);
-            const ys = points.map((point) => point.y * video.videoHeight);
-            const left = Math.max(0, Math.min(...xs));
-            const top = Math.max(0, Math.min(...ys));
-            const right = Math.min(video.videoWidth, Math.max(...xs));
-            const bottom = Math.min(video.videoHeight, Math.max(...ys));
-            const faceBox = { x: left, y: top, width: right - left, height: bottom - top };
-            const frame = checkFaceFrame(faceBox, video.videoWidth, video.videoHeight);
-            if (!frame.fits) {
-              samplesRef.current = [];
-              setCaptureProgress(0);
-              setFrameFits(false);
-              setStatus(frame.status);
-              timerRef.current = setTimeout(() => void scan(), 250);
-              return;
-            }
-            setFrameFits(true);
-            setStatus('Wajah pas. Membaca ciri wajah...');
-            const size = Math.max(faceBox.width, faceBox.height) * 1.35;
-            const sourceX = Math.max(0, faceBox.x + faceBox.width / 2 - size / 2);
-            const sourceY = Math.max(0, faceBox.y + faceBox.height / 2 - size / 2);
-            const sourceSize = Math.min(size, video.videoWidth - sourceX, video.videoHeight - sourceY);
-            const crop = document.createElement('canvas');
-            crop.width = 256;
-            crop.height = 256;
-            const context = crop.getContext('2d');
-            if (!context || sourceSize <= 0) {
-              throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
-            }
-            context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
-            stage = 'membuat vektor wajah';
-            const descriptor = await computeFaceDescriptor(crop);
-            if (!mountedRef.current || !scanningRef.current) return;
-            samplesRef.current.push(descriptor);
-            setCaptureProgress(samplesRef.current.length);
-            if (samplesRef.current.length >= 3) {
-              const descriptor = samplesRef.current[0].map((_, index) =>
-                samplesRef.current.reduce((sum, sample) => sum + sample[index], 0) / samplesRef.current.length
-              );
-              stopCamera();
-              onCapture(descriptor);
-              return;
-            }
-            setStatus(`Tahan posisi (${samplesRef.current.length}/3)...`);
-          } else {
+
+          if (!faceBox) {
             samplesRef.current = [];
             setCaptureProgress(0);
             setFrameFits(false);
-            setStatus(faces.length > 1
-              ? `Terdeteksi ${faces.length} wajah. Pastikan hanya satu wajah terlihat.`
-              : 'Wajah belum terdeteksi. Hadapkan wajah ke kamera dan pastikan cahaya cukup.');
+            setStatus('Wajah belum terdeteksi. Hadapkan wajah ke kamera dan pastikan cahaya cukup.');
+            timerRef.current = setTimeout(() => void scan(), 250);
+            return;
           }
+
+          const frame = checkFaceFrame(faceBox, video.videoWidth, video.videoHeight);
+          if (!frame.fits) {
+            samplesRef.current = [];
+            setCaptureProgress(0);
+            setFrameFits(false);
+            setStatus(frame.status);
+            timerRef.current = setTimeout(() => void scan(), 250);
+            return;
+          }
+
+          setFrameFits(true);
+          setStatus('Wajah pas. Membaca ciri wajah...');
+          const size = Math.max(faceBox.width, faceBox.height) * 1.35;
+          const sourceX = Math.max(0, faceBox.x + faceBox.width / 2 - size / 2);
+          const sourceY = Math.max(0, faceBox.y + faceBox.height / 2 - size / 2);
+          const sourceSize = Math.min(size, video.videoWidth - sourceX, video.videoHeight - sourceY);
+          const crop = document.createElement('canvas');
+          crop.width = 256;
+          crop.height = 256;
+          const context = crop.getContext('2d');
+          if (!context || sourceSize <= 0) {
+            throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
+          }
+          context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
+          stage = 'membuat vektor wajah';
+          const descriptor = await computeFaceDescriptor(crop);
+          if (!mountedRef.current || !scanningRef.current) return;
+          samplesRef.current.push(descriptor);
+          setCaptureProgress(samplesRef.current.length);
+          if (samplesRef.current.length >= 3) {
+            const descriptor = samplesRef.current[0].map((_, index) =>
+              samplesRef.current.reduce((sum, sample) => sum + sample[index], 0) / samplesRef.current.length
+            );
+            stopCamera();
+            onCapture(descriptor);
+            return;
+          }
+          setStatus(`Tahan posisi (${samplesRef.current.length}/3)...`);
         } catch (scanError) {
           stopCamera();
           const detail = scanError instanceof Error ? scanError.message : String(scanError);
@@ -183,8 +189,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         if (!video) throw new Error('Tampilan kamera tidak tersedia.');
         video.srcObject = stream;
         await video.play();
-        setStatus('Memuat model deteksi dan pengenalan wajah...');
-        runtimeRef.current = await loadFaceRuntime();
+        setStatus('Memuat model deteksi wajah YOLO11...');
+        fallbackRuntimeRef.current = await loadFallbackRuntime().catch(() => null);
         if (!mountedRef.current) return;
         scanningRef.current = true;
         setLoadingModels(false);
