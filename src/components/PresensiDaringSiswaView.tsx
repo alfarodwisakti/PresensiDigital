@@ -6,7 +6,6 @@ import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.w
 import { getOnlineAttendanceSession, submitOnlineAttendance, verifyOnlineAttendance } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
 import { computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
-import { detectBestFaceBox } from '../services/yoloFaceDetection';
 
 interface PresensiDaringSiswaViewProps {
   token: string;
@@ -242,20 +241,19 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
 
     if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
       try {
-        let faceBox = await detectBestFaceBox(video).catch(() => null);
-        if (!faceBox) {
-          const result = landmarker.detectForVideo(video, performance.now());
-          const faces = result.faceLandmarks;
-          if (faces.length === 1) {
-            const points = faces[0];
-            const xs = points.map((point) => point.x * video.videoWidth);
-            const ys = points.map((point) => point.y * video.videoHeight);
-            const left = Math.max(0, Math.min(...xs));
-            const top = Math.max(0, Math.min(...ys));
-            const right = Math.min(video.videoWidth, Math.max(...xs));
-            const bottom = Math.min(video.videoHeight, Math.max(...ys));
-            faceBox = { x: left, y: top, width: right - left, height: bottom - top, confidence: 0.8 };
-          }
+        const result = landmarker.detectForVideo(video, performance.now());
+        const faces = result.faceLandmarks;
+        const faceCount = faces.length;
+        let faceBox = null;
+        if (faceCount === 1) {
+          const points = faces[0];
+          const xs = points.map((point) => point.x * video.videoWidth);
+          const ys = points.map((point) => point.y * video.videoHeight);
+          const left = Math.max(0, Math.min(...xs));
+          const top = Math.max(0, Math.min(...ys));
+          const right = Math.min(video.videoWidth, Math.max(...xs));
+          const bottom = Math.min(video.videoHeight, Math.max(...ys));
+          faceBox = { x: left, y: top, width: right - left, height: bottom - top };
         }
 
         if (!faceBox) {
@@ -265,10 +263,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               ? 'waiting-open'
               : 'waiting-front';
           }
-          setScanStatus('Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
+          setScanStatus(faceCount > 1
+            ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
+            : 'Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
         } else {
-          const result = landmarker.detectForVideo(video, performance.now());
-          const faceCount = result.faceLandmarks.length;
           if (faceCount === 1) {
             const points = result.faceLandmarks[0];
             const left = faceBox.x;
