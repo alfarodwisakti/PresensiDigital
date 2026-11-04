@@ -11,65 +11,6 @@ interface PresensiDaringSiswaViewProps {
   token: string;
 }
 
-type LivenessChallengeType = 'blink' | 'turn';
-type LivenessPhase = 'waiting-open' | 'waiting-blink' | 'waiting-open-again' | 'waiting-front' | 'waiting-turn' | 'waiting-return' | 'complete';
-
-interface LivenessProgress {
-  challenge: LivenessChallengeType;
-  phase: LivenessPhase;
-}
-
-function getPointDistance(
-  landmarks: Array<{ x: number; y: number }>,
-  first: number,
-  second: number
-): number {
-  return Math.hypot(
-    landmarks[first].x - landmarks[second].x,
-    landmarks[first].y - landmarks[second].y
-  );
-}
-
-function detectLivenessProgress(landmarks: Array<{ x: number; y: number }>, progress: LivenessProgress): string {
-  if (landmarks.length <= 387) return 'Fitur wajah tidak terbaca. Hadapkan wajah ke kamera.';
-
-  if (progress.challenge === 'blink') {
-    const leftEyeWidth = getPointDistance(landmarks, 33, 133);
-    const rightEyeWidth = getPointDistance(landmarks, 362, 263);
-    if (leftEyeWidth === 0 || rightEyeWidth === 0) return 'Fitur mata tidak terbaca. Hadapkan wajah ke kamera.';
-    const leftEyeRatio = (
-      getPointDistance(landmarks, 160, 144) + getPointDistance(landmarks, 158, 153)
-    ) / (2 * leftEyeWidth);
-    const rightEyeRatio = (
-      getPointDistance(landmarks, 385, 380) + getPointDistance(landmarks, 387, 373)
-    ) / (2 * rightEyeWidth);
-    const eyeRatio = (leftEyeRatio + rightEyeRatio) / 2;
-
-    if (progress.phase === 'waiting-open' && eyeRatio >= 0.23) progress.phase = 'waiting-blink';
-    else if (progress.phase === 'waiting-blink' && eyeRatio <= 0.16) progress.phase = 'waiting-open-again';
-    else if (progress.phase === 'waiting-open-again' && eyeRatio >= 0.23) progress.phase = 'complete';
-
-    if (progress.phase === 'waiting-open') return 'Buka mata dan posisikan wajah dengan jelas.';
-    if (progress.phase === 'waiting-blink') return 'Kedipkan mata satu kali.';
-    if (progress.phase === 'waiting-open-again') return 'Buka kembali mata.';
-    return 'Pemeriksaan liveness berhasil. Tahan posisi wajah.';
-  }
-
-  const eyeCenter = (landmarks[33].x + landmarks[263].x) / 2;
-  const eyeWidth = Math.abs(landmarks[263].x - landmarks[33].x);
-  const yaw = eyeWidth > 0 ? (landmarks[1].x - eyeCenter) / eyeWidth : 0;
-  const absoluteYaw = Math.abs(yaw);
-
-  if (progress.phase === 'waiting-front' && absoluteYaw <= 0.1) progress.phase = 'waiting-turn';
-  else if (progress.phase === 'waiting-turn' && absoluteYaw >= 0.2) progress.phase = 'waiting-return';
-  else if (progress.phase === 'waiting-return' && absoluteYaw <= 0.12) progress.phase = 'complete';
-
-  if (progress.phase === 'waiting-front') return 'Hadapkan wajah lurus ke kamera.';
-  if (progress.phase === 'waiting-turn') return 'Tolehkan kepala ke salah satu sisi.';
-  if (progress.phase === 'waiting-return') return 'Kembalikan wajah menghadap kamera.';
-  return 'Pemeriksaan liveness berhasil. Tahan posisi wajah.';
-}
-
 function averageDescriptors(samples: number[][]): number[] {
   return samples[0].map((_, index) =>
     samples.reduce((sum, sample) => sum + sample[index], 0) / samples.length
@@ -98,7 +39,6 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const audioContextRef = useRef<AudioContext | null>(null);
   const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const samplesRef = useRef<number[][]>([]);
-  const livenessProgressRef = useRef<LivenessProgress | null>(null);
   const scanningRef = useRef(false);
   const attendanceRequestRef = useRef(false);
   const cameraStartRequestRef = useRef(false);
@@ -258,90 +198,60 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
 
         if (!faceBox) {
           samplesRef.current = [];
-          if (livenessProgressRef.current) {
-            livenessProgressRef.current.phase = livenessProgressRef.current.challenge === 'blink'
-              ? 'waiting-open'
-              : 'waiting-front';
-          }
           setScanStatus(faceCount > 1
             ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
             : 'Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
         } else {
-          if (faceCount === 1) {
-            const points = result.faceLandmarks[0];
-            const left = faceBox.x;
-            const top = faceBox.y;
-            const width = faceBox.width;
-            const height = faceBox.height;
-            const right = left + width;
-            const bottom = top + height;
-            const centerX = 1 - (left + width / 2) / video.videoWidth;
-            const centerY = (top + height / 2) / video.videoHeight;
-            let frameStatus = '';
+          const left = faceBox.x;
+          const top = faceBox.y;
+          const width = faceBox.width;
+          const height = faceBox.height;
+          const right = left + width;
+          const bottom = top + height;
+          const centerX = 1 - (left + width / 2) / video.videoWidth;
+          const centerY = (top + height / 2) / video.videoHeight;
+          let frameStatus = '';
 
-            if (centerX < 0.28) frameStatus = 'Geser wajah sedikit ke kanan.';
-            else if (centerX > 0.72) frameStatus = 'Geser wajah sedikit ke kiri.';
-            else if (centerY < 0.25) frameStatus = 'Turunkan posisi wajah ke dalam frame.';
-            else if (centerY > 0.75) frameStatus = 'Naikkan posisi wajah ke dalam frame.';
-            else if (left < 0.01 * video.videoWidth || right > 0.99 * video.videoWidth ||
-              top < 0.01 * video.videoHeight || bottom > 0.99 * video.videoHeight) {
-              frameStatus = 'Pastikan seluruh wajah masuk ke dalam frame.';
-            } else if (width / video.videoWidth < 0.15 || height / video.videoHeight < 0.20) {
-              frameStatus = 'Dekatkan wajah sedikit ke kamera.';
-            } else if (width / video.videoWidth > 0.72 || height / video.videoHeight > 0.98) {
-              frameStatus = 'Jauhkan wajah agar masuk ke frame.';
-            }
+          if (centerX < 0.28) frameStatus = 'Geser wajah sedikit ke kanan.';
+          else if (centerX > 0.72) frameStatus = 'Geser wajah sedikit ke kiri.';
+          else if (centerY < 0.25) frameStatus = 'Turunkan posisi wajah ke dalam frame.';
+          else if (centerY > 0.75) frameStatus = 'Naikkan posisi wajah ke dalam frame.';
+          else if (left < 0.01 * video.videoWidth || right > 0.99 * video.videoWidth ||
+            top < 0.01 * video.videoHeight || bottom > 0.99 * video.videoHeight) {
+            frameStatus = 'Pastikan seluruh wajah masuk ke dalam frame.';
+          } else if (width / video.videoWidth < 0.15 || height / video.videoHeight < 0.20) {
+            frameStatus = 'Dekatkan wajah sedikit ke kamera.';
+          } else if (width / video.videoWidth > 0.72 || height / video.videoHeight > 0.98) {
+            frameStatus = 'Jauhkan wajah agar masuk ke frame.';
+          }
 
-            if (frameStatus) {
-              samplesRef.current = [];
-              if (livenessProgressRef.current) {
-                livenessProgressRef.current.phase = livenessProgressRef.current.challenge === 'blink'
-                  ? 'waiting-open'
-                  : 'waiting-front';
-              }
-              setScanStatus(frameStatus);
-            } else {
-              const livenessProgress = livenessProgressRef.current;
-              if (!livenessProgress) throw new Error('Tantangan liveness belum siap. Mulai ulang pemindaian.');
-              if (livenessProgress.phase !== 'complete') {
-                samplesRef.current = [];
-                setScanStatus(detectLivenessProgress(points, livenessProgress));
-              } else {
-                const size = Math.max(width, height) * 1.35;
-                const sourceX = Math.max(0, left + width / 2 - size / 2);
-                const sourceY = Math.max(0, top + height / 2 - size / 2);
-                const sourceSize = Math.min(size, video.videoWidth - sourceX, video.videoHeight - sourceY);
-                const crop = document.createElement('canvas');
-                crop.width = 256;
-                crop.height = 256;
-                const context = crop.getContext('2d');
-                if (!context || sourceSize <= 0) {
-                  throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
-                }
-                context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
-                const descriptor = await computeFaceDescriptor(crop);
-                if (!scanningRef.current) return;
-
-                samplesRef.current.push(descriptor);
-                if (samplesRef.current.length >= 3) {
-                  const averagedDescriptor = averageDescriptors(samplesRef.current.slice(0, 3));
-                  setScanStatus('Tantangan liveness berhasil. Memverifikasi wajah di server...');
-                  await verifyAttendance(averagedDescriptor);
-                  return;
-                }
-                setScanStatus(`Liveness berhasil. Mengambil sampel wajah (${samplesRef.current.length}/3)...`);
-              }
-            }
-          } else {
+          if (frameStatus) {
             samplesRef.current = [];
-            if (livenessProgressRef.current) {
-              livenessProgressRef.current.phase = livenessProgressRef.current.challenge === 'blink'
-                ? 'waiting-open'
-                : 'waiting-front';
+            setScanStatus(frameStatus);
+          } else {
+            const size = Math.max(width, height) * 1.35;
+            const sourceX = Math.max(0, left + width / 2 - size / 2);
+            const sourceY = Math.max(0, top + height / 2 - size / 2);
+            const sourceSize = Math.min(size, video.videoWidth - sourceX, video.videoHeight - sourceY);
+            const crop = document.createElement('canvas');
+            crop.width = 256;
+            crop.height = 256;
+            const context = crop.getContext('2d');
+            if (!context || sourceSize <= 0) {
+              throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
             }
-            setScanStatus(faceCount > 1
-              ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
-              : 'Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
+            context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
+            const descriptor = await computeFaceDescriptor(crop);
+            if (!scanningRef.current) return;
+
+            samplesRef.current.push(descriptor);
+            if (samplesRef.current.length >= 3) {
+              const averagedDescriptor = averageDescriptors(samplesRef.current.slice(0, 3));
+              setScanStatus('Wajah tertangkap. Memverifikasi kecocokan...');
+              await verifyAttendance(averagedDescriptor);
+              return;
+            }
+            setScanStatus(`Diam sebentar, merekam wajah (${samplesRef.current.length}/3)...`);
           }
         }
       } catch (scanError) {
@@ -351,10 +261,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         return;
       }
     }
-
     if (scanningRef.current) {
-      const livenessPending = livenessProgressRef.current?.phase !== 'complete';
-      scanTimerRef.current = setTimeout(() => void detectFace(), livenessPending ? 100 : 250);
+      scanTimerRef.current = setTimeout(() => void detectFace(), 250);
     }
   };
 
@@ -366,11 +274,6 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     setSubmission(null);
     setScanStatus('Menyiapkan kamera dan model pencocokan wajah...');
     samplesRef.current = [];
-    const challenge: LivenessChallengeType = Math.random() < 0.5 ? 'blink' : 'turn';
-    livenessProgressRef.current = {
-      challenge,
-      phase: challenge === 'blink' ? 'waiting-open' : 'waiting-front'
-    };
     try {
       if (typeof window.AudioContext !== 'undefined') {
         try {
@@ -508,7 +411,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     <path
                       d="M100 8 C61 8 38 38 39 76 C31 86 31 100 42 109 C47 145 69 178 100 191 C131 178 153 145 158 109 C169 100 169 86 161 76 C162 38 139 8 100 8 Z"
                       fill="none"
-                      stroke={scanStatus.startsWith('Tantangan liveness berhasil') ? '#22c55e' : '#818cf8'}
+                      stroke={scanStatus.startsWith('Wajah tertangkap') ? '#22c55e' : '#818cf8'}
                       strokeWidth="3"
                     />
                   </svg>
@@ -562,7 +465,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               </div>
             </div>
             <p className="text-sm leading-relaxed text-slate-300">
-              Silakan rekam kehadiran untuk sesi hari ini. Sistem akan meminta kamu berkedip atau menoleh, lalu mencocokkan wajah dan menampilkan nama yang terdeteksi. Foto tidak dikirim atau disimpan.
+              Posisikan wajah di tengah kamera dan diam sebentar saat sistem mengambil tiga sampel untuk mencocokkan wajahmu. Foto tidak dikirim atau disimpan.
             </p>
             <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/80 p-4">
               <p className="text-sm text-slate-300">
