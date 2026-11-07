@@ -4,7 +4,6 @@ import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { computeFaceDescriptor } from '../services/faceRecognition';
-import { detectBestFaceBox } from '../services/yoloFaceDetection';
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
@@ -30,6 +29,10 @@ function checkFaceFrame(
   if (centerX > 0.72) return { fits: false, status: 'Geser wajah sedikit ke kiri.' };
   if (centerY < 0.25) return { fits: false, status: 'Turunkan posisi wajah ke dalam frame.' };
   if (centerY > 0.75) return { fits: false, status: 'Naikkan posisi wajah ke dalam frame.' };
+  if (box.x < 0.01 * videoWidth || box.x + box.width > 0.99 * videoWidth ||
+    box.y < 0.01 * videoHeight || box.y + box.height > 0.99 * videoHeight) {
+    return { fits: false, status: 'Pastikan seluruh wajah masuk ke dalam frame.' };
+  }
   if (width < 0.15 || height < 0.20) return { fits: false, status: 'Dekatkan wajah sedikit ke kamera.' };
   if (width > 0.72 || height > 0.98) return { fits: false, status: 'Jauhkan wajah agar seluruhnya masuk frame.' };
 
@@ -51,8 +54,8 @@ function loadFallbackRuntime(): Promise<FaceRuntime> {
           baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
           runningMode: 'VIDEO',
           numFaces: 2,
-          minFaceDetectionConfidence: 0.5,
-          minFacePresenceConfidence: 0.5
+          minFaceDetectionConfidence: 0.6,
+          minFacePresenceConfidence: 0.6
         }
       );
       return { landmarker };
@@ -94,21 +97,20 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
       if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         let stage = 'mendeteksi wajah';
         try {
-          let faceBox = await detectBestFaceBox(video).catch(() => null);
-
-          if (!faceBox && fallbackRuntimeRef.current) {
-            const result = fallbackRuntimeRef.current.landmarker.detectForVideo(video, performance.now());
-            const faces = result.faceLandmarks;
-            if (faces.length === 1) {
-              const points = faces[0];
-              const xs = points.map((point) => point.x * video.videoWidth);
-              const ys = points.map((point) => point.y * video.videoHeight);
-              const left = Math.max(0, Math.min(...xs));
-              const top = Math.max(0, Math.min(...ys));
-              const right = Math.min(video.videoWidth, Math.max(...xs));
-              const bottom = Math.min(video.videoHeight, Math.max(...ys));
-              faceBox = { x: left, y: top, width: right - left, height: bottom - top, confidence: 0.8 };
-            }
+          const runtime = fallbackRuntimeRef.current;
+          if (!runtime) throw new Error('Model deteksi wajah belum siap.');
+          const result = runtime.landmarker.detectForVideo(video, performance.now());
+          const faces = result.faceLandmarks;
+          let faceBox = null;
+          if (faces.length === 1) {
+            const points = faces[0];
+            const xs = points.map((point) => point.x * video.videoWidth);
+            const ys = points.map((point) => point.y * video.videoHeight);
+            const left = Math.max(0, Math.min(...xs));
+            const top = Math.max(0, Math.min(...ys));
+            const right = Math.min(video.videoWidth, Math.max(...xs));
+            const bottom = Math.min(video.videoHeight, Math.max(...ys));
+            faceBox = { x: left, y: top, width: right - left, height: bottom - top };
           }
 
           if (!mountedRef.current || !scanningRef.current) return;
@@ -189,8 +191,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         if (!video) throw new Error('Tampilan kamera tidak tersedia.');
         video.srcObject = stream;
         await video.play();
-        setStatus('Memuat model deteksi wajah YOLO11...');
-        fallbackRuntimeRef.current = await loadFallbackRuntime().catch(() => null);
+        setStatus('Memuat model deteksi wajah...');
+        fallbackRuntimeRef.current = await loadFallbackRuntime();
         if (!mountedRef.current) return;
         scanningRef.current = true;
         setLoadingModels(false);
