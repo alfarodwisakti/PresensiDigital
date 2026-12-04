@@ -6,6 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
+import { GuruDashboardView } from './components/GuruDashboardView';
 import { PresensiView } from './components/PresensiView';
 import { PresensiMapelView } from './components/PresensiMapelView';
 import { RekapView } from './components/RekapView';
@@ -62,6 +63,7 @@ export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const attendanceToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
+  const isTeacher = user?.role.toLowerCase() === 'guru';
 
   useEffect(() => {
     const savedUser = getSession();
@@ -195,14 +197,21 @@ export default function App() {
               </div>
             </div>
 
-            {currentTab === 'dashboard' && <DashboardView onNavigate={setCurrentTab} userRole={user?.role} />}
+            {currentTab === 'dashboard' && (isTeacher
+              ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={setCurrentTab} />
+              : <DashboardView onNavigate={setCurrentTab} userRole={user?.role} />)}
             {currentTab === 'presensi' && (
               <PresensiErrorBoundary>
                 <PresensiView />
               </PresensiErrorBoundary>
             )}
             {currentTab === 'presensi-daring' && <PresensiDaringView />}
-            {currentTab === 'presensi-mapel' && <PresensiMapelView guruNama={user?.nama || user?.username || 'Guru'} />}
+            {currentTab === 'presensi-mapel' && (
+              <PresensiMapelView
+                guruNama={user?.nama || user?.username || 'Guru'}
+                userRole={user?.role || ''}
+              />
+            )}
             {currentTab === 'rekap' && <RekapView userRole={user?.role} />}
             {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
             {currentTab === 'siswa' && <SiswaView />}

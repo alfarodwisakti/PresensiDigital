@@ -4,8 +4,10 @@ const SHEET_ADMIN = "Admin";
 const SHEET_DATA_SISWA = "Siswa"; // PASTIKAN NAMA TAB DI GOOGLE SHEET ADALAH "Siswa"
 const SHEET_PRESENSI = "Presensi";
 const SHEET_PRESENSI_MAPEL = "Presensi Mapel";
+const SHEET_JADWAL_MENGAJAR = "Jadwal Mengajar";
 const DEFAULT_KELAS = "8.G";
 const ATTENDANCE_TIME_ZONE = "Asia/Jakarta";
+const SUBJECT_ATTENDANCE_EARLY_MINUTES = 15;
 const LATE_AFTER = "08:00:00";
 const ALPA_AFTER = "14:15:00";
 const ONLINE_ATTENDANCE_SESSION_PREFIX = "PRESENSI_DARING_SESSION_";
@@ -230,6 +232,127 @@ function getAdminUsers() {
     nama: asText(row.nama || row.username),
     role: asText(row.role || "Admin")
   }));
+}
+
+function normalizeScheduleDay(value) {
+  const day = asText(value).toLowerCase();
+  const days = {
+    "senin": 1, "monday": 1,
+    "selasa": 2, "tuesday": 2,
+    "rabu": 3, "wednesday": 3,
+    "kamis": 4, "thursday": 4,
+    "jumat": 5, "friday": 5,
+    "sabtu": 6, "saturday": 6,
+    "minggu": 7, "sunday": 7
+  };
+  return days[day] || 0;
+}
+
+function parseScheduleMinutes(value) {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(normalizeTime(value));
+  if (!match) return -1;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return -1;
+  return hours * 60 + minutes;
+}
+
+function getTeachingScheduleRows() {
+  const spreadsheet = getSpreadsheet();
+  const sheet = spreadsheet.getSheetByName(SHEET_JADWAL_MENGAJAR)
+    || spreadsheet.insertSheet(SHEET_JADWAL_MENGAJAR);
+  const requiredHeaders = ["Guru", "Mapel", "Kelas", "Hari", "Jam Mulai", "Jam Selesai"];
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, requiredHeaders.length).setValues([requiredHeaders]);
+    return [];
+  }
+
+  const values = sheet.getDataRange().getDisplayValues();
+  const headers = values[0].map((value) => asText(value).toLowerCase().replace(/[^a-z0-9]/g, ""));
+  const indexes = {
+    guru: headers.indexOf("guru"),
+    mapel: Math.max(headers.indexOf("mapel"), headers.indexOf("matapelajaran")),
+    kelas: headers.indexOf("kelas"),
+    hari: headers.indexOf("hari"),
+    mulai: Math.max(headers.indexOf("jammulai"), headers.indexOf("mulai")),
+    selesai: Math.max(headers.indexOf("jamselesai"), headers.indexOf("selesai"))
+  };
+  if (Object.keys(indexes).some((key) => indexes[key] < 0)) {
+    throw new Error("Header tab '" + SHEET_JADWAL_MENGAJAR + "' harus memuat: " + requiredHeaders.join(", ") + ".");
+  }
+
+  return values.slice(1).map((row, index) => {
+    const raw = {
+      guru: asText(row[indexes.guru]),
+      mapel: asText(row[indexes.mapel]),
+      kelas: asText(row[indexes.kelas]),
+      hari: asText(row[indexes.hari]),
+      jamMulai: normalizeTime(row[indexes.mulai]),
+      jamSelesai: normalizeTime(row[indexes.selesai])
+    };
+    if (!raw.guru && !raw.mapel && !raw.kelas && !raw.hari && !raw.jamMulai && !raw.jamSelesai) return null;
+
+    const startMinutes = parseScheduleMinutes(raw.jamMulai);
+    const endMinutes = parseScheduleMinutes(raw.jamSelesai);
+    if (!raw.guru || !raw.mapel || !raw.kelas || !normalizeScheduleDay(raw.hari) ||
+      startMinutes < 0 || endMinutes <= startMinutes) {
+      throw new Error("Data jadwal pada baris " + (index + 2) + " tidak lengkap atau tidak valid.");
+    }
+    return {
+      guru: raw.guru,
+      mapel: raw.mapel,
+      kelas: raw.kelas,
+      hari: raw.hari,
+      jamMulai: raw.jamMulai,
+      jamSelesai: raw.jamSelesai
+    };
+  }).filter((row) => row !== null);
+}
+
+function getTeacherAccount(userSession) {
+  const username = asText(userSession && userSession.username).toLowerCase();
+  return getAdminUsers().find((user) => user.username.toLowerCase() === username) || null;
+}
+
+function getTeacherScheduleForSession(userSession) {
+  const role = asText(userSession && userSession.role).toLowerCase();
+  if (role !== "guru" && role !== "admin") return null;
+
+  const allSchedules = getTeachingScheduleRows();
+  if (role === "admin") return allSchedules;
+
+  const account = getTeacherAccount(userSession);
+  const names = [
+    asText(userSession.nama),
+    asText(account && account.nama),
+    asText(userSession.username)
+  ].filter(Boolean).map((name) => name.toLowerCase());
+  return allSchedules.filter((schedule) => names.indexOf(schedule.guru.toLowerCase()) >= 0);
+}
+
+function getOpenTeacherSchedule(userSession, requestedTeacher, requestedSubject, requestedClass) {
+  const role = asText(userSession && userSession.role).toLowerCase();
+  const account = role === "guru" ? getTeacherAccount(userSession) : null;
+  const teacherNames = role === "guru"
+    ? [asText(userSession.nama), asText(account && account.nama), asText(userSession.username)]
+        .filter(Boolean).map((name) => name.toLowerCase())
+    : [asText(requestedTeacher).toLowerCase()];
+  const attendanceTime = getAttendanceDateTime();
+  const today = new Date();
+  const weekday = Number(Utilities.formatDate(today, ATTENDANCE_TIME_ZONE, "u"));
+  const nowMinutes = parseScheduleMinutes(attendanceTime.jam);
+  const schedules = getTeachingScheduleRows();
+
+  return schedules.find((schedule) => {
+    if (teacherNames.indexOf(schedule.guru.toLowerCase()) < 0) return false;
+    if (asText(requestedSubject).toLowerCase() !== schedule.mapel.toLowerCase()) return false;
+    if (asText(requestedClass).toLowerCase() !== schedule.kelas.toLowerCase()) return false;
+    if (normalizeScheduleDay(schedule.hari) !== weekday) return false;
+    const startMinutes = parseScheduleMinutes(schedule.jamMulai);
+    const endMinutes = parseScheduleMinutes(schedule.jamSelesai);
+    return nowMinutes >= startMinutes - SUBJECT_ATTENDANCE_EARLY_MINUTES &&
+      nowMinutes < endMinutes;
+  }) || null;
 }
 
 function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
@@ -724,6 +847,7 @@ function doPost(e) {
         const token = "gas_" + Utilities.getUuid();
         properties.setProperty("PRESENSI_SESSION_" + token, JSON.stringify({
           username: matched.username,
+          nama: matched.nama,
           role: matched.role,
           expiresAt: Date.now() + 8 * 60 * 60 * 1000
         }));
@@ -1056,19 +1180,64 @@ function doPost(e) {
         return outputJson({ success: true, data: users });
       }
 
+      case "getJadwalGuru": {
+        const userSession = getAuthenticatedSession(body.token);
+        if (!userSession) {
+          return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
+        }
+        const schedules = getTeacherScheduleForSession(userSession);
+        if (!schedules) {
+          return outputJson({ success: false, message: "Jadwal mengajar hanya tersedia untuk akun Guru atau Admin." });
+        }
+
+        const now = new Date();
+        const nowDay = Number(Utilities.formatDate(now, ATTENDANCE_TIME_ZONE, "u"));
+        const nowTime = Utilities.formatDate(now, ATTENDANCE_TIME_ZONE, "HH:mm");
+        const nowMinutes = parseScheduleMinutes(nowTime);
+        const data = schedules.map((schedule) => {
+          const startMinutes = parseScheduleMinutes(schedule.jamMulai);
+          const endMinutes = parseScheduleMinutes(schedule.jamSelesai);
+          const activeNow = normalizeScheduleDay(schedule.hari) === nowDay &&
+            nowMinutes >= startMinutes - SUBJECT_ATTENDANCE_EARLY_MINUTES &&
+            nowMinutes < endMinutes;
+          return Object.assign({}, schedule, { activeNow: activeNow });
+        });
+        return outputJson({
+          success: true,
+          data: data,
+          now: {
+            hari: Utilities.formatDate(now, ATTENDANCE_TIME_ZONE, "EEEE"),
+            jam: nowTime,
+            zonaWaktu: ATTENDANCE_TIME_ZONE
+          }
+        });
+      }
+
       case "simpanPresensiMapel": {
         const mapel = asText(body.mapel);
-        const guru = asText(body.guru);
         const kelas = asText(body.kelas) || DEFAULT_KELAS;
-        const tanggal = normalizeDate(body.tanggal || new Date());
-        const jam = normalizeTime(body.jam || new Date());
         const records = body.records;
 
+        const userSession = getAuthenticatedSession(body.token);
+        if (!userSession) {
+          return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
+        }
+        const role = asText(userSession.role).toLowerCase();
+        if (role !== "guru" && role !== "admin") {
+          return outputJson({ success: false, message: "Hanya Guru atau Admin yang dapat mencatat presensi mapel." });
+        }
         if (!mapel) return outputJson({ success: false, message: "Mata pelajaran belum dipilih." });
-        if (!guru) return outputJson({ success: false, message: "Nama guru belum tersedia." });
         if (!Array.isArray(records) || records.length === 0) {
           return outputJson({ success: false, message: "Tidak ada data kehadiran untuk disimpan." });
         }
+        const schedule = getOpenTeacherSchedule(userSession, body.guru, mapel, kelas);
+        if (!schedule) {
+          return outputJson({ success: false, message: "Presensi hanya dapat disimpan untuk mapel dan kelas yang dijadwalkan, mulai 15 menit sebelum pelajaran hingga jam selesai (WIB)." });
+        }
+        const attendanceTime = getAttendanceDateTime();
+        const tanggal = attendanceTime.tanggal;
+        const jam = attendanceTime.jam;
+        const guru = schedule.guru;
 
         const statuses = ["Hadir", "Izin", "Sakit", "Alpa"];
         const students = getDaftarSiswa(kelas);
@@ -1085,6 +1254,7 @@ function doPost(e) {
           const key = nomorQr.toLowerCase();
           const siswa = studentsByQr[key];
           const status = asText(record.status);
+          const metode = asText(record.metode || "Observasi");
 
           if (!nomorQr || !siswa) {
             return outputJson({ success: false, message: "Siswa dengan Nomor QR '" + (nomorQr || "(kosong)") + "' tidak ditemukan di kelas " + kelas + "." });
@@ -1095,6 +1265,9 @@ function doPost(e) {
           if (statuses.indexOf(status) < 0) {
             return outputJson({ success: false, message: "Status kehadiran untuk " + siswa.nama + " tidak valid." });
           }
+          if (metode !== "Observasi" && metode !== "Barcode") {
+            return outputJson({ success: false, message: "Metode presensi untuk " + siswa.nama + " tidak valid." });
+          }
 
           seenQr[key] = true;
           validatedRecords.push({
@@ -1102,7 +1275,8 @@ function doPost(e) {
             nama: siswa.nama,
             kelas: siswa.kelas || kelas,
             status: status,
-            keterangan: asText(record.keterangan)
+            keterangan: asText(record.keterangan),
+            metode: metode
           });
         }
 
@@ -1131,7 +1305,7 @@ function doPost(e) {
             mapel: mapel,
             guru: guru,
             status: record.status,
-            metode: "Observasi",
+            metode: record.metode,
             keterangan: record.keterangan
           };
           const row = new Array(sheetHeaders.length).fill("");
@@ -1144,6 +1318,25 @@ function doPost(e) {
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
         try {
+          const existingRows = sheetMapel.getDataRange().getDisplayValues();
+          const qrColumn = sheetHeaders.indexOf("nomorqr");
+          const dateColumn = sheetHeaders.indexOf("tanggal");
+          const subjectColumn = sheetHeaders.indexOf("mapel");
+          const classColumn = sheetHeaders.indexOf("kelas");
+          const duplicateRecords = validatedRecords.filter((record) =>
+            existingRows.slice(1).some((existing) =>
+              asText(existing[qrColumn]).toLowerCase() === record.nomorQr.toLowerCase() &&
+              normalizeDate(existing[dateColumn]) === tanggal &&
+              asText(existing[subjectColumn]).toLowerCase() === mapel.toLowerCase() &&
+              asText(existing[classColumn]).toLowerCase() === kelas.toLowerCase()
+            )
+          );
+          if (duplicateRecords.length > 0) {
+            return outputJson({
+              success: false,
+              message: "Sebagian siswa sudah tercatat pada mapel ini hari ini. Gunakan satu metode absensi untuk setiap pertemuan."
+            });
+          }
           const firstRow = sheetMapel.getLastRow() + 1;
           sheetMapel.getRange(firstRow, 1, rowsToAppend.length, sheetHeaders.length).setValues(rowsToAppend);
         } finally {
@@ -1156,6 +1349,95 @@ function doPost(e) {
           saved: rowsToAppend.length,
           message: "Presensi " + mapel + " berhasil dikonfirmasi untuk " + rowsToAppend.length + " siswa."
         });
+      }
+
+      case "simpanPresensiMapelBarcode": {
+        const userSession = getAuthenticatedSession(body.token);
+        if (!userSession) {
+          return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
+        }
+        const role = asText(userSession.role).toLowerCase();
+        if (role !== "guru" && role !== "admin") {
+          return outputJson({ success: false, message: "Hanya Guru atau Admin yang dapat mencatat presensi mapel." });
+        }
+
+        const mapel = asText(body.mapel);
+        const kelas = asText(body.kelas) || DEFAULT_KELAS;
+        const nomorQr = asText(body.nomorQr);
+        if (!mapel || !nomorQr) {
+          return outputJson({ success: false, message: "Mapel dan barcode siswa wajib diisi." });
+        }
+        const schedule = getOpenTeacherSchedule(userSession, body.guru, mapel, kelas);
+        if (!schedule) {
+          return outputJson({ success: false, message: "Scan barcode hanya dapat dilakukan untuk mapel dan kelas yang dijadwalkan, mulai 15 menit sebelum pelajaran hingga jam selesai (WIB)." });
+        }
+
+        const student = getDaftarSiswa(kelas).find((item) =>
+          item.nomorQr.toLowerCase() === nomorQr.toLowerCase() ||
+          asText(item.barcode).toLowerCase() === nomorQr.toLowerCase()
+        );
+        if (!student) {
+          return outputJson({ success: false, message: "Barcode tidak terdaftar pada kelas " + kelas + "." });
+        }
+
+        const spreadsheet = getSpreadsheet();
+        const sheetMapel = spreadsheet.getSheetByName(SHEET_PRESENSI_MAPEL)
+          || spreadsheet.insertSheet(SHEET_PRESENSI_MAPEL);
+        const headers = ["id", "tanggal", "jam", "nomorQr", "nama", "kelas", "mapel", "guru", "status", "metode", "keterangan"];
+        if (sheetMapel.getLastRow() === 0) {
+          sheetMapel.getRange(1, 1, 1, headers.length).setValues([headers]);
+        }
+        const sheetHeaders = sheetMapel.getRange(1, 1, 1, sheetMapel.getLastColumn()).getDisplayValues()[0]
+          .map((header) => asText(header).toLowerCase().replace(/[^a-z0-9]/g, ""));
+        const columnIndexes = headers.map((header) => sheetHeaders.indexOf(header.toLowerCase()));
+        if (columnIndexes.some((index) => index < 0)) {
+          return outputJson({ success: false, message: "Header sheet '" + SHEET_PRESENSI_MAPEL + "' tidak sesuai. Gunakan kolom: " + headers.join(", ") + "." });
+        }
+
+        const attendanceTime = getAttendanceDateTime();
+        const values = {
+          id: "MP-" + Utilities.getUuid(),
+          tanggal: attendanceTime.tanggal,
+          jam: attendanceTime.jam,
+          nomorQr: student.nomorQr,
+          nama: student.nama,
+          kelas: student.kelas || kelas,
+          mapel: schedule.mapel,
+          guru: schedule.guru,
+          status: "Hadir",
+          metode: "Barcode",
+          keterangan: ""
+        };
+        const row = new Array(sheetHeaders.length).fill("");
+        headers.forEach((header, index) => {
+          row[columnIndexes[index]] = values[header];
+        });
+
+        const lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        try {
+          const existingRows = sheetMapel.getDataRange().getDisplayValues();
+          const currentHeaders = existingRows[0].map((header) => asText(header).toLowerCase().replace(/[^a-z0-9]/g, ""));
+          const qrCol = currentHeaders.indexOf("nomorqr");
+          const dateCol = currentHeaders.indexOf("tanggal");
+          const subjectCol = currentHeaders.indexOf("mapel");
+          const classCol = currentHeaders.indexOf("kelas");
+          const duplicate = existingRows.slice(1).some((existing) =>
+            asText(existing[qrCol]).toLowerCase() === student.nomorQr.toLowerCase() &&
+            normalizeDate(existing[dateCol]) === attendanceTime.tanggal &&
+            asText(existing[subjectCol]).toLowerCase() === schedule.mapel.toLowerCase() &&
+            asText(existing[classCol]).toLowerCase() === schedule.kelas.toLowerCase()
+          );
+          if (duplicate) {
+            return outputJson({ success: true, duplicate: true, nama: student.nama, message: student.nama + " sudah tercatat pada presensi mapel ini hari ini." });
+          }
+          sheetMapel.getRange(sheetMapel.getLastRow() + 1, 1, 1, sheetHeaders.length).setValues([row]);
+        } finally {
+          lock.releaseLock();
+        }
+
+        notifyRealtimeClassDataChanged();
+        return outputJson({ success: true, nama: student.nama, status: "Hadir", message: student.nama + " berhasil dicatat hadir dengan barcode." });
       }
 
       case "verifikasiPresensiDaring": {

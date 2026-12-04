@@ -53,9 +53,10 @@ const ruleSections = [
     title: 'Presensi per mata pelajaran',
     icon: ClipboardCheck,
     points: [
-      'Guru mencatat berdasarkan observasi langsung, memilih mata pelajaran, memeriksa status setiap siswa, lalu mengonfirmasi.',
-      'Status yang tersedia adalah Hadir, Izin, Sakit, dan Alpa. Nama mata pelajaran dapat dipilih dari daftar atau diisi manual.',
-      'Data siswa yang tidak terdaftar, status tidak valid, atau nomor QR yang tercantum lebih dari sekali dalam satu kiriman akan ditolak.'
+      'Akun Guru hanya melihat mapel dan kelas yang tercantum pada tab Jadwal Mengajar untuk akun tersebut.',
+      'Presensi mapel tersedia mulai 15 menit sebelum jadwal sampai jam pelajaran selesai berdasarkan waktu server WIB.',
+      'Guru dapat mencatat melalui input status di layar atau scan barcode; barcode langsung mencatat siswa sebagai Hadir dan scan ulang tidak membuat duplikat.',
+      'Jadwal pada tab Jadwal Mengajar harus memakai kolom Guru, Mapel, Kelas, Hari, Jam Mulai, dan Jam Selesai. Isi hari dalam bahasa Indonesia dan waktu format 24 jam HH:mm.'
     ]
   },
   {

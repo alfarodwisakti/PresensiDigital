@@ -9,7 +9,7 @@ export interface Siswa {
 }
 
 export type StatusPresensi = 'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa';
-export type MetodePresensi = 'Scan' | 'Manual' | 'Daring' | 'Otomatis' | 'Observasi';
+export type MetodePresensi = 'Scan' | 'Manual' | 'Daring' | 'Otomatis' | 'Observasi' | 'Barcode';
 
 export interface PresensiRecord {
   id: string;
@@ -32,6 +32,16 @@ export interface UserSession {
   token: string;
   email?: string;
   provider?: 'local' | 'supabase';
+}
+
+export interface TeachingSchedule {
+  guru: string;
+  mapel: string;
+  kelas: string;
+  hari: string;
+  jamMulai: string;
+  jamSelesai: string;
+  activeNow: boolean;
 }
 
 export interface RekapHarianData {

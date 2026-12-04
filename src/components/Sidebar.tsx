@@ -47,9 +47,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'settings' as NavTab, label: 'Koneksi & Panduan', icon: Settings, desc: 'Supabase & backend' },
   ];
 
+  const isTeacher = user?.role.toLowerCase() === 'guru';
   const visibleNavItems = user?.role === 'Pengunjung'
     ? navItems.filter(item => item.id === 'dashboard' || item.id === 'rekap' || item.id === 'rules')
-    : navItems;
+    : isTeacher
+      ? navItems.filter(item => item.id === 'dashboard' || item.id === 'presensi-mapel' || item.id === 'rules')
+      : navItems;
+  const displayedNavItems = isTeacher
+    ? visibleNavItems.map(item => item.id === 'dashboard'
+      ? { ...item, label: 'Dashboard Guru', desc: 'Jadwal mengajar saya' }
+      : item)
+    : visibleNavItems;
 
   return (
     <>
@@ -118,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         <nav className="relative z-10 flex-1 px-3 py-3 space-y-2 overflow-y-auto">
-          {visibleNavItems.map((item) => {
+          {displayedNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = currentTab === item.id;
             return (

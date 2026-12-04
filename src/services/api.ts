@@ -1,4 +1,4 @@
-import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat } from '../types';
+import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat, TeachingSchedule } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
 const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzBVPPZVsxx4fq9GlKHzgZo9uSQMqlC1eDc9I_az0YzD6q55zlopqBCVPO4acaI-pPdyQ/exec";
@@ -34,6 +34,10 @@ export async function closeOnlineAttendanceSession(token: string): Promise<ApiRe
 
 export async function getOnlineAttendanceSession(token: string): Promise<ApiResponse<OnlineAttendanceSession>> {
   return callAPI("getSesiPresensiDaring", { sessionToken: token });
+}
+
+export async function getTeacherSchedule(): Promise<ApiResponse<TeachingSchedule[]>> {
+  return callAPI("getJadwalGuru");
 }
 
 export async function verifyOnlineAttendance(
