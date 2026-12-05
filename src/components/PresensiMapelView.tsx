@@ -12,6 +12,14 @@ import {
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { callAPI, formatTanggal, getTeacherSchedule } from '../services/api';
 import type { Siswa, StatusPresensi, TeachingSchedule } from '../types';
+import {
+  getDemoClock,
+  getDemoSchedules,
+  getDemoStudents,
+  isScheduleActiveAt,
+  subscribeToDemoClock,
+  type DemoClockValue
+} from '../services/attendanceDemo';
 
 interface PresensiMapelViewProps {
   guruNama: string;
@@ -56,6 +64,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
   const [scheduleList, setScheduleList] = useState<TeachingSchedule[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(true);
   const [scheduleError, setScheduleError] = useState('');
+  const [demoClock, setDemoClock] = useState<DemoClockValue | null>(getDemoClock());
   const [selectedScheduleKey, setSelectedScheduleKey] = useState('');
   const [mode, setMode] = useState<'onscreen' | 'barcode'>('onscreen');
   const [rows, setRows] = useState<RowState[]>([]);
@@ -68,12 +77,30 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const scannerBusyRef = useRef(false);
 
-  const selectedSchedule = scheduleList.find((schedule) => scheduleKey(schedule) === selectedScheduleKey)
+  const selectedScheduleBase = scheduleList.find((schedule) => scheduleKey(schedule) === selectedScheduleKey)
     || scheduleList[0]
     || null;
+  const selectedSchedule = selectedScheduleBase
+    ? { ...selectedScheduleBase, activeNow: isScheduleActiveAt(selectedScheduleBase, demoClock) }
+    : null;
   const scheduleIsOpen = Boolean(selectedSchedule?.activeNow);
 
   const loadSchedule = async () => {
+    if (demoClock) {
+      const sorted = getDemoSchedules(guruNama).sort((a, b) =>
+        `${a.hari}-${a.jamMulai}-${a.mapel}`.localeCompare(`${b.hari}-${b.jamMulai}-${b.mapel}`)
+      );
+      setScheduleList(sorted);
+      setSelectedScheduleKey((current) =>
+        sorted.some((schedule) => scheduleKey(schedule) === current)
+          ? current
+          : scheduleKey(sorted[0])
+      );
+      setScheduleError('');
+      setLoadingSchedule(false);
+      return;
+    }
+
     const response = await getTeacherSchedule();
     if (response.success && Array.isArray(response.data)) {
       const sorted = [...response.data].sort((a, b) =>
@@ -87,16 +114,20 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
       });
       setScheduleError('');
     } else {
+      setScheduleList([]);
+      setSelectedScheduleKey('');
       setScheduleError(response.message || 'Jadwal mengajar tidak dapat dimuat.');
     }
     setLoadingSchedule(false);
   };
 
   useEffect(() => {
+    const unsubscribe = subscribeToDemoClock(() => setDemoClock(getDemoClock()));
     void loadSchedule();
     const interval = window.setInterval(() => void loadSchedule(), 30_000);
     return () => {
       window.clearInterval(interval);
+      unsubscribe();
       const scanner = scannerRef.current;
       if (scanner?.isScanning) {
         void scanner.stop().catch((error: unknown) => {
@@ -110,7 +141,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
         });
       }
     };
-  }, []);
+  }, [demoClock]);
 
   useEffect(() => {
     let mounted = true;
@@ -123,6 +154,20 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
 
     setLoadingSiswa(true);
     const loadStudents = async () => {
+      if (demoClock) {
+        const demoStudents = getDemoStudents(selectedSchedule.kelas);
+        setSiswaList(demoStudents);
+        setRows(demoStudents.map((student) => ({
+          nomorQr: student.nomorQr,
+          nama: student.nama,
+          status: 'Hadir',
+          keterangan: '',
+          metode: 'Observasi'
+        })));
+        setLoadingSiswa(false);
+        return;
+      }
+
       const response = await callAPI('getDaftarSiswa', { kelas: selectedSchedule.kelas });
       if (!mounted) return;
       if (response.success && Array.isArray(response.data)) {
@@ -143,7 +188,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
     };
     void loadStudents();
     return () => { mounted = false; };
-  }, [selectedSchedule?.kelas]);
+  }, [selectedSchedule?.kelas, demoClock]);
 
   useEffect(() => {
     if (!selectedSchedule) return;
@@ -193,6 +238,11 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
       setNotice({ message: 'Centang konfirmasi validasi kehadiran sebelum menyimpan.', isError: true });
       return;
     }
+    if (demoClock) {
+      setNotice({ message: 'Simulasi berhasil. Tidak ada data presensi yang dikirim atau disimpan.', isError: false });
+      setConfirmChecked(false);
+      return;
+    }
 
     setSubmitting(true);
     setNotice(null);
@@ -228,6 +278,29 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
     if (!selectedSchedule || !scheduleIsOpen || scannerBusyRef.current) return;
     const code = decodedText.trim();
     if (!code) return;
+
+    if (demoClock) {
+      scannerBusyRef.current = true;
+      setScannerBusy(true);
+      const student = siswaList.find((item) =>
+        item.nomorQr.toLowerCase() === code.toLowerCase() ||
+        String(item.barcode || item.nomorQr).toLowerCase() === code.toLowerCase()
+      );
+      if (!student) {
+        setNotice({ message: 'Kode demo tidak dikenal. Coba DEMO-001, DEMO-002, atau DEMO-003.', isError: true });
+      } else {
+        setRows((previous) => previous.map((row) =>
+          row.nomorQr === student.nomorQr ? { ...row, status: 'Hadir', metode: 'Barcode' } : row
+        ));
+        setBarcodeLog((previous) => [student.nama, ...previous].slice(0, 5));
+        setNotice({ message: `Simulasi barcode berhasil untuk ${student.nama}; tidak ada data disimpan.`, isError: false });
+      }
+      window.setTimeout(() => {
+        scannerBusyRef.current = false;
+        setScannerBusy(false);
+      }, 900);
+      return;
+    }
 
     scannerBusyRef.current = true;
     setScannerBusy(true);
@@ -366,7 +439,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
             {scheduleList.map((schedule) => (
               <option key={scheduleKey(schedule)} value={scheduleKey(schedule)}>
                 {isAdmin ? `${schedule.guru} · ` : ''}{schedule.mapel} · {schedule.kelas} · {schedule.hari} {schedule.jamMulai}–{schedule.jamSelesai}
-                {schedule.activeNow ? ' · BISA ABSEN SEKARANG' : ''}
+                {isScheduleActiveAt(schedule, demoClock) ? ' · BISA ABSEN SEKARANG' : ''}
               </option>
             ))}
           </select>
@@ -382,7 +455,12 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
           <p className="text-xs text-slate-500">
             Guru: <span className="font-semibold text-slate-700">{selectedSchedule.guru}</span>
             {' · '}Kelas {selectedSchedule.kelas}
-            {' · '}Tanggal {formatTanggal()}
+            {' · '}Tanggal {demoClock ? demoClock.date : formatTanggal()}
+          </p>
+        )}
+        {demoClock && (
+          <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+            MODE DEMO · {demoClock.date} {demoClock.time} WIB · Data jadwal/siswa contoh; penyimpanan presensi dinonaktifkan.
           </p>
         )}
         {!loadingSchedule && selectedSchedule && !scheduleIsOpen && (
@@ -427,6 +505,9 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
               <p className="text-sm text-slate-600">
                 Scan kartu siswa untuk mencatat Hadir langsung pada mapel {selectedSchedule.mapel}. Scan ulang tidak membuat catatan duplikat.
               </p>
+              {demoClock && (
+                <p className="text-xs text-amber-800">Untuk simulasi scan gunakan kode DEMO-001, DEMO-002, atau DEMO-003.</p>
+              )}
               <div id="mapel-barcode-reader" className="mx-auto min-h-0 w-full max-w-md overflow-hidden rounded-xl bg-slate-950" />
               <div className="flex flex-wrap items-center gap-2">
                 {!scannerActive ? (
@@ -556,7 +637,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
                 >
                   {submitting
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Menyimpan Presensi...</>
-                    : <><ClipboardCheck className="h-4 w-4" /> Konfirmasi & Simpan Presensi Mapel</>}
+                    : <><ClipboardCheck className="h-4 w-4" /> {demoClock ? 'Uji Konfirmasi (tanpa menyimpan)' : 'Konfirmasi & Simpan Presensi Mapel'}</>}
                 </button>
               </div>
             </>

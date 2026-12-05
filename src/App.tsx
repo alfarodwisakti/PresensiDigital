@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
 import { GuruDashboardView } from './components/GuruDashboardView';
@@ -17,6 +17,7 @@ import { RulesView } from './components/RulesView';
 import { LoginView } from './components/LoginView';
 import { PresensiDaringView } from './components/PresensiDaringView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
+import { DevClockPanel } from './components/DevClockPanel';
 import { getSession, clearSession, saveSession, isTeacherRole } from './services/api';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
@@ -62,8 +63,25 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isReady, setIsReady] = useState(false);
+  const [devClockPanelOpen, setDevClockPanelOpen] = useState(false);
+  const brandClickCount = useRef(0);
+  const brandClickTimer = useRef<number | null>(null);
   const attendanceToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
   const isTeacher = isTeacherRole(user?.role);
+
+  const handleDevClockTrigger = () => {
+    if (!import.meta.env.DEV) return;
+    brandClickCount.current += 1;
+    if (brandClickTimer.current !== null) window.clearTimeout(brandClickTimer.current);
+    brandClickTimer.current = window.setTimeout(() => {
+      brandClickCount.current = 0;
+      brandClickTimer.current = null;
+    }, 1800);
+    if (brandClickCount.current >= 5) {
+      brandClickCount.current = 0;
+      setDevClockPanelOpen(true);
+    }
+  };
 
   useEffect(() => {
     const savedUser = getSession();
@@ -190,7 +208,12 @@ export default function App() {
         <main className="relative flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto max-h-screen z-10">
           <div className="mx-auto max-w-7xl">
             <div className="digital-topbar">
-              <div className="digital-topbar-badge">Digital Class</div>
+              <div
+                className="digital-topbar-badge"
+                onClick={import.meta.env.DEV ? handleDevClockTrigger : undefined}
+              >
+                Digital Class
+              </div>
               <div className="digital-topbar-info">
                 <span className="digital-topbar-dot" />
                 <span>Kelas 8.G • Sistem Presensi</span>
@@ -220,6 +243,9 @@ export default function App() {
           </div>
         </main>
       </div>
+      {import.meta.env.DEV && devClockPanelOpen && (
+        <DevClockPanel onClose={() => setDevClockPanelOpen(false)} />
+      )}
     </div>
   );
 }

@@ -3,6 +3,13 @@ import { BookOpenCheck, CalendarClock, ClipboardCheck, Loader2, RefreshCw } from
 import { getTeacherSchedule } from '../services/api';
 import type { TeachingSchedule } from '../types';
 import type { NavTab } from './Sidebar';
+import {
+  getDemoClock,
+  getDemoSchedules,
+  isScheduleActiveAt,
+  subscribeToDemoClock,
+  type DemoClockValue
+} from '../services/attendanceDemo';
 
 interface GuruDashboardViewProps {
   guruNama: string;
@@ -14,8 +21,17 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatedAt, setUpdatedAt] = useState('');
+  const [demoClock, setDemoClock] = useState<DemoClockValue | null>(getDemoClock());
 
   const loadSchedule = async () => {
+    if (demoClock) {
+      setSchedules(getDemoSchedules(guruNama));
+      setError('');
+      setUpdatedAt(`${demoClock.date} ${demoClock.time} (simulasi)`);
+      setLoading(false);
+      return;
+    }
+
     const response = await getTeacherSchedule();
     if (response.success && Array.isArray(response.data)) {
       setSchedules(response.data);
@@ -26,19 +42,28 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
         timeZone: 'Asia/Jakarta'
       }).format(new Date()));
     } else {
+      setSchedules([]);
       setError(response.message || 'Jadwal mengajar tidak dapat dimuat.');
     }
     setLoading(false);
   };
 
   useEffect(() => {
+    const unsubscribe = subscribeToDemoClock(() => setDemoClock(getDemoClock()));
     void loadSchedule();
     const interval = window.setInterval(() => void loadSchedule(), 60_000);
-    return () => window.clearInterval(interval);
-  }, []);
+    return () => {
+      window.clearInterval(interval);
+      unsubscribe();
+    };
+  }, [demoClock]);
 
-  const availableCount = schedules.filter((schedule) => schedule.activeNow).length;
-  const subjectCount = new Set(schedules.map((schedule) => schedule.mapel.toLowerCase())).size;
+  const displayedSchedules = schedules.map((schedule) => ({
+    ...schedule,
+    activeNow: isScheduleActiveAt(schedule, demoClock)
+  }));
+  const availableCount = displayedSchedules.filter((schedule) => schedule.activeNow).length;
+  const subjectCount = new Set(displayedSchedules.map((schedule) => schedule.mapel.toLowerCase())).size;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -58,6 +83,12 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Perbarui jadwal
         </button>
       </header>
+
+      {demoClock && (
+        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+          Mode demo aktif: jadwal contoh untuk {demoClock.date} pukul {demoClock.time} WIB. Tidak ada data presensi yang tersimpan.
+        </div>
+      )}
 
       <section className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -92,7 +123,7 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
           <div className="flex items-center justify-center gap-2 p-10 text-sm text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin" /> Memuat jadwal...
           </div>
-        ) : schedules.length === 0 ? (
+        ) : displayedSchedules.length === 0 ? (
           <div className="p-8 text-center">
             <p className="font-semibold text-slate-800">Belum ada jadwal yang ditautkan ke akun ini.</p>
             <p className="mt-2 text-sm text-slate-500">
@@ -101,7 +132,7 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {schedules.map((schedule, index) => (
+            {displayedSchedules.map((schedule, index) => (
               <div key={`${schedule.hari}-${schedule.jamMulai}-${schedule.mapel}-${schedule.kelas}-${index}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
