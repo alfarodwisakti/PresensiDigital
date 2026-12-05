@@ -298,10 +298,8 @@ function drawWeeklyStudentRow(
     const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     const status = statusByDate?.get(key);
     reportStatuses.forEach((target) => {
-      drawCell(doc, columnX, y, weeklyStatusWidth, rowHeight, '');
-      if (target === 'Hadir' ? isPresentStatus(status) : status === target) {
-        drawCheck(doc, columnX, y, weeklyStatusWidth, rowHeight);
-      }
+      const count = target === 'Hadir' ? isPresentStatus(status) : status === target;
+      drawCell(doc, columnX, y, weeklyStatusWidth, rowHeight, count ? '1' : '0', { fontSize: 5.3 });
       columnX += weeklyStatusWidth;
     });
   });
