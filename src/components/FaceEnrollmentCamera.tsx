@@ -4,6 +4,7 @@ import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { computeFaceDescriptor } from '../services/faceRecognition';
+import { detectFacesWithFallback } from '../services/faceDetection';
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
@@ -54,8 +55,9 @@ function loadFallbackRuntime(): Promise<FaceRuntime> {
           baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
           runningMode: 'VIDEO',
           numFaces: 2,
-          minFaceDetectionConfidence: 0.6,
-          minFacePresenceConfidence: 0.6
+          minFaceDetectionConfidence: 0.3,
+          minFacePresenceConfidence: 0.3,
+          minTrackingConfidence: 0.3
         }
       );
       return { landmarker };
@@ -99,19 +101,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         try {
           const runtime = fallbackRuntimeRef.current;
           if (!runtime) throw new Error('Model deteksi wajah belum siap.');
-          const result = runtime.landmarker.detectForVideo(video, performance.now());
-          const faces = result.faceLandmarks;
-          let faceBox = null;
-          if (faces.length === 1) {
-            const points = faces[0];
-            const xs = points.map((point) => point.x * video.videoWidth);
-            const ys = points.map((point) => point.y * video.videoHeight);
-            const left = Math.max(0, Math.min(...xs));
-            const top = Math.max(0, Math.min(...ys));
-            const right = Math.min(video.videoWidth, Math.max(...xs));
-            const bottom = Math.min(video.videoHeight, Math.max(...ys));
-            faceBox = { x: left, y: top, width: right - left, height: bottom - top };
-          }
+          const faces = await detectFacesWithFallback(video, runtime.landmarker);
+          const faceBox = faces.length === 1 ? faces[0] : null;
 
           if (!mountedRef.current || !scanningRef.current) return;
 
@@ -119,7 +110,9 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             samplesRef.current = [];
             setCaptureProgress(0);
             setFrameFits(false);
-            setStatus('Wajah belum terdeteksi. Hadapkan wajah ke kamera dan pastikan cahaya cukup.');
+            setStatus(faces.length > 1
+              ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
+              : 'Wajah belum terdeteksi. Hadapkan wajah ke kamera dan pastikan cahaya cukup.');
             timerRef.current = setTimeout(() => void scan(), 250);
             return;
           }

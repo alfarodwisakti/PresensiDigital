@@ -6,6 +6,7 @@ import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.w
 import { getOnlineAttendanceSession, submitOnlineAttendance, verifyOnlineAttendance } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
 import { computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
+import { detectFacesWithFallback } from '../services/faceDetection';
 
 interface PresensiDaringSiswaViewProps {
   token: string;
@@ -181,20 +182,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
 
     if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
       try {
-        const result = landmarker.detectForVideo(video, performance.now());
-        const faces = result.faceLandmarks;
+        const faces = await detectFacesWithFallback(video, landmarker);
         const faceCount = faces.length;
-        let faceBox = null;
-        if (faceCount === 1) {
-          const points = faces[0];
-          const xs = points.map((point) => point.x * video.videoWidth);
-          const ys = points.map((point) => point.y * video.videoHeight);
-          const left = Math.max(0, Math.min(...xs));
-          const top = Math.max(0, Math.min(...ys));
-          const right = Math.min(video.videoWidth, Math.max(...xs));
-          const bottom = Math.min(video.videoHeight, Math.max(...ys));
-          faceBox = { x: left, y: top, width: right - left, height: bottom - top };
-        }
+        const faceBox = faceCount === 1 ? faces[0] : null;
 
         if (!faceBox) {
           samplesRef.current = [];
@@ -298,8 +288,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
             runningMode: 'VIDEO',
             numFaces: 2,
-            minFaceDetectionConfidence: 0.6,
-            minFacePresenceConfidence: 0.6
+            minFaceDetectionConfidence: 0.3,
+            minFacePresenceConfidence: 0.3,
+            minTrackingConfidence: 0.3
           }
         );
       }

@@ -8,6 +8,8 @@ export interface YoloFaceBox {
   confidence: number;
 }
 
+type ImageSource = HTMLVideoElement | HTMLCanvasElement;
+
 let detectorPromise: Promise<ort.InferenceSession> | null = null;
 
 export function loadYoloFaceDetector(): Promise<ort.InferenceSession> {
@@ -36,7 +38,23 @@ export function loadYoloFaceDetector(): Promise<ort.InferenceSession> {
   return detectorPromise;
 }
 
-export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFaceBox | null> {
+function sourceSize(source: ImageSource) {
+  return source instanceof HTMLVideoElement
+    ? { width: source.videoWidth, height: source.videoHeight }
+    : { width: source.width, height: source.height };
+}
+
+function intersectionOverUnion(left: YoloFaceBox, right: YoloFaceBox): number {
+  const x1 = Math.max(left.x, right.x);
+  const y1 = Math.max(left.y, right.y);
+  const x2 = Math.min(left.x + left.width, right.x + right.width);
+  const y2 = Math.min(left.y + left.height, right.y + right.height);
+  const intersection = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  const union = left.width * left.height + right.width * right.height - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+
+export async function detectFaceBoxes(source: ImageSource): Promise<YoloFaceBox[]> {
   const session = await loadYoloFaceDetector();
   const width = 640;
   const height = 640;
@@ -45,9 +63,10 @@ export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFa
   canvas.height = height;
 
   const context = canvas.getContext('2d');
-  if (!context) return null;
+  if (!context) throw new Error('Gagal menyiapkan gambar untuk deteksi wajah.');
 
-  context.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, width, height);
+  const dimensions = sourceSize(source);
+  context.drawImage(source, 0, 0, dimensions.width, dimensions.height, 0, 0, width, height);
   const imageData = context.getImageData(0, 0, width, height).data;
   const input = new Float32Array(width * height * 3);
 
@@ -81,7 +100,7 @@ export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFa
       : detections[candidate * channelCount + channel]
   );
 
-  let best: YoloFaceBox | null = null;
+  const candidates: YoloFaceBox[] = [];
   for (let index = 0; index < candidateCount; index += 1) {
     const x = valueAt(index, 0);
     const y = valueAt(index, 1);
@@ -90,25 +109,40 @@ export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFa
     const confidence = valueAt(index, 4);
     if (![x, y, boxWidth, boxHeight, confidence].every(Number.isFinite) || confidence < 0.3) continue;
 
-    const left = (x - boxWidth / 2) * (video.videoWidth / width);
-    const top = (y - boxHeight / 2) * (video.videoHeight / height);
-    const rectWidth = boxWidth * (video.videoWidth / width);
-    const rectHeight = boxHeight * (video.videoHeight / height);
+    const left = (x - boxWidth / 2) * (dimensions.width / width);
+    const top = (y - boxHeight / 2) * (dimensions.height / height);
+    const rectWidth = boxWidth * (dimensions.width / width);
+    const rectHeight = boxHeight * (dimensions.height / height);
 
     if (rectWidth <= 0 || rectHeight <= 0) continue;
 
-    const candidate = {
-      x: left,
-      y: top,
-      width: rectWidth,
-      height: rectHeight,
-      confidence
-    };
+    const x1 = Math.max(0, left);
+    const y1 = Math.max(0, top);
+    const x2 = Math.min(dimensions.width, left + rectWidth);
+    const y2 = Math.min(dimensions.height, top + rectHeight);
+    if (x2 <= x1 || y2 <= y1) continue;
 
-    if (!best || candidate.confidence > best.confidence) {
-      best = candidate;
+    candidates.push({
+      x: x1,
+      y: y1,
+      width: x2 - x1,
+      height: y2 - y1,
+      confidence
+    });
+  }
+
+  const selected: YoloFaceBox[] = [];
+  candidates.sort((left, right) => right.confidence - left.confidence);
+  for (const candidate of candidates) {
+    if (selected.every((face) => intersectionOverUnion(face, candidate) <= 0.5)) {
+      selected.push(candidate);
     }
   }
 
-  return best;
+  return selected;
+}
+
+export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFaceBox | null> {
+  const faces = await detectFaceBoxes(video);
+  return faces[0] ?? null;
 }
