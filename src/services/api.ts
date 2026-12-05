@@ -3,6 +3,10 @@ import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, Rekap
 export const DEFAULT_KELAS = "8.G";
 const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzvHU5EUcZFfUko0Q7lJgqMLWwSIecqrhCdUmsaOszGhcrgZ-GhGQAu2Frvif180nUP0g/exec";
 
+export function isTeacherRole(role?: string): boolean {
+  return /^guru(?:\s|$)/i.test(role?.trim() || '');
+}
+
 const INITIAL_SISWA: Siswa[] = [];
 
 export function getApiUrl(): string {

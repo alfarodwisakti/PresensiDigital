@@ -234,6 +234,10 @@ function getAdminUsers() {
   }));
 }
 
+function isTeacherRole(role) {
+  return /^guru(?:\s|$)/i.test(asText(role));
+}
+
 function normalizeScheduleDay(value) {
   const day = asText(value).toLowerCase();
   const days = {
@@ -316,7 +320,7 @@ function getTeacherAccount(userSession) {
 
 function getTeacherScheduleForSession(userSession) {
   const role = asText(userSession && userSession.role).toLowerCase();
-  if (role !== "guru" && role !== "admin") return null;
+  if (!isTeacherRole(role) && role !== "admin") return null;
 
   const allSchedules = getTeachingScheduleRows();
   if (role === "admin") return allSchedules;
@@ -332,8 +336,9 @@ function getTeacherScheduleForSession(userSession) {
 
 function getOpenTeacherSchedule(userSession, requestedTeacher, requestedSubject, requestedClass) {
   const role = asText(userSession && userSession.role).toLowerCase();
-  const account = role === "guru" ? getTeacherAccount(userSession) : null;
-  const teacherNames = role === "guru"
+  const teacherRole = isTeacherRole(role);
+  const account = teacherRole ? getTeacherAccount(userSession) : null;
+  const teacherNames = teacherRole
     ? [asText(userSession.nama), asText(account && account.nama), asText(userSession.username)]
         .filter(Boolean).map((name) => name.toLowerCase())
     : [asText(requestedTeacher).toLowerCase()];
@@ -866,7 +871,7 @@ function doPost(e) {
           return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
         }
         const role = asText(userSession.role).toLowerCase();
-        if (role !== "admin" && role !== "guru") {
+        if (role !== "admin" && !isTeacherRole(role)) {
           return outputJson({ success: false, message: "Hanya Admin atau Guru yang dapat membuat sesi presensi daring." });
         }
         const lock = LockService.getScriptLock();
@@ -1223,7 +1228,7 @@ function doPost(e) {
           return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
         }
         const role = asText(userSession.role).toLowerCase();
-        if (role !== "guru" && role !== "admin") {
+        if (!isTeacherRole(role) && role !== "admin") {
           return outputJson({ success: false, message: "Hanya Guru atau Admin yang dapat mencatat presensi mapel." });
         }
         if (!mapel) return outputJson({ success: false, message: "Mata pelajaran belum dipilih." });
@@ -1357,7 +1362,7 @@ function doPost(e) {
           return outputJson({ success: false, message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang." });
         }
         const role = asText(userSession.role).toLowerCase();
-        if (role !== "guru" && role !== "admin") {
+        if (!isTeacherRole(role) && role !== "admin") {
           return outputJson({ success: false, message: "Hanya Guru atau Admin yang dapat mencatat presensi mapel." });
         }
 

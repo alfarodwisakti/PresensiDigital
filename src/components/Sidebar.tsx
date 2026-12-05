@@ -15,6 +15,7 @@ import {
   Link2
 } from 'lucide-react';
 import { UserSession } from '../types';
+import { isTeacherRole } from '../services/api';
 
 export type NavTab = 'dashboard' | 'presensi' | 'presensi-daring' | 'presensi-mapel' | 'rekap' | 'siswa' | 'random-call' | 'rules' | 'settings';
 
@@ -47,7 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'settings' as NavTab, label: 'Koneksi & Panduan', icon: Settings, desc: 'Supabase & backend' },
   ];
 
-  const isTeacher = user?.role.toLowerCase() === 'guru';
+  const isTeacher = isTeacherRole(user?.role);
   const visibleNavItems = user?.role === 'Pengunjung'
     ? navItems.filter(item => item.id === 'dashboard' || item.id === 'rekap' || item.id === 'rules')
     : isTeacher

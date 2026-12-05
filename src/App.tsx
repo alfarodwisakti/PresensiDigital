@@ -17,7 +17,7 @@ import { RulesView } from './components/RulesView';
 import { LoginView } from './components/LoginView';
 import { PresensiDaringView } from './components/PresensiDaringView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
-import { getSession, clearSession, saveSession } from './services/api';
+import { getSession, clearSession, saveSession, isTeacherRole } from './services/api';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
 
@@ -63,7 +63,7 @@ export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const attendanceToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
-  const isTeacher = user?.role.toLowerCase() === 'guru';
+  const isTeacher = isTeacherRole(user?.role);
 
   useEffect(() => {
     const savedUser = getSession();
