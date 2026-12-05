@@ -14,7 +14,7 @@ import {
 import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { downloadDailyAttendancePdf, downloadWeeklyAttendancePdf } from '../services/attendanceReportPdf';
 import type { WeeklyPdfPage } from '../services/attendanceReportPdf';
-import type { RekapHarianData, RekapPeriodeData, StatusPresensi } from '../types';
+import type { RekapPeriodeData } from '../types';
 import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
 
 interface RekapViewProps {
@@ -184,10 +184,11 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
         for (const weekDates of weeks.values()) {
           const firstDate = toDateKey(weekDates[0]);
           const lastDate = toDateKey(weekDates[weekDates.length - 1]);
-          const [periodResponse, ...dailyResponses] = await Promise.all([
-            callAPI('getRekapPeriode', { mulai: firstDate, selesai: lastDate, kelas: DEFAULT_KELAS }),
-            ...weekDates.map((date) => callAPI('getRekapHarian', { tanggal: toDateKey(date), kelas: DEFAULT_KELAS }))
-          ]);
+          const periodResponse = await callAPI('getRekapPeriode', {
+            mulai: firstDate,
+            selesai: lastDate,
+            kelas: DEFAULT_KELAS
+          });
 
           if (!periodResponse.success || !periodResponse.data || !Array.isArray(periodResponse.data.perSiswa)) {
             throw new Error(periodResponse.message || `Gagal memuat rekap minggu ${getIsoWeek(weekDates[0])}.`);
@@ -198,28 +199,12 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
             throw new Error(`Tidak ada data siswa untuk minggu ${getIsoWeek(weekDates[0])}.`);
           }
 
-          const statusByStudentAndDate = new Map<string, Map<string, StatusPresensi>>();
-          for (let index = 0; index < weekDates.length; index += 1) {
-            const response = dailyResponses[index];
-            if (!response.success || !response.data || !Array.isArray(response.data.log)) {
-              throw new Error(response.message || `Gagal memuat presensi harian ${toDateKey(weekDates[index])}.`);
-            }
-            const dateKey = toDateKey(weekDates[index]);
-            (response.data as RekapHarianData).log.forEach((entry) => {
-              statusByStudentAndDate.set(entry.nomorQr.toLowerCase(), new Map([
-                ...(statusByStudentAndDate.get(entry.nomorQr.toLowerCase()) || []),
-                [dateKey, entry.status]
-              ]));
-            });
-          }
-
           pdfWeeks.push({
             dates: weekDates,
             weekNumber: getIsoWeek(weekDates[0]),
             monthName: weekDates[0].toLocaleDateString('id-ID', { month: 'long' }),
             year: weekDates[0].getFullYear(),
-            students: weeklyStudents,
-            statusesByStudentAndDate: statusByStudentAndDate
+            students: weeklyStudents
           });
         }
 

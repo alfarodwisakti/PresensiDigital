@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import type { SiswaRekapStat, StatusPresensi } from '../types';
+import type { SiswaRekapStat } from '../types';
 
 type ReportStatus = 'Hadir' | 'Izin' | 'Sakit' | 'Alpa';
 
@@ -27,7 +27,6 @@ export interface WeeklyPdfPage {
   monthName: string;
   year: number;
   students: SiswaRekapStat[];
-  statusesByStudentAndDate: Map<string, Map<string, StatusPresensi>>;
 }
 
 interface WeeklyPdfOptions {
@@ -39,9 +38,6 @@ interface WeeklyPdfOptions {
 }
 
 const dailyWidths = [10, 78, 16, 20, 20, 20, 20, 24, 50];
-const weeklyFixedWidths = [8, 48, 12];
-const weeklyStatusWidth = 8;
-const weeklySummaryWidths = [18, 35];
 
 function createPdf(): jsPDF {
   return new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -66,10 +62,6 @@ function formatShortDate(date: Date): string {
 
 function getEvaluation(persentase: number): string {
   return persentase < 75 ? 'Perlu Perhatian (<75%)' : 'Baik';
-}
-
-function isPresentStatus(status?: StatusPresensi): boolean {
-  return status === 'Hadir' || status === 'Terlambat';
 }
 
 function setCellStyle(doc: jsPDF, fontSize: number, bold: boolean, textColor: [number, number, number] = [17, 24, 39]): void {
@@ -145,7 +137,7 @@ function drawStatusHeaders(doc: jsPDF, x: number, y: number, width: number, heig
   });
 }
 
-function drawDailyTableHeader(doc: jsPDF, x: number, y: number): number {
+function drawAttendanceTableHeader(doc: jsPDF, x: number, y: number, groupTitle: string): number {
   const headerTopHeight = 5.5;
   const headerBottomHeight = 5.5;
   let columnX = x;
@@ -161,7 +153,7 @@ function drawDailyTableHeader(doc: jsPDF, x: number, y: number): number {
   }
 
   const statusWidth = dailyWidths.slice(3, 7).reduce((sum, width) => sum + width, 0);
-  drawCell(doc, columnX, y, statusWidth, headerTopHeight, 'Status Presensi', {
+  drawCell(doc, columnX, y, statusWidth, headerTopHeight, groupTitle, {
     fill: [219, 234, 254],
     fontSize: 7,
     bold: true
@@ -174,45 +166,6 @@ function drawDailyTableHeader(doc: jsPDF, x: number, y: number): number {
     drawCell(doc, columnX, y, width, headerTopHeight + headerBottomHeight, label, {
       fill: [219, 234, 254],
       fontSize: 7,
-      bold: true
-    });
-    columnX += width;
-  }
-
-  return y + headerTopHeight + headerBottomHeight;
-}
-
-function drawWeeklyTableHeader(doc: jsPDF, x: number, y: number, dates: Date[]): number {
-  const headerTopHeight = 5.5;
-  const headerBottomHeight = 5.5;
-  let columnX = x;
-
-  for (const [index, label] of ['No.', 'Nama Siswa', 'Kelas'].entries()) {
-    const width = weeklyFixedWidths[index];
-    drawCell(doc, columnX, y, width, headerTopHeight + headerBottomHeight, label, {
-      fill: [219, 234, 254],
-      fontSize: 6,
-      bold: true
-    });
-    columnX += width;
-  }
-
-  dates.forEach((date) => {
-    const groupWidth = weeklyStatusWidth * reportStatuses.length;
-    drawCell(doc, columnX, y, groupWidth, headerTopHeight, formatShortDate(date), {
-      fill: [219, 234, 254],
-      fontSize: 6.2,
-      bold: true
-    });
-    drawStatusHeaders(doc, columnX, y + headerTopHeight, weeklyStatusWidth, headerBottomHeight, 5.4);
-    columnX += groupWidth;
-  });
-
-  for (const [index, label] of ['% Kehadiran', 'Status Evaluasi'].entries()) {
-    const width = weeklySummaryWidths[index];
-    drawCell(doc, columnX, y, width, headerTopHeight + headerBottomHeight, label, {
-      fill: [219, 234, 254],
-      fontSize: 6,
       bold: true
     });
     columnX += width;
@@ -274,42 +227,40 @@ function drawWeeklyStudentRow(
   y: number,
   student: SiswaRekapStat,
   rowNumber: number,
-  dates: Date[],
-  statusesByStudentAndDate: Map<string, Map<string, StatusPresensi>>,
   className: string
 ): number {
-  const rowHeight = 4.5;
+  const rowHeight = 4.6;
   const fields = [
-    { value: String(rowNumber), width: weeklyFixedWidths[0], align: 'center' as const },
-    { value: student.nama, width: weeklyFixedWidths[1], align: 'left' as const },
-    { value: className, width: weeklyFixedWidths[2], align: 'center' as const }
+    { value: String(rowNumber), width: dailyWidths[0], align: 'center' as const },
+    { value: student.nama, width: dailyWidths[1], align: 'left' as const },
+    { value: className, width: dailyWidths[2], align: 'center' as const }
   ];
   let columnX = x;
   fields.forEach((field) => {
     drawCell(doc, columnX, y, field.width, rowHeight, field.value, {
-      fontSize: 5.3,
+      fontSize: 6.2,
       align: field.align
     });
     columnX += field.width;
   });
 
-  const statusByDate = statusesByStudentAndDate.get(student.nomorQr.toLowerCase());
-  dates.forEach((date) => {
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    const status = statusByDate?.get(key);
-    reportStatuses.forEach((target) => {
-      const count = target === 'Hadir' ? isPresentStatus(status) : status === target;
-      drawCell(doc, columnX, y, weeklyStatusWidth, rowHeight, count ? '1' : '0', { fontSize: 5.3 });
-      columnX += weeklyStatusWidth;
-    });
+  const attendanceCounts: Record<ReportStatus, number> = {
+    Hadir: student.hadir,
+    Izin: student.izin,
+    Sakit: student.sakit,
+    Alpa: student.alpa
+  };
+  reportStatuses.forEach((status, index) => {
+    drawCell(doc, columnX, y, dailyWidths[index + 3], rowHeight, String(attendanceCounts[status]), { fontSize: 6.2 });
+    columnX += dailyWidths[index + 3];
   });
 
   const summary = [
-    { value: `${student.persenHadir}%`, width: weeklySummaryWidths[0] },
-    { value: getEvaluation(student.persenHadir), width: weeklySummaryWidths[1] }
+    { value: `${student.persenHadir}%`, width: dailyWidths[7] },
+    { value: getEvaluation(student.persenHadir), width: dailyWidths[8] }
   ];
   summary.forEach((field) => {
-    drawCell(doc, columnX, y, field.width, rowHeight, field.value, { fontSize: 5.3 });
+    drawCell(doc, columnX, y, field.width, rowHeight, field.value, { fontSize: 6.2 });
     columnX += field.width;
   });
   return rowHeight;
@@ -322,7 +273,7 @@ function drawDailyPageHeader(
 ): number {
   const metadata = `Hari/Tanggal: ${formatLongDate(options.date)}`;
   const titleY = drawTitle(doc, 'REKAP PRESENSI (HARIAN)', options.className, options.academicYear, metadata);
-  return drawDailyTableHeader(doc, (pageWidth - dailyWidths.reduce((sum, width) => sum + width, 0)) / 2, Math.max(startY, titleY));
+  return drawAttendanceTableHeader(doc, (pageWidth - dailyWidths.reduce((sum, width) => sum + width, 0)) / 2, Math.max(startY, titleY), 'Status Presensi');
 }
 
 export function downloadDailyAttendancePdf(options: DailyPdfOptions): void {
@@ -347,12 +298,12 @@ function drawWeeklyPageHeader(
   options: WeeklyPdfOptions,
   week: WeeklyPdfPage
 ): number {
-  const metadata = `Minggu Ke-: ${week.weekNumber}    Bulan: ${week.monthName}    Tahun: ${week.year}`;
+  const firstDate = formatShortDate(week.dates[0]);
+  const lastDate = formatShortDate(week.dates[week.dates.length - 1]);
+  const metadata = `Minggu Ke-: ${week.weekNumber}    Bulan: ${week.monthName}    Tahun: ${week.year}    Periode: ${firstDate} - ${lastDate}`;
   const titleY = drawTitle(doc, 'REKAP PRESENSI (MINGGUAN)', options.className, options.academicYear, metadata);
-  const tableWidth = weeklyFixedWidths.reduce((sum, width) => sum + width, 0) +
-    week.dates.length * weeklyStatusWidth * reportStatuses.length +
-    weeklySummaryWidths.reduce((sum, width) => sum + width, 0);
-  return drawWeeklyTableHeader(doc, (pageWidth - tableWidth) / 2, titleY, week.dates);
+  const tableX = (pageWidth - dailyWidths.reduce((sum, width) => sum + width, 0)) / 2;
+  return drawAttendanceTableHeader(doc, tableX, titleY, 'Jumlah Presensi Mingguan');
 }
 
 export function downloadWeeklyAttendancePdf(options: WeeklyPdfOptions): void {
@@ -361,13 +312,10 @@ export function downloadWeeklyAttendancePdf(options: WeeklyPdfOptions): void {
   options.weeks.forEach((week, weekIndex) => {
     if (weekIndex > 0) doc.addPage();
     let y = drawWeeklyPageHeader(doc, options, week);
-    const tableWidth = weeklyFixedWidths.reduce((sum, width) => sum + width, 0) +
-      week.dates.length * weeklyStatusWidth * reportStatuses.length +
-      weeklySummaryWidths.reduce((sum, width) => sum + width, 0);
-    const tableX = (pageWidth - tableWidth) / 2;
+    const tableX = (pageWidth - dailyWidths.reduce((sum, width) => sum + width, 0)) / 2;
 
     week.students.forEach((student, index) => {
-      if (y + 4.5 > pageHeight - bottomMargin) {
+      if (y + 4.6 > pageHeight - bottomMargin) {
         doc.addPage();
         y = drawWeeklyPageHeader(doc, options, week);
       }
@@ -377,8 +325,6 @@ export function downloadWeeklyAttendancePdf(options: WeeklyPdfOptions): void {
         y,
         student,
         index + 1,
-        week.dates,
-        week.statusesByStudentAndDate,
         options.className
       );
     });
