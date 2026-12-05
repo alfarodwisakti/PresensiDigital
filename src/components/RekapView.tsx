@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
   BarChart3, 
-  Download, 
   Calendar, 
   Search, 
   AlertCircle, 
@@ -9,16 +8,104 @@ import {
   Clock, 
   HelpCircle,
   XCircle,
-  FileSpreadsheet,
+  Printer,
   WifiOff
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import { callAPI, DEFAULT_KELAS } from '../services/api';
-import { RekapPeriodeData, SiswaRekapStat } from '../types';
+import { callAPI, DEFAULT_KELAS, escapeHtml } from '../services/api';
+import { RekapHarianData, RekapPeriodeData, SiswaRekapStat, StatusPresensi } from '../types';
 import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
 
 interface RekapViewProps {
   userRole?: string;
+}
+
+const reportStatuses = ['Hadir', 'Izin', 'Sakit', 'Alpa'] as const;
+
+type ReportStatus = (typeof reportStatuses)[number];
+
+const reportStatusColors: Record<ReportStatus, string> = {
+  Hadir: '#86efac',
+  Izin: '#fde047',
+  Sakit: '#93c5fd',
+  Alpa: '#f87171'
+};
+
+function parseLocalDate(value: string): Date {
+  return new Date(`${value}T00:00:00`);
+}
+
+function toDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getIsoWeek(date: Date): number {
+  const utcDate = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const weekday = (utcDate.getUTCDay() + 6) % 7;
+  utcDate.setUTCDate(utcDate.getUTCDate() - weekday + 3);
+  const firstThursday = new Date(Date.UTC(utcDate.getUTCFullYear(), 0, 4));
+  return 1 + Math.round((utcDate.getTime() - firstThursday.getTime()) / (7 * 24 * 60 * 60 * 1000));
+}
+
+function getEvaluation(persentase: number): string {
+  return persentase < 75 ? 'Perlu Perhatian (<75%)' : 'Baik';
+}
+
+function isPresentStatus(status?: StatusPresensi): boolean {
+  return status === 'Hadir' || status === 'Terlambat';
+}
+
+function renderStatusMark(status: StatusPresensi | undefined, target: ReportStatus): string {
+  const matches = target === 'Hadir' ? isPresentStatus(status) : status === target;
+  return matches ? '<span class="status-mark">&#10003;</span>' : '';
+}
+
+function renderStatusHeaders(): string {
+  return reportStatuses
+    .map((status) => `<th class="status-heading" style="background:${reportStatusColors[status]}">${status}</th>`)
+    .join('');
+}
+
+function renderReportStyles(): string {
+  return `
+    @page { size: A4 landscape; margin: 8mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #111827; font: 9px Arial, sans-serif; }
+    .report-page { page-break-after: always; break-after: page; }
+    .report-page:last-child { page-break-after: auto; break-after: auto; }
+    .report-title { margin: 0; text-align: center; font-size: 15px; font-weight: 700; text-transform: uppercase; }
+    .report-subtitle { margin: 2px 0 0; text-align: center; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    .report-school { margin: 2px 0 10px; text-align: center; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+    .report-meta { margin: 0 0 5px; font-size: 9px; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    th, td { border: 1px solid #374151; padding: 3px 4px; vertical-align: middle; }
+    th { background: #dbeafe; text-align: center; font-weight: 700; }
+    thead { display: table-header-group; }
+    tbody tr { break-inside: avoid; }
+    .no { width: 4%; text-align: center; }
+    .name { width: 24%; text-align: left; }
+    .class { width: 6%; text-align: center; }
+    .status-heading { font-size: 8px; }
+    .status-cell { width: 6%; text-align: center; }
+    .percent { width: 10%; text-align: center; }
+    .evaluation { width: 18%; text-align: center; }
+    .status-mark { font-size: 12px; font-weight: 700; }
+    .week-table { font-size: 7px; }
+    .week-table th, .week-table td { padding: 2px 1px; }
+    .week-table .name { width: 16%; text-align: left; }
+    .week-table .no { width: 3%; }
+    .week-table .class { width: 4%; }
+    .week-table .status-cell { width: 3%; }
+    .week-table .percent { width: 5%; }
+    .week-table .evaluation { width: 12%; }
+    .week-table .status-heading { font-size: 6px; }
+    @media screen {
+      body { padding: 18px; background: #e5e7eb; }
+      .report-page { max-width: 1120px; min-height: 780px; margin: 0 auto 18px; padding: 12mm; background: white; }
+    }
+  `;
 }
 
 export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
@@ -36,6 +123,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
   const [tglMulai, setTglMulai] = useState(formatDateInput(weekAgo));
   const [tglSelesai, setTglSelesai] = useState(formatDateInput(today));
   const [loading, setLoading] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [data, setData] = useState<RekapPeriodeData>({
@@ -107,123 +195,203 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
     }
   };
 
-  const exportToExcel = async () => {
-    if (!data.perSiswa || data.perSiswa.length === 0) {
-      alert("Tidak ada data untuk diekspor. Silakan tampilkan rekap terlebih dahulu.");
+  const exportToPdf = async () => {
+    if (syncError) {
+      alert(`Rekap belum tersinkron dengan server: ${syncError}`);
       return;
     }
 
+    if (reportRows.length === 0) {
+      alert('Tidak ada data siswa untuk diekspor pada filter pencarian ini.');
+      return;
+    }
+
+    setExportingPdf(true);
+    let printWindow: Window | null = null;
     try {
-      const sheetName = tglMulai === tglSelesai ? 'REKAP HARIAN' : 'REKAP MINGGUAN';
-      const response = await fetch('/PRESENSI DIGITAL.xlsx');
-      if (!response.ok) {
-        throw new Error('Template Excel tidak ditemukan.');
+      const startDate = parseLocalDate(tglMulai);
+      const endDate = parseLocalDate(tglSelesai);
+      if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || startDate > endDate) {
+        alert('Rentang tanggal tidak valid. Pastikan tanggal awal tidak melewati tanggal akhir.');
+        return;
       }
 
-      const buffer = await response.arrayBuffer();
-      const templateWb = XLSX.read(new Uint8Array(buffer), { type: 'array' });
-      const ws = templateWb.Sheets[sheetName];
-      if (!ws) {
-        throw new Error('Sheet rekap tidak ditemukan di template Excel.');
+      const openedWindow = window.open('', '_blank');
+      if (!openedWindow) {
+        throw new Error('Jendela cetak diblokir browser. Izinkan pop-up lalu coba lagi.');
       }
+      printWindow = openedWindow;
+      openedWindow.document.write('<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Menyiapkan rekap</title></head><body style="font:16px Arial,sans-serif;padding:32px">Menyiapkan rekap PDF...</body></html>');
+      openedWindow.document.close();
 
-      const reportRows = filteredStudents.length > 0 ? filteredStudents : data.perSiswa;
+      const pages: string[] = [];
+      const renderStudentRows = (
+        students: SiswaRekapStat[],
+        statusByStudentAndDate?: Map<string, Map<string, StatusPresensi>>,
+        weeklyDates?: Date[]
+      ) =>
+        students.map((student, index) => {
+          const dateStatus = statusByStudentAndDate?.get(student.nomorQr.toLowerCase());
+          const statusCells = weeklyDates
+            ? weeklyDates.map((date) =>
+              reportStatuses.map((status) =>
+                `<td class="status-cell">${renderStatusMark(dateStatus?.get(toDateKey(date)), status)}</td>`
+              ).join('')
+            ).join('')
+            : reportStatuses.map((status) => {
+              const counts: Record<ReportStatus, number> = {
+                Hadir: student.hadir,
+                Izin: student.izin,
+                Sakit: student.sakit,
+                Alpa: student.alpa
+              };
+              const count = counts[status];
+              return `<td class="status-cell">${count > 0 ? '<span class="status-mark">&#10003;</span>' : ''}</td>`;
+            }).join('');
 
-      if (sheetName === 'REKAP HARIAN') {
-        const dateLabel = `${tglMulai}`;
-        ws.A5 = { t: 's', v: 'Hari/Tanggal:' };
-        ws.B5 = { t: 's', v: dateLabel };
+          return `<tr>
+            <td class="no">${index + 1}</td>
+            <td class="name">${escapeHtml(student.nama)}</td>
+            <td class="class">${escapeHtml(DEFAULT_KELAS)}</td>
+            ${statusCells}
+            <td class="percent">${student.persenHadir}%</td>
+            <td class="evaluation">${escapeHtml(getEvaluation(student.persenHadir))}</td>
+          </tr>`;
+        }).join('');
 
-        reportRows.forEach((s, index) => {
-          const rowNum = index + 9;
-          const rowRef = rowNum.toString();
-          ws[`A${rowRef}`] = { t: 'n', v: index + 1 };
-          ws[`B${rowRef}`] = { t: 's', v: s.nama };
-          ws[`C${rowRef}`] = { t: 's', v: DEFAULT_KELAS };
-          ws[`D${rowRef}`] = { t: 'n', v: s.hadir };
-          ws[`E${rowRef}`] = { t: 'n', v: s.izin };
-          ws[`F${rowRef}`] = { t: 'n', v: s.sakit };
-          ws[`G${rowRef}`] = { t: 'n', v: s.alpa };
-          ws[`H${rowRef}`] = { t: 'n', v: s.persenHadir };
-          ws[`I${rowRef}`] = { t: 's', v: s.persenHadir < 75 ? 'Perlu Perhatian (<75%)' : 'Baik' };
+      const renderPage = (metadata: string, rows: string, weeklyDates?: Date[]) => {
+        const title = tglMulai === tglSelesai ? 'REKAP PRESENSI (HARIAN)' : 'REKAP PRESENSI (MINGGUAN)';
+        const weeklyHeader = weeklyDates
+          ? `<tr>
+              <th class="no" rowspan="2">No.</th>
+              <th class="name" rowspan="2">Nama Siswa</th>
+              <th class="class" rowspan="2">Kelas</th>
+              ${weeklyDates.map((date) =>
+                `<th colspan="4">${escapeHtml(date.toLocaleDateString('id-ID', { weekday: 'long', day: '2-digit', month: 'long' }))}</th>`
+              ).join('')}
+              <th class="percent" rowspan="2">% Kehadiran</th>
+              <th class="evaluation" rowspan="2">Status Evaluasi</th>
+            </tr>
+            <tr>${weeklyDates.map(() => renderStatusHeaders()).join('')}</tr>`
+          : `<tr>
+              <th class="no" rowspan="2">No.</th>
+              <th class="name" rowspan="2">Nama Siswa</th>
+              <th class="class" rowspan="2">Kelas</th>
+              <th colspan="4">Status Presensi</th>
+              <th class="percent" rowspan="2">% Kehadiran</th>
+              <th class="evaluation" rowspan="2">Status Evaluasi</th>
+            </tr>
+            <tr>${renderStatusHeaders()}</tr>`;
+        const tableClass = weeklyDates ? 'report-table week-table' : 'report-table';
+
+        return `<section class="report-page">
+          <h1 class="report-title">${title}</h1>
+          <p class="report-subtitle">KELAS ${escapeHtml(DEFAULT_KELAS)} TAHUN AJARAN ${academicYear}</p>
+          <p class="report-school">SMP NEGERI 18 PADANG</p>
+          <p class="report-meta">${metadata}</p>
+          <table class="${tableClass}">
+            <thead>${weeklyHeader}</thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </section>`;
+      };
+
+      const academicYearStart = startDate.getMonth() >= 6 ? startDate.getFullYear() : startDate.getFullYear() - 1;
+      const academicYear = `${academicYearStart}/${academicYearStart + 1}`;
+
+      if (tglMulai === tglSelesai) {
+        const labelDate = startDate.toLocaleDateString('id-ID', {
+          weekday: 'long',
+          day: '2-digit',
+          month: 'long',
+          year: 'numeric'
         });
+        pages.push(renderPage(`Hari/Tanggal: ${escapeHtml(labelDate)}`, renderStudentRows(reportRows)));
       } else {
-        const dates = [] as string[];
-        const start = new Date(`${tglMulai}T00:00:00`);
-        const end = new Date(`${tglSelesai}T00:00:00`);
-        const cursor = new Date(start);
-        while (cursor <= end) {
-          const y = cursor.getFullYear();
-          const m = String(cursor.getMonth() + 1).padStart(2, '0');
-          const d = String(cursor.getDate()).padStart(2, '0');
-          dates.push(`${y}-${m}-${d}`);
+        const dates: Date[] = [];
+        const cursor = new Date(startDate);
+        while (cursor <= endDate) {
+          const weekday = cursor.getDay();
+          if (weekday >= 1 && weekday <= 5) dates.push(new Date(cursor));
           cursor.setDate(cursor.getDate() + 1);
         }
 
-        // Template REKAP MINGGUAN hanya punya 5 slot kolom tanggal (D:G, H:K,
-        // L:O, P:S, T:W). Kalau rentang tanggal yang dipilih lebih dari 5 hari,
-        // potong ke 5 pertama supaya tidak menimpa kolom %Kehadiran/Status Evaluasi.
-        const dateColumns = dates.slice(0, 5);
-        if (dates.length > 5) {
-          alert(`Rentang tanggal yang dipilih (${dates.length} hari) melebihi kapasitas template mingguan (maks. 5 hari). Hanya 5 tanggal pertama yang akan diisi.`);
+        if (dates.length === 0) {
+          alert('Rentang tanggal ini tidak memuat hari sekolah (Senin-Jumat).');
+          return;
         }
 
-        // Baris pada template: 9 = header utama, 10 = "(Hari/Tanggal)" per
-        // kelompok kolom, 11 = sub-header Hadir/Izin/Sakit/Alpa (sudah ada di
-        // template, tidak perlu ditulis ulang), 12 = data siswa pertama.
-        const labelRow = 10;
-        const startRow = 12;
+        const weeks = new Map<string, Date[]>();
+        dates.forEach((date) => {
+          const weekStart = new Date(date);
+          weekStart.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+          const key = toDateKey(weekStart);
+          weeks.set(key, [...(weeks.get(key) || []), date]);
+        });
 
-        // Ambil data presensi ASLI per tanggal dari server (bukan cuma total),
-        // supaya tiap kolom tanggal berisi tanda kehadiran harian yang benar.
-        const dailyStatusByDate: Record<string, Record<string, string>> = {};
-        for (const date of dateColumns) {
-          const res = await callAPI('getRekapHarian', { tanggal: date, kelas: DEFAULT_KELAS });
-          const map: Record<string, string> = {};
-          if (res.success && res.data && Array.isArray(res.data.log)) {
-            res.data.log.forEach((entry: any) => {
-              map[entry.nomorQr] = entry.status;
+        const selectedStudents = new Set(reportRows.map((student) => student.nomorQr.toLowerCase()));
+        for (const weekDates of weeks.values()) {
+          const firstDate = toDateKey(weekDates[0]);
+          const lastDate = toDateKey(weekDates[weekDates.length - 1]);
+          const [periodResponse, ...dailyResponses] = await Promise.all([
+            callAPI('getRekapPeriode', { mulai: firstDate, selesai: lastDate, kelas: DEFAULT_KELAS }),
+            ...weekDates.map((date) => callAPI('getRekapHarian', { tanggal: toDateKey(date), kelas: DEFAULT_KELAS }))
+          ]);
+
+          if (!periodResponse.success || !periodResponse.data || !Array.isArray(periodResponse.data.perSiswa)) {
+            throw new Error(periodResponse.message || `Gagal memuat rekap minggu ${getIsoWeek(weekDates[0])}.`);
+          }
+          const weeklyStudents = (periodResponse.data as RekapPeriodeData).perSiswa
+            .filter((student) => selectedStudents.has(student.nomorQr.toLowerCase()));
+          if (weeklyStudents.length === 0) {
+            throw new Error(`Tidak ada data siswa untuk minggu ${getIsoWeek(weekDates[0])}.`);
+          }
+
+          const statusByStudentAndDate = new Map<string, Map<string, StatusPresensi>>();
+          for (let index = 0; index < weekDates.length; index += 1) {
+            const response = dailyResponses[index];
+            if (!response.success || !response.data || !Array.isArray(response.data.log)) {
+              throw new Error(response.message || `Gagal memuat presensi harian ${toDateKey(weekDates[index])}.`);
+            }
+            const dateKey = toDateKey(weekDates[index]);
+            (response.data as RekapHarianData).log.forEach((entry) => {
+              statusByStudentAndDate.set(entry.nomorQr.toLowerCase(), new Map([
+                ...(statusByStudentAndDate.get(entry.nomorQr.toLowerCase()) || []),
+                [dateKey, entry.status]
+              ]));
             });
           }
-          dailyStatusByDate[date] = map;
+
+          const metadata = `Minggu Ke-: ${getIsoWeek(weekDates[0])} &nbsp; Bulan: ${weekDates[0].toLocaleDateString('id-ID', { month: 'long' })} &nbsp; Tahun: ${weekDates[0].getFullYear()}`;
+          pages.push(renderPage(
+            metadata,
+            renderStudentRows(weeklyStudents, statusByStudentAndDate, weekDates),
+            weekDates
+          ));
         }
-
-        // Setiap grup tanggal lebarnya 4 kolom (Hadir/Izin/Sakit/Alpa) dan
-        // berurutan langsung tanpa jarak, jadi kelipatannya 4 (bukan 5).
-        const firstGroupStart = 3; // kolom D (0-indexed)
-        dateColumns.forEach((date, idx) => {
-          const groupStart = firstGroupStart + idx * 4;
-          const cellKeyDate = XLSX.utils.encode_cell({ c: groupStart, r: labelRow - 1 });
-          ws[cellKeyDate] = { t: 's', v: date };
-        });
-
-        reportRows.forEach((s, index) => {
-          const rowNum = startRow + index;
-          ws[`A${rowNum}`] = { t: 'n', v: index + 1 };
-          ws[`B${rowNum}`] = { t: 's', v: s.nama };
-          ws[`C${rowNum}`] = { t: 's', v: DEFAULT_KELAS };
-          ws[`X${rowNum}`] = { t: 'n', v: s.persenHadir };
-          ws[`Y${rowNum}`] = { t: 's', v: s.persenHadir < 75 ? 'Perlu Perhatian (<75%)' : 'Baik' };
-
-          dateColumns.forEach((date, idx) => {
-            const groupStart = firstGroupStart + idx * 4;
-            const statusHariItu = dailyStatusByDate[date]?.[s.nomorQr];
-            const tandai = (offset: number, cocok: boolean) => {
-              ws[XLSX.utils.encode_cell({ c: groupStart + offset, r: rowNum - 1 })] = { t: 'n', v: cocok ? 1 : 0 };
-            };
-            tandai(0, statusHariItu === 'Hadir' || statusHariItu === 'Terlambat');
-            tandai(1, statusHariItu === 'Izin');
-            tandai(2, statusHariItu === 'Sakit');
-            tandai(3, statusHariItu === 'Alpa');
-          });
-        });
       }
 
-      const fileName = `Rekap-Presensi-${sheetName === 'REKAP HARIAN' ? 'Harian' : 'Mingguan'}_${tglMulai}${sheetName === 'REKAP HARIAN' ? '' : `-sd-${tglSelesai}`}.xlsx`;
-      XLSX.writeFile(templateWb, fileName);
+      const reportType = tglMulai === tglSelesai ? 'Harian' : 'Mingguan';
+      const fileName = `Rekap-Presensi-${reportType}_${tglMulai}${reportType === 'Mingguan' ? `-sd-${tglSelesai}` : ''}`;
+      openedWindow.document.open();
+      openedWindow.document.write(`<!doctype html>
+        <html lang="id">
+          <head>
+            <meta charset="utf-8">
+            <title>${escapeHtml(fileName)}</title>
+            <style>${renderReportStyles()}</style>
+          </head>
+          <body>${pages.join('')}</body>
+        </html>`);
+      openedWindow.document.close();
+      openedWindow.focus();
+      window.setTimeout(() => openedWindow.print(), 400);
     } catch (error) {
-      console.error('Gagal export template Excel:', error);
-      alert('Gagal mengekspor file sesuai template Excel. Silakan coba lagi.');
+      printWindow?.close();
+      console.error('Gagal membuat rekap PDF:', error);
+      alert(error instanceof Error ? `Gagal membuat rekap PDF: ${error.message}` : 'Gagal membuat rekap PDF.');
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -253,7 +421,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
 
   const isSingleDay = tglMulai === tglSelesai;
 
-  const reportRows = filteredStudents.length > 0 ? filteredStudents : data.perSiswa;
+  const reportRows = filteredStudents;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
@@ -277,12 +445,13 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
           </div>
 
           <button
-            id="btnExportExcel"
-            onClick={exportToExcel}
-            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition shadow-md shadow-emerald-600/20 self-start lg:self-auto"
+            id="btnExportPdf"
+            onClick={exportToPdf}
+            disabled={loading || exportingPdf}
+            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition shadow-md shadow-emerald-600/20 self-start lg:self-auto disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>{isVisitor ? 'Unduh Ringkasan' : 'Export Excel (.xlsx)'}</span>
+            <Printer className="w-4 h-4" />
+            <span>{exportingPdf ? 'Menyiapkan PDF...' : 'Cetak / Simpan PDF'}</span>
           </button>
         </div>
       </div>
