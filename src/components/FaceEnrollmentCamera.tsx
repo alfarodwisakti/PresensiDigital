@@ -3,8 +3,8 @@ import { Camera, Loader2, ScanFace, X } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import { computeFaceDescriptor } from '../services/faceRecognition';
-import { detectFacesWithFallback } from '../services/faceDetection';
+import { averageFaceDescriptors, computeFaceDescriptor } from '../services/faceRecognition';
+import { createFaceRecognitionCrop, detectFacesWithFallback } from '../services/faceDetection';
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
@@ -129,27 +129,14 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
 
           setFrameFits(true);
           setStatus('Wajah pas. Membaca ciri wajah...');
-          const size = Math.max(faceBox.width, faceBox.height) * 1.35;
-          const sourceX = Math.max(0, faceBox.x + faceBox.width / 2 - size / 2);
-          const sourceY = Math.max(0, faceBox.y + faceBox.height / 2 - size / 2);
-          const sourceSize = Math.min(size, video.videoWidth - sourceX, video.videoHeight - sourceY);
-          const crop = document.createElement('canvas');
-          crop.width = 256;
-          crop.height = 256;
-          const context = crop.getContext('2d');
-          if (!context || sourceSize <= 0) {
-            throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
-          }
-          context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
+          const crop = createFaceRecognitionCrop(video, faceBox);
           stage = 'membuat vektor wajah';
           const descriptor = await computeFaceDescriptor(crop);
           if (!mountedRef.current || !scanningRef.current) return;
           samplesRef.current.push(descriptor);
           setCaptureProgress(samplesRef.current.length);
           if (samplesRef.current.length >= 3) {
-            const descriptor = samplesRef.current[0].map((_, index) =>
-              samplesRef.current.reduce((sum, sample) => sum + sample[index], 0) / samplesRef.current.length
-            );
+            const descriptor = averageFaceDescriptors(samplesRef.current);
             stopCamera();
             onCapture(descriptor);
             return;

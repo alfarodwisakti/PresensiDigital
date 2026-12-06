@@ -35,3 +35,18 @@ export async function computeFaceDescriptor(canvas: HTMLCanvasElement): Promise<
   }
   return Array.from(descriptor);
 }
+
+export function averageFaceDescriptors(samples: number[][]): number[] {
+  if (samples.length === 0 || samples.some((sample) => sample.length !== 128)) {
+    throw new Error('Sampel descriptor wajah tidak lengkap.');
+  }
+
+  const average = samples[0].map((_, index) =>
+    samples.reduce((sum, sample) => sum + sample[index], 0) / samples.length
+  );
+  const norm = Math.hypot(...average);
+  if (!Number.isFinite(norm) || norm === 0) {
+    throw new Error('Rata-rata descriptor wajah tidak valid.');
+  }
+  return average.map((value) => value / norm);
+}

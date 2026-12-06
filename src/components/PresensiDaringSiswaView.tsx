@@ -5,17 +5,11 @@ import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.j
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { getOnlineAttendanceSession, submitOnlineAttendance, verifyOnlineAttendance } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
-import { computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
-import { detectFacesWithFallback } from '../services/faceDetection';
+import { averageFaceDescriptors, computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
+import { createFaceRecognitionCrop, detectFacesWithFallback } from '../services/faceDetection';
 
 interface PresensiDaringSiswaViewProps {
   token: string;
-}
-
-function averageDescriptors(samples: number[][]): number[] {
-  return samples[0].map((_, index) =>
-    samples.reduce((sum, sample) => sum + sample[index], 0) / samples.length
-  );
 }
 
 export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = ({ token }) => {
@@ -219,24 +213,13 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             samplesRef.current = [];
             setScanStatus(frameStatus);
           } else {
-            const size = Math.max(width, height) * 1.35;
-            const sourceX = Math.max(0, left + width / 2 - size / 2);
-            const sourceY = Math.max(0, top + height / 2 - size / 2);
-            const sourceSize = Math.min(size, video.videoWidth - sourceX, video.videoHeight - sourceY);
-            const crop = document.createElement('canvas');
-            crop.width = 256;
-            crop.height = 256;
-            const context = crop.getContext('2d');
-            if (!context || sourceSize <= 0) {
-              throw new Error('Gagal menyiapkan area wajah. Coba posisikan wajah di tengah kamera.');
-            }
-            context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
+            const crop = createFaceRecognitionCrop(video, faceBox);
             const descriptor = await computeFaceDescriptor(crop);
             if (!scanningRef.current) return;
 
             samplesRef.current.push(descriptor);
             if (samplesRef.current.length >= 3) {
-              const averagedDescriptor = averageDescriptors(samplesRef.current.slice(0, 3));
+              const averagedDescriptor = averageFaceDescriptors(samplesRef.current.slice(0, 3));
               setScanStatus('Wajah tertangkap. Memverifikasi kecocokan...');
               await verifyAttendance(averagedDescriptor);
               return;
