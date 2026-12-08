@@ -1522,18 +1522,82 @@ function doPost(e) {
         return outputJson({ success: true, nama: student.nama, status: "Hadir", message: student.nama + " berhasil dicatat hadir dengan barcode." });
       }
 
-      case "verifikasiPresensiWajahHarian": {
+      case "simpanPresensiWajahHarian": {
         const verification = verifyFaceAttendanceCandidate(
           asText(body.kelas || DEFAULT_KELAS),
           body.faceDescriptor
         );
         if (!verification.success) return outputJson(verification);
 
+        const siswa = verification.siswa;
+        const attendanceTime = getAttendanceDateTime();
+        const tanggal = attendanceTime.tanggal;
+        const jam = attendanceTime.jam;
+        const status = resolveAttendanceStatus("Hadir", jam);
+        const metode = "Wajah";
+        const keterangan = "Presensi wajah harian";
+        if (isSchoolDay(new Date()) && isAfterAlpaCutoff(jam)) createAutomaticAlpaRecords(tanggal);
+
+        const lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        let alreadyRecorded = false;
+        let updatedAutomaticAlpa = false;
+        try {
+          alreadyRecorded = getPresensiRows().some((record) =>
+            record.nomorQr.toLowerCase() === siswa.nomorQr.toLowerCase() &&
+            normalizeDate(record.tanggal) === tanggal
+          );
+          if (alreadyRecorded && status === "Terlambat") {
+            updatedAutomaticAlpa = updateAutomaticAlpaRecord(
+              getSpreadsheet().getSheetByName(SHEET_PRESENSI),
+              siswa.nomorQr,
+              tanggal,
+              jam,
+              status,
+              metode,
+              keterangan
+            );
+          }
+          if (!alreadyRecorded) {
+            getSpreadsheet().getSheetByName(SHEET_PRESENSI).appendRow([
+              "P-" + Utilities.getUuid().replace(/-/g, ""),
+              tanggal,
+              jam,
+              siswa.nomorQr,
+              siswa.nama,
+              siswa.kelas,
+              status,
+              metode,
+              keterangan
+            ]);
+          }
+        } finally {
+          lock.releaseLock();
+        }
+
+        if (alreadyRecorded && !updatedAutomaticAlpa) {
+          return outputJson({
+            success: true,
+            duplicate: true,
+            nama: siswa.nama,
+            nomorQr: siswa.nomorQr,
+            status: status,
+            message: siswa.nama + " sudah presensi hari ini; presensi tidak dicatat ulang."
+          });
+        }
+
+        notifyRealtimeClassDataChanged();
+        const noOrtu = asText(siswa.noOrtu || "");
+        const whatsapp = noOrtu
+          ? kirimWaOrtu(siswa.nama, status, noOrtu, jam.substring(0, 5), tanggal)
+          : { success: false, message: "Nomor WhatsApp wali murid belum diisi di data siswa." };
         return outputJson({
           success: true,
-          nomorQr: verification.siswa.nomorQr,
-          nama: verification.siswa.nama,
-          message: "Wajah cocok dengan data siswa yang terdaftar."
+          nama: siswa.nama,
+          nomorQr: siswa.nomorQr,
+          status: status,
+          whatsapp: whatsapp,
+          message: "Wajah cocok dan presensi berhasil dicatat."
         });
       }
 

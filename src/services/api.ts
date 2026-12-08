@@ -65,22 +65,19 @@ export async function verifyOnlineAttendance(
   return response;
 }
 
-export async function verifyDailyFaceAttendance(
+export async function saveDailyFaceAttendance(
   kelas: string,
   faceDescriptor: number[]
 ): Promise<ApiResponse> {
-  const response = await callAPI("verifikasiPresensiWajahHarian", {
-    kelas,
-    faceDescriptor
-  });
+  const response = await callAPI("simpanPresensiWajahHarian", { kelas, faceDescriptor });
   if (
     !response.success &&
-    (response.message?.includes("Action verifikasiPresensiWajahHarian belum diimplementasi") ||
+    (response.message?.includes("Action simpanPresensiWajahHarian belum diimplementasi") ||
       response.message === "Aksi tidak dikenali.")
   ) {
     return {
       ...response,
-      message: "Backend Apps Script belum menjalankan pencocokan wajah harian. Deploy versi terbaru Apps Script dan pastikan URL Web App di Pengaturan mengarah ke deployment tersebut."
+      message: "Backend Apps Script belum menjalankan pencatatan wajah harian. Deploy versi terbaru Apps Script dan pastikan URL Web App di Pengaturan mengarah ke deployment tersebut."
     };
   }
   return response;

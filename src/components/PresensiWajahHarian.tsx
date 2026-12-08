@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, ScanFace, Square, XCircle } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Loader2, RefreshCw, ScanFace, Square, XCircle } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import { DEFAULT_KELAS, verifyDailyFaceAttendance } from '../services/api';
 import {
   appendConsistentFaceSample,
   averageFaceDescriptors,
@@ -28,7 +27,11 @@ interface PresensiWajahHarianProps {
     status: StatusPresensi,
     metode: MetodePresensi,
     keterangan: string,
-    options: { playSuccessSound?: boolean; playErrorSound?: boolean }
+    options: {
+      playSuccessSound?: boolean;
+      playErrorSound?: boolean;
+      faceDescriptor?: number[];
+    }
   ) => Promise<ApiResponse | undefined>;
 }
 
@@ -41,12 +44,14 @@ interface Feedback {
 export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAttendance }) => {
   const [starting, setStarting] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [status, setStatus] = useState('Aktifkan kamera untuk memulai presensi wajah harian.');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const scanningRef = useRef(false);
+  const cameraGenerationRef = useRef(0);
   const startingRef = useRef(false);
   const matchingRef = useRef(false);
   const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -58,6 +63,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   const audioContextRef = useRef<AudioContext | null>(null);
 
   const stopCamera = () => {
+    cameraGenerationRef.current += 1;
     scanningRef.current = false;
     if (scanTimerRef.current) {
       clearTimeout(scanTimerRef.current);
@@ -123,6 +129,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   };
 
   const detectFace = async () => {
+    const generation = cameraGenerationRef.current;
     const video = videoRef.current;
     const landmarker = landmarkerRef.current;
     if (!video || !landmarker || !streamRef.current || !scanningRef.current) return;
@@ -130,6 +137,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     try {
       if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         const faces = await detectFacesWithFallback(video, landmarker);
+        if (generation !== cameraGenerationRef.current || !scanningRef.current) return;
         const face = faces.length === 1 ? faces[0] : null;
 
         if (!face) {
@@ -150,7 +158,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
               setStatus(quality.status || 'Perbaiki pencahayaan dan fokus wajah.');
             } else {
               const descriptor = await computeFaceDescriptor(crop);
-              if (!scanningRef.current) return;
+              if (generation !== cameraGenerationRef.current || !scanningRef.current) return;
               const sampled = appendConsistentFaceSample(
                 samplesRef.current,
                 descriptor,
@@ -173,33 +181,35 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                     matchingRef.current = false;
                     return;
                   }
-                  setStatus('Mencocokkan wajah...');
+                  setStatus('Mencocokkan dan menyimpan presensi...');
                   try {
-                    const match = await verifyDailyFaceAttendance(DEFAULT_KELAS, averagedDescriptor);
-                    if (!scanningRef.current) return;
-                    if (!match.success || !match.nomorQr) {
+                    const result = await onAttendance(
+                      '',
+                      'Hadir',
+                      'Wajah',
+                      'Presensi wajah harian',
+                      {
+                        playSuccessSound: false,
+                        playErrorSound: false,
+                        faceDescriptor: averagedDescriptor
+                      }
+                    );
+                    if (generation !== cameraGenerationRef.current || !scanningRef.current) return;
+                    if (!result?.success || !result.nomorQr) {
                       lastUnmatchedAtRef.current = Date.now();
                       showFeedback({
                         type: 'error',
-                        message: match.message || 'Wajah belum cocok dengan data siswa.'
+                        message: result?.message || 'Wajah belum cocok dengan data siswa.'
                       });
-                      setStatus(match.message || 'Wajah belum cocok. Coba lagi dengan posisi dan cahaya yang lebih baik.');
-                    } else if (attendedStudentsRef.current.has(match.nomorQr)) {
+                      setStatus(result?.message || 'Wajah belum cocok. Coba lagi dengan posisi dan cahaya yang lebih baik.');
+                    } else if (attendedStudentsRef.current.has(result.nomorQr)) {
                       attendedFaceDescriptorsRef.current.push(averagedDescriptor);
-                      setStatus(`${match.nama || 'Siswa'} sudah diproses pada sesi kamera ini.`);
+                      setStatus(`${result.nama || 'Siswa'} sudah diproses pada sesi kamera ini.`);
                     } else {
-                      const result = await onAttendance(
-                        match.nomorQr,
-                        'Hadir',
-                        'Wajah',
-                        'Presensi wajah harian',
-                        { playSuccessSound: false, playErrorSound: false }
-                      );
-                      if (!scanningRef.current) return;
-                      if (result?.success) {
-                        attendedStudentsRef.current.add(match.nomorQr);
+                      if (result.success) {
+                        attendedStudentsRef.current.add(result.nomorQr);
                         attendedFaceDescriptorsRef.current.push(averagedDescriptor);
-                        const nama = result.nama || match.nama || 'Siswa';
+                        const nama = result.nama || 'Siswa';
                         if (result.duplicate) {
                           showFeedback({
                             type: 'duplicate',
@@ -245,17 +255,18 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         }
       }
     } catch (error) {
+      if (generation !== cameraGenerationRef.current) return;
       const detail = error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
       showFeedback({ type: 'error', message: `Pemindaian wajah gagal: ${detail}` });
       setStatus(`Pemindaian wajah gagal: ${detail}`);
     } finally {
-      if (scanningRef.current) {
+      if (generation === cameraGenerationRef.current && scanningRef.current) {
         scanTimerRef.current = setTimeout(() => void detectFace(), 90);
       }
     }
   };
 
-  const startCamera = async () => {
+  const startCamera = async (requestedFacingMode: 'user' | 'environment' = facingMode) => {
     if (startingRef.current || scanningRef.current) return;
     startingRef.current = true;
     setStarting(true);
@@ -275,22 +286,36 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         loadFaceRecognitionModel()
       ]);
       if (!landmarkerRef.current) {
-        landmarkerRef.current = await FaceLandmarker.createFromOptions(
-          { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
-          {
-            baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
-            runningMode: 'VIDEO',
-            numFaces: 2,
-            minFaceDetectionConfidence: 0.5,
-            minFacePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5
-          }
-        );
+        const files = { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath };
+        const modelAssetPath = `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task`;
+        const settings = {
+          runningMode: 'VIDEO' as const,
+          numFaces: 2,
+          minFaceDetectionConfidence: 0.5,
+          minFacePresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5
+        };
+        try {
+          landmarkerRef.current = await FaceLandmarker.createFromOptions(files, {
+            ...settings,
+            baseOptions: { modelAssetPath, delegate: 'GPU' }
+          });
+        } catch (gpuError) {
+          console.warn('Delegate GPU tidak tersedia untuk deteksi wajah; menggunakan CPU.', gpuError);
+          landmarkerRef.current = await FaceLandmarker.createFromOptions(files, {
+            ...settings,
+            baseOptions: { modelAssetPath, delegate: 'CPU' }
+          });
+        }
       }
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+        video: {
+          facingMode: { ideal: requestedFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
       });
       streamRef.current = stream;
       const video = videoRef.current;
@@ -300,7 +325,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       scanningRef.current = true;
       setStarting(false);
       setScanning(true);
-      setStatus('Arahkan satu wajah ke kamera.');
+      setStatus(`Kamera ${requestedFacingMode === 'user' ? 'depan' : 'belakang'} aktif. Arahkan satu wajah ke kamera.`);
       void detectFace();
     } catch (error) {
       stopCamera();
@@ -310,6 +335,15 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     } finally {
       startingRef.current = false;
       setStarting(false);
+    }
+  };
+
+  const toggleCamera = () => {
+    const nextFacingMode = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(nextFacingMode);
+    if (scanning) {
+      stopCamera();
+      void startCamera(nextFacingMode);
     }
   };
 
@@ -344,11 +378,11 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
           </div>
         )}
 
-        {(starting || (scanning && status === 'Mencocokkan wajah...')) && (
+        {(starting || (scanning && status === 'Mencocokkan dan menyimpan presensi...')) && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-950/45">
             <span className="flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm font-medium text-white">
               <Loader2 className="h-4 w-4 animate-spin" />
-              {starting ? 'Menyiapkan kamera...' : 'Mencocokkan wajah...'}
+              {starting ? 'Menyiapkan kamera...' : 'Mencocokkan dan menyimpan presensi...'}
             </span>
           </div>
         )}
@@ -375,22 +409,36 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p role="status" className="text-xs font-medium text-slate-600">{status}</p>
-        <button
-          type="button"
-          onClick={() => scanning ? stopCamera() : void startCamera()}
-          disabled={starting}
-          className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
-            scanning ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'
-          }`}
-        >
-          {starting
-            ? <Loader2 className="h-4 w-4 animate-spin" />
-            : scanning
-              ? <Square className="h-4 w-4" />
-              : <ScanFace className="h-4 w-4" />}
-          {starting ? 'Menyiapkan kamera...' : scanning ? 'Hentikan Kamera' : 'Mulai Presensi Wajah'}
-        </button>
+        <p role="status" className="text-xs font-medium text-slate-600">
+          {status}<br />
+          Kamera aktif: {facingMode === 'user' ? 'depan' : 'belakang'}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={toggleCamera}
+            disabled={starting}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Ganti Kamera
+          </button>
+          <button
+            type="button"
+            onClick={() => scanning ? stopCamera() : void startCamera()}
+            disabled={starting}
+            className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
+              scanning ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'
+            }`}
+          >
+            {starting
+              ? <Loader2 className="h-4 w-4 animate-spin" />
+              : scanning
+                ? <Square className="h-4 w-4" />
+                : <Camera className="h-4 w-4" />}
+            {starting ? 'Menyiapkan kamera...' : scanning ? 'Hentikan Kamera' : 'Mulai Presensi Wajah'}
+          </button>
+        </div>
       </div>
     </section>
   );

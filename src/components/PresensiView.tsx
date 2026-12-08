@@ -23,7 +23,7 @@ import {
   ScanFace
 } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { callAPI, formatTanggal, formatJam, DEFAULT_KELAS } from '../services/api';
+import { callAPI, formatTanggal, formatJam, DEFAULT_KELAS, saveDailyFaceAttendance } from '../services/api';
 import { Siswa, StatusPresensi, MetodePresensi } from '../types';
 import { PresensiWajahHarian } from './PresensiWajahHarian';
 
@@ -269,7 +269,11 @@ export const PresensiView: React.FC = () => {
     statusInput: StatusPresensi,
     metode: MetodePresensi,
     keterangan: string = "",
-    options: { playSuccessSound?: boolean; playErrorSound?: boolean } = {}
+    options: {
+      playSuccessSound?: boolean;
+      playErrorSound?: boolean;
+      faceDescriptor?: number[];
+    } = {}
   ) => {
     const { playSuccessSound = true, playErrorSound = true } = options;
     const nowJam = formatJam();
@@ -283,7 +287,7 @@ export const PresensiView: React.FC = () => {
     const payloadKelas = student?.kelas || DEFAULT_KELAS;
     const payloadNoOrtu = student?.noOrtu || "";
 
-    const res = await callAPI("simpanPresensi", {
+    const attendancePayload = {
       nomorQr,
       nama: payloadNama,
       status: statusInput,
@@ -293,7 +297,10 @@ export const PresensiView: React.FC = () => {
       tanggal: formatTanggal(),
       jam: nowJam,
       noOrtu: payloadNoOrtu
-    });
+    };
+    const res = metode === 'Wajah' && Array.isArray(options.faceDescriptor)
+      ? await saveDailyFaceAttendance(payloadKelas, options.faceDescriptor)
+      : await callAPI("simpanPresensi", attendancePayload);
 
     if (res.success) {
       if (res.duplicate) {
@@ -314,7 +321,8 @@ export const PresensiView: React.FC = () => {
       }
       const studentName = res.nama || "Siswa";
       const finalStatus = res.status || statusInput;
-      const attendanceMessage = `✅ Presensi Berhasil: ${studentName} (${nomorQr}) — Status: ${finalStatus}`;
+      const recordedNomorQr = res.nomorQr || nomorQr;
+      const attendanceMessage = `✅ Presensi Berhasil: ${studentName} (${recordedNomorQr}) — Status: ${finalStatus}`;
       if (res.whatsapp && !res.whatsapp.success) {
         showNotification(`${attendanceMessage} · ⚠️ WhatsApp tidak terkirim: ${res.whatsapp.message}`, true);
       } else if (res.whatsapp?.success) {
@@ -339,7 +347,7 @@ export const PresensiView: React.FC = () => {
       
       setSessionLogs(prev => [
         {
-          nomorQr,
+          nomorQr: recordedNomorQr,
           nama: studentName,
           status: finalStatus,
           metode,
@@ -351,7 +359,7 @@ export const PresensiView: React.FC = () => {
       if (playErrorSound) {
         playBeep(false);
       }
-      showNotification(`⚠️ ${res.message || 'Gagal mencatat presensi'} (Nomor: ${nomorQr})`, true);
+      showNotification(`⚠️ ${res.message || 'Gagal mencatat presensi'} (Nomor: ${nomorQr || 'wajah'})`, true);
       if (metode === "Scan") {
         setScanResult({
           nama: payloadNama,
@@ -558,12 +566,23 @@ export const PresensiView: React.FC = () => {
           <div className="flex self-start rounded-xl bg-slate-200/80 p-1">
             <button
               type="button"
-              onClick={() => setActiveTab('face')}
+              onClick={() => {
+                stopScanner();
+                setActiveTab('face');
+              }}
               className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs sm:text-sm"
               aria-current="page"
             >
               <ScanFace className="h-4 w-4" />
               Presensi Wajah Harian
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('scan')}
+              className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
+            >
+              <Camera className="h-4 w-4" />
+              Scan Barcode/QR
             </button>
             <button
               type="button"
@@ -637,7 +656,7 @@ export const PresensiView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Presensi Kelas {DEFAULT_KELAS}</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Presensi wajah harian atau pencatatan manual siswa</p>
+          <p className="text-xs text-slate-500 mt-0.5">Presensi wajah, scan barcode/QR, atau pencatatan manual</p>
         </div>
 
         {/* Tab switch */}
@@ -645,12 +664,26 @@ export const PresensiView: React.FC = () => {
           <button
             id="tabFaceBtn"
             onClick={() => {
+              stopScanner();
               setActiveTab('face');
             }}
             className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
           >
             <ScanFace className="w-4 h-4" />
             <span>Presensi Wajah Harian</span>
+          </button>
+          <button
+            id="tabScanBtn"
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+              activeTab === 'scan'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Camera className="h-4 w-4" />
+            <span>Scan Barcode/QR</span>
           </button>
           <button
             id="tabManualBtn"
