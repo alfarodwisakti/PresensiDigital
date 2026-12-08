@@ -86,22 +86,112 @@ export async function submitOnlineAttendance(
   return response;
 }
 
-// Session Storage
+// Session Storage (Cookie + localStorage + sessionStorage)
+const SESSION_STORAGE_KEY = "presensi_user";
+const SESSION_COOKIE_NAME = "presensi_session";
+export const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari
+
+function readCookieValue(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const prefix = `${name}=`;
+  const match = document.cookie
+    .split(";")
+    .map((entry) => entry.trim())
+    .find((entry) => entry.startsWith(prefix));
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match.slice(prefix.length));
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCookie(serialized: string, expiresAtMs: number): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  const encoded = encodeURIComponent(serialized);
+  // Batas ukuran 1 cookie browser adalah ~4KB; token JWT panjang tetap aman di localStorage.
+  if (encoded.length > 3600) return;
+  const maxAgeSeconds = Math.max(60, Math.floor((expiresAtMs - Date.now()) / 1000));
+  const expiresUtc = new Date(expiresAtMs).toUTCString();
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  try {
+    document.cookie = `${SESSION_COOKIE_NAME}=${encoded}; Max-Age=${maxAgeSeconds}; Expires=${expiresUtc}; Path=/; SameSite=Lax${secure}`;
+  } catch {
+    // Abaikan jika browser membatasi penulisan cookie
+  }
+}
+
+function deleteSessionCookie(): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  try {
+    document.cookie = `${SESSION_COOKIE_NAME}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; SameSite=Lax${secure}`;
+  } catch {
+    // Abaikan
+  }
+}
+
 export function saveSession(user: UserSession): void {
-  localStorage.setItem("presensi_user", JSON.stringify(user));
-  sessionStorage.setItem("presensi_user", JSON.stringify(user));
+  const provider = user.provider ?? "local";
+  const expiresAt =
+    typeof user.expiresAt === "number" && Number.isFinite(user.expiresAt)
+      ? user.expiresAt
+      : Date.now() + DEFAULT_SESSION_TTL_MS;
+  const normalizedUser: UserSession = {
+    ...user,
+    provider,
+    expiresAt
+  };
+  const serialized = JSON.stringify(normalizedUser);
+  try {
+    localStorage.setItem(SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Fallback ke cookie/sessionStorage bila localStorage penuh/dibatasi
+  }
+  try {
+    sessionStorage.setItem(SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Abaikan
+  }
+  writeSessionCookie(serialized, expiresAt);
 }
 
 export function getSession(): UserSession | null {
-  const raw = localStorage.getItem("presensi_user") || sessionStorage.getItem("presensi_user");
-  if (!raw) return null;
+  let raw: string | null = null;
+  let fromCookieOnly = false;
   try {
-    const session = JSON.parse(raw);
-    if (!session || typeof session !== "object" || !session.token) {
+    raw = localStorage.getItem(SESSION_STORAGE_KEY) || sessionStorage.getItem(SESSION_STORAGE_KEY);
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    raw = readCookieValue(SESSION_COOKIE_NAME);
+    fromCookieOnly = Boolean(raw);
+  }
+  if (!raw) return null;
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !parsed.token) {
       clearSession();
       return null;
     }
-    return session;
+    if (typeof parsed.expiresAt === "number" && parsed.expiresAt <= Date.now()) {
+      clearSession();
+      return null;
+    }
+    const normalized: UserSession = {
+      ...parsed,
+      provider: parsed.provider === "supabase" ? "supabase" : "local"
+    };
+    if (fromCookieOnly) {
+      try {
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(normalized));
+      } catch {
+        // Abaikan
+      }
+    }
+    return normalized;
   } catch {
     clearSession();
     return null;
@@ -109,8 +199,17 @@ export function getSession(): UserSession | null {
 }
 
 export function clearSession(): void {
-  localStorage.removeItem("presensi_user");
-  sessionStorage.removeItem("presensi_user");
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Abaikan
+  }
+  try {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Abaikan
+  }
+  deleteSessionCookie();
 }
 
 // Date & Time formatting

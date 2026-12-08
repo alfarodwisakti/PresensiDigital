@@ -54,32 +54,57 @@ function intersectionOverUnion(left: YoloFaceBox, right: YoloFaceBox): number {
   return union > 0 ? intersection / union : 0;
 }
 
-export async function detectFaceBoxes(source: ImageSource): Promise<YoloFaceBox[]> {
-  const session = await loadYoloFaceDetector();
-  const width = 640;
-  const height = 640;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+const YOLO_INPUT_SIZE = 640;
+const YOLO_MIN_CONFIDENCE = 0.45;
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchInputBuffer: Float32Array | null = null;
 
-  const context = canvas.getContext('2d');
+export async function detectFaceBoxes(source: ImageSource): Promise<YoloFaceBox[]> {
+  const dimensions = sourceSize(source);
+  if (dimensions.width <= 0 || dimensions.height <= 0) {
+    return [];
+  }
+
+  const session = await loadYoloFaceDetector();
+  const width = YOLO_INPUT_SIZE;
+  const height = YOLO_INPUT_SIZE;
+  if (!scratchCanvas) {
+    scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = width;
+    scratchCanvas.height = height;
+  }
+
+  const context = scratchCanvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Gagal menyiapkan gambar untuk deteksi wajah.');
 
-  const dimensions = sourceSize(source);
-  context.drawImage(source, 0, 0, dimensions.width, dimensions.height, 0, 0, width, height);
-  const imageData = context.getImageData(0, 0, width, height).data;
-  const input = new Float32Array(width * height * 3);
+  // Gunakan letterboxing agar rasio aspek wajah tidak gepeng/terdistorsi pada video 4:3, 16:9, atau potret.
+  const scale = Math.min(width / dimensions.width, height / dimensions.height);
+  const drawnWidth = dimensions.width * scale;
+  const drawnHeight = dimensions.height * scale;
+  const padX = (width - drawnWidth) / 2;
+  const padY = (height - drawnHeight) / 2;
 
-  for (let index = 0; index < width * height; index += 1) {
+  context.fillStyle = '#727272';
+  context.fillRect(0, 0, width, height);
+  context.drawImage(source, 0, 0, dimensions.width, dimensions.height, padX, padY, drawnWidth, drawnHeight);
+
+  const imageData = context.getImageData(0, 0, width, height).data;
+  const pixelCount = width * height;
+  if (!scratchInputBuffer || scratchInputBuffer.length !== pixelCount * 3) {
+    scratchInputBuffer = new Float32Array(pixelCount * 3);
+  }
+  const input = scratchInputBuffer;
+
+  for (let index = 0; index < pixelCount; index += 1) {
     const rgbaIndex = index * 4;
-    const flatIndex = index;
-    input[flatIndex] = imageData[rgbaIndex] / 255;
-    input[flatIndex + width * height] = imageData[rgbaIndex + 1] / 255;
-    input[flatIndex + width * height * 2] = imageData[rgbaIndex + 2] / 255;
+    input[index] = imageData[rgbaIndex] / 255;
+    input[index + pixelCount] = imageData[rgbaIndex + 1] / 255;
+    input[index + pixelCount * 2] = imageData[rgbaIndex + 2] / 255;
   }
 
   const tensor = new ort.Tensor('float32', input, [1, 3, height, width]);
-  const result = await session.run({ input: tensor });
+  const inputName = session.inputNames[0] || 'input';
+  const result = await session.run({ [inputName]: tensor });
   const output = result[session.outputNames[0]];
   if (!(output instanceof ort.Tensor) || !(output.data instanceof Float32Array)) {
     throw new Error('Format output model YOLO11 tidak valid.');
@@ -107,12 +132,12 @@ export async function detectFaceBoxes(source: ImageSource): Promise<YoloFaceBox[
     const boxWidth = valueAt(index, 2);
     const boxHeight = valueAt(index, 3);
     const confidence = valueAt(index, 4);
-    if (![x, y, boxWidth, boxHeight, confidence].every(Number.isFinite) || confidence < 0.3) continue;
+    if (![x, y, boxWidth, boxHeight, confidence].every(Number.isFinite) || confidence < YOLO_MIN_CONFIDENCE) continue;
 
-    const left = (x - boxWidth / 2) * (dimensions.width / width);
-    const top = (y - boxHeight / 2) * (dimensions.height / height);
-    const rectWidth = boxWidth * (dimensions.width / width);
-    const rectHeight = boxHeight * (dimensions.height / height);
+    const left = (x - boxWidth / 2 - padX) / scale;
+    const top = (y - boxHeight / 2 - padY) / scale;
+    const rectWidth = boxWidth / scale;
+    const rectHeight = boxHeight / scale;
 
     if (rectWidth <= 0 || rectHeight <= 0) continue;
 

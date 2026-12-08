@@ -32,6 +32,7 @@ export interface UserSession {
   token: string;
   email?: string;
   provider?: 'local' | 'supabase';
+  expiresAt?: number;
 }
 
 export interface TeachingSchedule {
@@ -94,6 +95,7 @@ export interface ApiResponse<T = any> {
   token?: string;
   email?: string;
   provider?: 'local' | 'supabase';
+  expiresAt?: number;
   noOrtu?: string;
   saved?: number;
   skipped?: string[];

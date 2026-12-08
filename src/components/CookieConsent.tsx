@@ -7,24 +7,42 @@ const CONSENT_COOKIE = 'presensi_cookie_consent';
 const CONSENT_MAX_AGE = 60 * 60 * 24 * 180;
 
 function readConsent(): ConsentChoice | null {
-  const consent = document.cookie
-    .split('; ')
-    .find((cookie) => cookie.startsWith(`${CONSENT_COOKIE}=`))
-    ?.split('=')[1];
-
-  return consent === 'all' || consent === 'essential' ? consent : null;
+  try {
+    const consent = document.cookie
+      .split(';')
+      .map((cookie) => cookie.trim())
+      .find((cookie) => cookie.startsWith(`${CONSENT_COOKIE}=`))
+      ?.split('=')[1];
+    if (consent === 'all' || consent === 'essential') {
+      return consent;
+    }
+    const stored = localStorage.getItem(CONSENT_COOKIE);
+    if (stored === 'all' || stored === 'essential') {
+      return stored;
+    }
+  } catch {
+    // Abaikan jika akses storage dibatasi
+  }
+  return null;
 }
 
 function saveConsent(choice: ConsentChoice): boolean {
+  let saved = false;
   try {
+    const expiresUtc = new Date(Date.now() + CONSENT_MAX_AGE * 1000).toUTCString();
     const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = `${CONSENT_COOKIE}=${choice}; Max-Age=${CONSENT_MAX_AGE}; Path=/; SameSite=Lax${secure}`;
+    document.cookie = `${CONSENT_COOKIE}=${choice}; Max-Age=${CONSENT_MAX_AGE}; Expires=${expiresUtc}; Path=/; SameSite=Lax${secure}`;
+    saved = document.cookie.includes(`${CONSENT_COOKIE}=${choice}`);
   } catch (error) {
     console.error('Gagal menyimpan preferensi cookie:', error);
-    return false;
   }
-
-  return readConsent() === choice;
+  try {
+    localStorage.setItem(CONSENT_COOKIE, choice);
+    saved = true;
+  } catch {
+    // Abaikan
+  }
+  return saved && readConsent() === choice;
 }
 
 export function CookieConsent() {
@@ -55,8 +73,7 @@ export function CookieConsent() {
             <div className="min-w-0">
               <h2 className="text-base font-bold">Pilihan cookie Anda</h2>
               <p className="mt-2 text-sm leading-6 text-slate-300">
-                Cookie esensial menyimpan pilihan ini agar tidak ditanyakan lagi. Cookie
-                analitik dan pemasaran tidak digunakan. Anda dapat mengubah pilihan kapan saja.
+                Cookie esensial menyimpan sesi masuk (login) dan pilihan ini agar Anda tetap masuk saat memuat ulang atau membuka kembali halaman. Cookie analitik dan pemasaran tidak digunakan.
               </p>
               {choice && (
                 <p className="mt-2 text-xs text-cyan-200">

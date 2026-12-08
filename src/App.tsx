@@ -58,9 +58,40 @@ class PresensiErrorBoundary extends React.Component<React.PropsWithChildren, Pre
   }
 }
 
+const ACTIVE_TAB_STORAGE_KEY = 'presensi_active_tab';
+const VALID_TABS: readonly NavTab[] = [
+  'dashboard',
+  'presensi',
+  'presensi-daring',
+  'presensi-mapel',
+  'rekap',
+  'siswa',
+  'random-call',
+  'rules',
+  'settings'
+];
+
+function readSavedTab(): NavTab {
+  try {
+    const saved = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    if (saved && (VALID_TABS as readonly string[]).includes(saved)) {
+      return saved as NavTab;
+    }
+  } catch {
+    // Abaikan
+  }
+  return 'dashboard';
+}
+
 export default function App() {
-  const [user, setUser] = useState<UserSession | null>(null);
-  const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
+  const [user, setUser] = useState<UserSession | null>(() => {
+    const saved = getSession();
+    if (saved && saved.provider === 'supabase' && !supabase) {
+      return null;
+    }
+    return saved;
+  });
+  const [currentTab, setCurrentTab] = useState<NavTab>(() => readSavedTab());
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [devClockPanelOpen, setDevClockPanelOpen] = useState(false);
@@ -68,6 +99,15 @@ export default function App() {
   const brandClickTimer = useRef<number | null>(null);
   const attendanceToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
   const isTeacher = isTeacherRole(user?.role);
+
+  const handleSelectTab = (tab: NavTab) => {
+    setCurrentTab(tab);
+    try {
+      localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
+    } catch {
+      // Abaikan
+    }
+  };
 
   const handleDevClockTrigger = () => {
     if (!import.meta.env.DEV) return;
@@ -85,11 +125,15 @@ export default function App() {
 
   useEffect(() => {
     const savedUser = getSession();
-    if (savedUser && savedUser.provider === 'supabase' && supabase) {
-      setUser(savedUser);
-    } else if (savedUser) {
-      clearSession();
-      setUser(null);
+    if (savedUser) {
+      if (savedUser.provider === 'supabase' && !supabase) {
+        clearSession();
+        setUser(null);
+      } else {
+        // Sinkronkan kembali ke cookie & localStorage agar sesi Admin/Guru tetap bertahan saat refresh / buka ulang
+        saveSession(savedUser);
+        setUser(savedUser);
+      }
     }
 
     if (supabase) {
@@ -98,8 +142,13 @@ export default function App() {
       const hydrateSupabaseUser = async (session: any, requestVersion: number) => {
         if (!session?.user) {
           if (!mounted || authEventVersion !== requestVersion) return;
-          clearSession();
-          setUser(null);
+          // PENTING: Hanya hapus sesi jika sesi yang tersimpan memang milik Supabase.
+          // Jangan pernah menghapus sesi login Admin/Guru (provider === 'local') ketika Supabase tidak memiliki sesi OAuth!
+          const activeSaved = getSession();
+          if (activeSaved?.provider === 'supabase') {
+            clearSession();
+            setUser(null);
+          }
           return;
         }
 
@@ -120,13 +169,17 @@ export default function App() {
         }
 
         if (!mounted || authEventVersion !== requestVersion) return;
+        const expiresAt = typeof session.expires_at === 'number'
+          ? session.expires_at * 1000
+          : undefined;
         const nextUser: UserSession = {
           username: session.user.email || session.user.user_metadata?.full_name || 'user',
           nama: session.user.user_metadata?.full_name || session.user.email || 'User',
           role,
           token: session.access_token,
           email: session.user.email || undefined,
-          provider: 'supabase'
+          provider: 'supabase',
+          expiresAt
         };
 
         saveSession(nextUser);
@@ -164,13 +217,19 @@ export default function App() {
     }
 
     clearSession();
+    try {
+      localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+    } catch {
+      // Abaikan
+    }
     setUser(null);
     setCurrentTab('dashboard');
   };
 
   const handleLoginSuccess = (loggedInUser: UserSession) => {
+    saveSession(loggedInUser);
     setUser(loggedInUser);
-    setCurrentTab('dashboard');
+    handleSelectTab('dashboard');
   };
 
   if (!isReady) {
@@ -198,7 +257,7 @@ export default function App() {
       <div className="relative flex min-h-screen flex-col lg:flex-row">
         <Sidebar
           currentTab={currentTab}
-          onSelectTab={setCurrentTab}
+          onSelectTab={handleSelectTab}
           user={user}
           onLogout={handleLogout}
           mobileOpen={mobileOpen}
@@ -221,8 +280,8 @@ export default function App() {
             </div>
 
             {currentTab === 'dashboard' && (isTeacher
-              ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={setCurrentTab} />
-              : <DashboardView onNavigate={setCurrentTab} userRole={user?.role} />)}
+              ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
+              : <DashboardView onNavigate={handleSelectTab} userRole={user?.role} />)}
             {currentTab === 'presensi' && (
               <PresensiErrorBoundary>
                 <PresensiView />

@@ -12,8 +12,13 @@ const LATE_AFTER = "08:00:00";
 const ALPA_AFTER = "14:15:00";
 const ONLINE_ATTENDANCE_SESSION_PREFIX = "PRESENSI_DARING_SESSION_";
 const ONLINE_ATTENDANCE_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
-// Starting threshold from face-api.js Euclidean-distance guidance; validate with real enrollment/scan samples.
-const ONLINE_FACE_MATCH_THRESHOLD = 0.6;
+// Threshold jarak Euclidean 1:N untuk face-api.js (dlib ResNet-34 raw 128D descriptor).
+// Nilai 0.6 terlalu longgar untuk pencocokan 1:N satu kelas (~32 siswa sebaya) sehingga memicu
+// salah cocok (false positive). 0.48 + margin pemisah ke kandidat ke-2 menjaga presisi tinggi.
+const ONLINE_FACE_MATCH_THRESHOLD = 0.48;
+const ONLINE_FACE_MATCH_MIN_MARGIN = 0.06;
+const ONLINE_FACE_MATCH_MAX_RATIO = 0.86;
+const TYPICAL_RAW_FACE_DESCRIPTOR_NORM = 1.35;
 
 // --- KONFIGURASI WHATSAPP GATEWAY ---
 // CATATAN DEPLOY: Web App Apps Script menjalankan SALINAN kode pada saat
@@ -425,13 +430,51 @@ function parseFaceDescriptor(value) {
   return descriptor;
 }
 
+function getDescriptorL2Norm(descriptor) {
+  let sumSquares = 0;
+  for (let i = 0; i < descriptor.length; i++) {
+    sumSquares += descriptor[i] * descriptor[i];
+  }
+  return Math.sqrt(sumSquares);
+}
+
+function getFaceMatchThreshold() {
+  const configured = Number(PropertiesService.getScriptProperties().getProperty("ONLINE_FACE_MATCH_THRESHOLD"));
+  if (isFinite(configured) && configured >= 0.3 && configured <= 0.65) {
+    return configured;
+  }
+  return ONLINE_FACE_MATCH_THRESHOLD;
+}
+
 function getFaceDescriptorDistance(left, right) {
   if (!Array.isArray(left) || !Array.isArray(right) || left.length !== 128 || right.length !== 128) {
     return Infinity;
   }
+  const leftNorm = getDescriptorL2Norm(left);
+  const rightNorm = getDescriptorL2Norm(right);
+  if (!isFinite(leftNorm) || !isFinite(rightNorm) || leftNorm === 0 || rightNorm === 0) {
+    return Infinity;
+  }
+
+  // Deteksi vektor lama yang terlanjur disimpan dengan normalisasi L2 (norm === 1.0).
+  // Vektor mentah faceRecognitionNet (dlib) selalu memiliki norm >= 1.20 (~1.25–1.55).
+  const leftIsUnit = Math.abs(leftNorm - 1) <= 0.025;
+  const rightIsUnit = Math.abs(rightNorm - 1) <= 0.025;
+  let leftScale = 1;
+  let rightScale = 1;
+
+  if (leftIsUnit && rightIsUnit) {
+    leftScale = TYPICAL_RAW_FACE_DESCRIPTOR_NORM / leftNorm;
+    rightScale = TYPICAL_RAW_FACE_DESCRIPTOR_NORM / rightNorm;
+  } else if (leftIsUnit && !rightIsUnit) {
+    leftScale = rightNorm / leftNorm;
+  } else if (!leftIsUnit && rightIsUnit) {
+    rightScale = leftNorm / rightNorm;
+  }
+
   let squaredDistance = 0;
   for (let i = 0; i < 128; i++) {
-    const difference = left[i] - right[i];
+    const difference = left[i] * leftScale - right[i] * rightScale;
     squaredDistance += difference * difference;
   }
   return Math.sqrt(squaredDistance);
@@ -454,22 +497,42 @@ function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor) {
     return { success: false, message: "Belum ada data wajah siswa yang direkam di kelas sesi ini. Hubungi guru." };
   }
 
-  const matches = enrolledStudents
+  const threshold = getFaceMatchThreshold();
+  const rankedCandidates = enrolledStudents
     .map((student) => ({
       siswa: student,
       distance: getFaceDescriptorDistance(submittedDescriptor, student.faceDescriptor)
     }))
-    .filter((match) => match.distance <= ONLINE_FACE_MATCH_THRESHOLD)
     .sort((left, right) => left.distance - right.distance);
 
-  if (matches.length === 0) {
-    return { success: false, message: "Wajah tidak cocok dengan data siswa pada kelas ini. Periksa pencahayaan, lalu coba lagi." };
-  }
-  if (matches.length > 1) {
-    return { success: false, message: "Wajah terdeteksi cocok dengan lebih dari satu siswa. Hubungi guru untuk memeriksa data wajah." };
+  const bestMatch = rankedCandidates[0];
+  if (!bestMatch || bestMatch.distance > threshold) {
+    return {
+      success: false,
+      message: "Wajah tidak cocok dengan data siswa pada kelas ini. Hadapkan wajah lurus ke kamera dengan pencahayaan cukup, lalu coba lagi."
+    };
   }
 
-  return { success: true, siswa: matches[0].siswa };
+  const secondMatch = rankedCandidates[1];
+  const distanceRatio = secondMatch && secondMatch.distance > 0
+    ? bestMatch.distance / secondMatch.distance
+    : 0;
+  if (
+    secondMatch &&
+    (secondMatch.distance - bestMatch.distance < ONLINE_FACE_MATCH_MIN_MARGIN ||
+      distanceRatio > ONLINE_FACE_MATCH_MAX_RATIO)
+  ) {
+    return {
+      success: false,
+      message: "Kemiripan wajah terlalu dekat dengan lebih dari satu data siswa. Dekatkan wajah lurus ke kamera dengan cahaya terang atau minta guru merekam ulang data wajah."
+    };
+  }
+
+  return {
+    success: true,
+    siswa: bestMatch.siswa,
+    distance: Number(bestMatch.distance.toFixed(4))
+  };
 }
 
 function ensureFaceDescriptorColumn(sheet, headerIndex, headers) {
@@ -542,13 +605,22 @@ function isValidSchoolHolidayDate(value) {
   return !isNaN(parsed.getTime()) && parsed.toISOString().substring(0, 10) === value;
 }
 
+const ADMIN_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 function getAuthenticatedSession(token) {
   if (!/^gas_[a-f0-9-]{36}$/i.test(asText(token))) return null;
-  const session = PropertiesService.getScriptProperties().getProperty("PRESENSI_SESSION_" + token);
+  const properties = PropertiesService.getScriptProperties();
+  const key = "PRESENSI_SESSION_" + token;
+  const session = properties.getProperty(key);
   if (!session) return null;
   try {
     const parsed = JSON.parse(session);
-    if (parsed.expiresAt <= Date.now()) return null;
+    const now = Date.now();
+    if (parsed.expiresAt <= now) return null;
+    if (parsed.expiresAt - now < 5 * 24 * 60 * 60 * 1000) {
+      parsed.expiresAt = now + ADMIN_SESSION_TTL_MS;
+      properties.setProperty(key, JSON.stringify(parsed));
+    }
     return parsed;
   } catch (error) {
     return null;
@@ -850,18 +922,20 @@ function doPost(e) {
           }
         });
         const token = "gas_" + Utilities.getUuid();
+        const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
         properties.setProperty("PRESENSI_SESSION_" + token, JSON.stringify({
           username: matched.username,
           nama: matched.nama,
           role: matched.role,
-          expiresAt: Date.now() + 8 * 60 * 60 * 1000
+          expiresAt: expiresAt
         }));
         return outputJson({ 
           success: true, 
           username: matched.username, 
           nama: matched.nama, 
           role: matched.role, 
-          token: token
+          token: token,
+          expiresAt: expiresAt
         });
       }
 

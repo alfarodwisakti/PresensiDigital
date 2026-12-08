@@ -134,7 +134,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           username: res.username || username.trim(),
           nama: res.nama || "Admin",
           role: res.role || "Admin",
-          token: res.token
+          token: res.token,
+          provider: "local",
+          expiresAt: res.expiresAt
         };
         saveSession(user);
         onLoginSuccess(user);

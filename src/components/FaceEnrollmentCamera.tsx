@@ -3,41 +3,25 @@ import { Camera, Loader2, ScanFace, X } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import { averageFaceDescriptors, computeFaceDescriptor } from '../services/faceRecognition';
-import { createFaceRecognitionCrop, detectFacesWithFallback } from '../services/faceDetection';
+import {
+  appendConsistentFaceSample,
+  averageFaceDescriptors,
+  computeFaceDescriptor,
+  loadFaceRecognitionModel
+} from '../services/faceRecognition';
+import {
+  assessFaceCropQuality,
+  createFaceRecognitionCrop,
+  detectFacesWithFallback,
+  evaluateFaceFrame
+} from '../services/faceDetection';
+
+const ENROLLMENT_REQUIRED_SAMPLES = 5;
+const ENROLLMENT_MAX_SAMPLE_DISTANCE = 0.28;
 
 interface FaceEnrollmentCameraProps {
   onCapture: (descriptor: number[]) => void;
   onClose: () => void;
-}
-
-interface FaceFrameResult {
-  fits: boolean;
-  status: string;
-}
-
-function checkFaceFrame(
-  box: { x: number; y: number; width: number; height: number },
-  videoWidth: number,
-  videoHeight: number
-): FaceFrameResult {
-  const centerX = 1 - (box.x + box.width / 2) / videoWidth;
-  const centerY = (box.y + box.height / 2) / videoHeight;
-  const width = box.width / videoWidth;
-  const height = box.height / videoHeight;
-
-  if (centerX < 0.28) return { fits: false, status: 'Geser wajah sedikit ke kanan.' };
-  if (centerX > 0.72) return { fits: false, status: 'Geser wajah sedikit ke kiri.' };
-  if (centerY < 0.25) return { fits: false, status: 'Turunkan posisi wajah ke dalam frame.' };
-  if (centerY > 0.75) return { fits: false, status: 'Naikkan posisi wajah ke dalam frame.' };
-  if (box.x < 0.01 * videoWidth || box.x + box.width > 0.99 * videoWidth ||
-    box.y < 0.01 * videoHeight || box.y + box.height > 0.99 * videoHeight) {
-    return { fits: false, status: 'Pastikan seluruh wajah masuk ke dalam frame.' };
-  }
-  if (width < 0.15 || height < 0.20) return { fits: false, status: 'Dekatkan wajah sedikit ke kamera.' };
-  if (width > 0.72 || height > 0.98) return { fits: false, status: 'Jauhkan wajah agar seluruhnya masuk frame.' };
-
-  return { fits: true, status: 'Pas! Tahan posisi wajah di dalam frame.' };
 }
 
 interface FaceRuntime {
@@ -55,9 +39,9 @@ function loadFallbackRuntime(): Promise<FaceRuntime> {
           baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
           runningMode: 'VIDEO',
           numFaces: 2,
-          minFaceDetectionConfidence: 0.3,
-          minFacePresenceConfidence: 0.3,
-          minTrackingConfidence: 0.3
+          minFaceDetectionConfidence: 0.5,
+          minFacePresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5
         }
       );
       return { landmarker };
@@ -113,35 +97,54 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             setStatus(faces.length > 1
               ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
               : 'Wajah belum terdeteksi. Hadapkan wajah ke kamera dan pastikan cahaya cukup.');
-            timerRef.current = setTimeout(() => void scan(), 250);
+            timerRef.current = setTimeout(() => void scan(), 220);
             return;
           }
 
-          const frame = checkFaceFrame(faceBox, video.videoWidth, video.videoHeight);
+          const frame = evaluateFaceFrame(video, faceBox);
           if (!frame.fits) {
             samplesRef.current = [];
             setCaptureProgress(0);
             setFrameFits(false);
             setStatus(frame.status);
-            timerRef.current = setTimeout(() => void scan(), 250);
+            timerRef.current = setTimeout(() => void scan(), 220);
+            return;
+          }
+
+          const crop = createFaceRecognitionCrop(video, faceBox);
+          const quality = assessFaceCropQuality(crop);
+          if (!quality.ok) {
+            setFrameFits(false);
+            setStatus(quality.status || 'Perbaiki pencahayaan dan tahan posisi wajah.');
+            timerRef.current = setTimeout(() => void scan(), 220);
             return;
           }
 
           setFrameFits(true);
           setStatus('Wajah pas. Membaca ciri wajah...');
-          const crop = createFaceRecognitionCrop(video, faceBox);
           stage = 'membuat vektor wajah';
           const descriptor = await computeFaceDescriptor(crop);
           if (!mountedRef.current || !scanningRef.current) return;
-          samplesRef.current.push(descriptor);
+
+          const updated = appendConsistentFaceSample(
+            samplesRef.current,
+            descriptor,
+            ENROLLMENT_MAX_SAMPLE_DISTANCE
+          );
+          samplesRef.current = updated.samples;
           setCaptureProgress(samplesRef.current.length);
-          if (samplesRef.current.length >= 3) {
-            const descriptor = averageFaceDescriptors(samplesRef.current);
+
+          if (samplesRef.current.length >= ENROLLMENT_REQUIRED_SAMPLES) {
+            const averaged = averageFaceDescriptors(samplesRef.current);
             stopCamera();
-            onCapture(descriptor);
+            onCapture(averaged);
             return;
           }
-          setStatus(`Tahan posisi (${samplesRef.current.length}/3)...`);
+          setStatus(
+            updated.stable
+              ? `Tahan posisi wajah tetap lurus (${samplesRef.current.length}/${ENROLLMENT_REQUIRED_SAMPLES})...`
+              : `Wajah sempat bergerak, tahan posisi (${samplesRef.current.length}/${ENROLLMENT_REQUIRED_SAMPLES})...`
+          );
         } catch (scanError) {
           stopCamera();
           const detail = scanError instanceof Error ? scanError.message : String(scanError);
@@ -150,7 +153,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           return;
         }
       }
-      timerRef.current = setTimeout(() => void scan(), 250);
+      timerRef.current = setTimeout(() => void scan(), 220);
     };
 
     const startCamera = async () => {
@@ -160,7 +163,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         }
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
         });
         if (!mountedRef.current) {
           stream.getTracks().forEach((track) => track.stop());
@@ -171,8 +174,12 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         if (!video) throw new Error('Tampilan kamera tidak tersedia.');
         video.srcObject = stream;
         await video.play();
-        setStatus('Memuat model deteksi wajah...');
-        fallbackRuntimeRef.current = await loadFallbackRuntime();
+        setStatus('Memuat model deteksi & pengenalan wajah...');
+        const [runtime] = await Promise.all([
+          loadFallbackRuntime(),
+          loadFaceRecognitionModel()
+        ]);
+        fallbackRuntimeRef.current = runtime;
         if (!mountedRef.current) return;
         scanningRef.current = true;
         setLoadingModels(false);
@@ -212,30 +219,20 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           </button>
         </div>
 
-        <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-slate-950">
-          <video ref={videoRef} autoPlay muted playsInline className="absolute inset-0 h-full w-full object-cover [transform:scaleX(-1)]" />
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 640 480"
-            preserveAspectRatio="none"
-            className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
-          >
-            <path
-              d="M320 45 C238 45 190 112 190 200 L190 252 C190 331 247 397 320 435 C393 397 450 331 450 252 L450 200 C450 112 402 45 320 45 Z"
-                fill={frameFits ? 'rgba(16,185,129,0.16)' : 'rgba(15,23,42,0.12)'}
-                stroke={frameFits ? '#34d399' : 'white'}
-                strokeWidth={frameFits ? '8' : '5'}
-              strokeDasharray="12 9"
-            />
-            <path
-              d="M145 105 V65 H185 M455 65 H495 V105 M145 375 V415 H185 M455 415 H495 V375"
-              fill="none"
-                stroke={frameFits ? '#34d399' : 'rgba(255,255,255,0.8)'}
-              strokeWidth="7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+        <div
+          className={`relative mx-auto aspect-square w-64 sm:w-72 overflow-hidden rounded-full bg-slate-950 ring-4 transition-all ${
+            frameFits
+              ? 'ring-emerald-400 shadow-lg shadow-emerald-500/25'
+              : 'ring-slate-300'
+          }`}
+        >
+          <video
+            ref={videoRef}
+            autoPlay
+            muted
+            playsInline
+            className="h-full w-full rounded-full object-cover [transform:scaleX(-1)]"
+          />
         </div>
 
         <p role={error ? 'alert' : 'status'} aria-live="polite" className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold ${
@@ -252,8 +249,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           <span>{error || status}</span>
         </p>
         {!error && !loadingModels && (
-          <div aria-label={`Progres perekaman ${captureProgress} dari 3`} className="flex gap-2">
-            {[1, 2, 3].map((sample) => (
+          <div aria-label={`Progres perekaman ${captureProgress} dari ${ENROLLMENT_REQUIRED_SAMPLES}`} className="flex gap-2">
+            {Array.from({ length: ENROLLMENT_REQUIRED_SAMPLES }, (_, index) => index + 1).map((sample) => (
               <div
                 key={sample}
                 className={`h-2 flex-1 rounded-full ${

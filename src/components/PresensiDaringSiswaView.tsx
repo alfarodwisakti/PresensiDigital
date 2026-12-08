@@ -5,8 +5,21 @@ import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.j
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { getOnlineAttendanceSession, submitOnlineAttendance, verifyOnlineAttendance } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
-import { averageFaceDescriptors, computeFaceDescriptor, loadFaceRecognitionModel } from '../services/faceRecognition';
-import { createFaceRecognitionCrop, detectFacesWithFallback } from '../services/faceDetection';
+import {
+  appendConsistentFaceSample,
+  averageFaceDescriptors,
+  computeFaceDescriptor,
+  loadFaceRecognitionModel
+} from '../services/faceRecognition';
+import {
+  assessFaceCropQuality,
+  createFaceRecognitionCrop,
+  detectFacesWithFallback,
+  evaluateFaceFrame
+} from '../services/faceDetection';
+
+const VERIFICATION_REQUIRED_SAMPLES = 3;
+const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.30;
 
 interface PresensiDaringSiswaViewProps {
   token: string;
@@ -186,45 +199,40 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
             : 'Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
         } else {
-          const left = faceBox.x;
-          const top = faceBox.y;
-          const width = faceBox.width;
-          const height = faceBox.height;
-          const right = left + width;
-          const bottom = top + height;
-          const centerX = 1 - (left + width / 2) / video.videoWidth;
-          const centerY = (top + height / 2) / video.videoHeight;
-          let frameStatus = '';
-
-          if (centerX < 0.28) frameStatus = 'Geser wajah sedikit ke kanan.';
-          else if (centerX > 0.72) frameStatus = 'Geser wajah sedikit ke kiri.';
-          else if (centerY < 0.25) frameStatus = 'Turunkan posisi wajah ke dalam frame.';
-          else if (centerY > 0.75) frameStatus = 'Naikkan posisi wajah ke dalam frame.';
-          else if (left < 0.01 * video.videoWidth || right > 0.99 * video.videoWidth ||
-            top < 0.01 * video.videoHeight || bottom > 0.99 * video.videoHeight) {
-            frameStatus = 'Pastikan seluruh wajah masuk ke dalam frame.';
-          } else if (width / video.videoWidth < 0.15 || height / video.videoHeight < 0.20) {
-            frameStatus = 'Dekatkan wajah sedikit ke kamera.';
-          } else if (width / video.videoWidth > 0.72 || height / video.videoHeight > 0.98) {
-            frameStatus = 'Jauhkan wajah agar masuk ke frame.';
-          }
-
-          if (frameStatus) {
+          const frame = evaluateFaceFrame(video, faceBox);
+          if (!frame.fits) {
             samplesRef.current = [];
-            setScanStatus(frameStatus);
+            setScanStatus(frame.status);
           } else {
             const crop = createFaceRecognitionCrop(video, faceBox);
-            const descriptor = await computeFaceDescriptor(crop);
-            if (!scanningRef.current) return;
+            const quality = assessFaceCropQuality(crop);
+            if (!quality.ok) {
+              setScanStatus(quality.status || 'Perbaiki pencahayaan dan tahan posisi wajah.');
+            } else {
+              const descriptor = await computeFaceDescriptor(crop);
+              if (!scanningRef.current) return;
 
-            samplesRef.current.push(descriptor);
-            if (samplesRef.current.length >= 3) {
-              const averagedDescriptor = averageFaceDescriptors(samplesRef.current.slice(0, 3));
-              setScanStatus('Wajah tertangkap. Memverifikasi kecocokan...');
-              await verifyAttendance(averagedDescriptor);
-              return;
+              const updated = appendConsistentFaceSample(
+                samplesRef.current,
+                descriptor,
+                VERIFICATION_MAX_SAMPLE_DISTANCE
+              );
+              samplesRef.current = updated.samples;
+
+              if (samplesRef.current.length >= VERIFICATION_REQUIRED_SAMPLES) {
+                const averagedDescriptor = averageFaceDescriptors(
+                  samplesRef.current.slice(0, VERIFICATION_REQUIRED_SAMPLES)
+                );
+                setScanStatus('Wajah tertangkap. Memverifikasi kecocokan...');
+                await verifyAttendance(averagedDescriptor);
+                return;
+              }
+              setScanStatus(
+                updated.stable
+                  ? `Diam sebentar, merekam wajah (${samplesRef.current.length}/${VERIFICATION_REQUIRED_SAMPLES})...`
+                  : `Tahan posisi wajah tetap stabil (${samplesRef.current.length}/${VERIFICATION_REQUIRED_SAMPLES})...`
+              );
             }
-            setScanStatus(`Diam sebentar, merekam wajah (${samplesRef.current.length}/3)...`);
           }
         }
       } catch (scanError) {
@@ -235,7 +243,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       }
     }
     if (scanningRef.current) {
-      scanTimerRef.current = setTimeout(() => void detectFace(), 250);
+      scanTimerRef.current = setTimeout(() => void detectFace(), 220);
     }
   };
 
@@ -271,9 +279,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
             runningMode: 'VIDEO',
             numFaces: 2,
-            minFaceDetectionConfidence: 0.3,
-            minFacePresenceConfidence: 0.3,
-            minTrackingConfidence: 0.3
+            minFaceDetectionConfidence: 0.5,
+            minFacePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
           }
         );
       }
@@ -282,7 +290,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       if (!video) throw new Error('Tampilan kamera tidak tersedia.');
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
       });
       streamRef.current = stream;
       video.srcObject = stream;
@@ -365,33 +373,27 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
 
             {cameraViewActive && (
               <div className="space-y-7 sm:space-y-3">
-                <h1 className="px-5 text-center text-2xl font-bold leading-tight text-slate-100 sm:hidden">
-                  Posisikan wajahmu dalam lingkaran
+                <h1 className="px-5 text-center text-2xl font-bold leading-tight text-slate-100 sm:text-lg">
+                  Arahkan wajah ke dalam lingkaran
                 </h1>
-                <div className="relative mx-auto aspect-square w-[min(68vw,430px)] rounded-full border border-indigo-500/30 bg-slate-900 p-[2.5%] shadow-lg shadow-indigo-950/40 sm:w-full sm:rounded-xl sm:border-slate-700 sm:bg-black sm:p-0">
+                <div
+                  className={`relative mx-auto aspect-square w-[min(72vw,320px)] overflow-hidden rounded-full bg-slate-900 ring-4 shadow-lg transition-all ${
+                    scanStatus.startsWith('Wajah tertangkap') || scanStatus.startsWith('Diam sebentar')
+                      ? 'ring-emerald-400 shadow-emerald-950/50'
+                      : 'ring-indigo-400/70 shadow-indigo-950/40'
+                  }`}
+                >
                   <video
                     ref={videoRef}
                     autoPlay
                     muted
                     playsInline
                     aria-label="Pratinjau kamera untuk pencocokan wajah"
-                    className={`h-full w-full -scale-x-100 rounded-full object-cover sm:aspect-video sm:rounded-none ${isScanning ? '' : 'invisible'}`}
+                    className={`h-full w-full -scale-x-100 rounded-full object-cover ${isScanning ? '' : 'invisible'}`}
                   />
-                  <svg
-                    viewBox="0 0 200 200"
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-[2.5%] h-[95%] w-[95%] -scale-x-100 sm:hidden"
-                  >
-                    <path
-                      d="M100 8 C61 8 38 38 39 76 C31 86 31 100 42 109 C47 145 69 178 100 191 C131 178 153 145 158 109 C169 100 169 86 161 76 C162 38 139 8 100 8 Z"
-                      fill="none"
-                      stroke={scanStatus.startsWith('Wajah tertangkap') ? '#22c55e' : '#818cf8'}
-                      strokeWidth="3"
-                    />
-                  </svg>
                   {(cameraStarting || submitting) && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <p className="flex items-center gap-2 rounded-full bg-black/65 px-4 py-2 text-sm text-white">
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/40">
+                      <p className="flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm text-white">
                         <Loader2 className="h-4 w-4 animate-spin" />
                         {submitting ? 'Memeriksa kecocokan wajah...' : 'Membuka kamera...'}
                       </p>
@@ -401,7 +403,11 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 {scanStatus && (
                   <p role="status" className="mx-auto flex min-h-24 w-[calc(100%-2rem)] items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900 px-6 py-5 text-base font-semibold leading-snug text-white sm:min-h-0 sm:w-full sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:text-sm sm:font-normal">
                     <ScanFace className="hidden h-5 w-5 shrink-0 text-indigo-300 sm:block" />
-                    <CircleAlert className="h-7 w-7 shrink-0 fill-rose-500 text-slate-900 sm:hidden" />
+                    {scanStatus.startsWith('Wajah tertangkap') || scanStatus.startsWith('Diam sebentar') ? (
+                      <ScanFace className="h-7 w-7 shrink-0 text-emerald-400 sm:hidden" />
+                    ) : (
+                      <CircleAlert className="h-7 w-7 shrink-0 fill-rose-500 text-slate-900 sm:hidden" />
+                    )}
                     <span className="hidden sm:inline">{scanStatus}</span>
                     <span className="sm:hidden">{mobileScanMessage}</span>
                   </p>
