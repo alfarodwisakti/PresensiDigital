@@ -19,11 +19,13 @@ import {
   Flashlight,
   FlashlightOff,
   ZoomIn,
-  ZoomOut
+  ZoomOut,
+  ScanFace
 } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { callAPI, formatTanggal, formatJam, DEFAULT_KELAS } from '../services/api';
 import { Siswa, StatusPresensi, MetodePresensi } from '../types';
+import { PresensiWajahHarian } from './PresensiWajahHarian';
 
 interface SessionLogItem {
   nomorQr: string;
@@ -49,7 +51,7 @@ interface ScanResultPopup {
 export const PresensiView: React.FC = () => {
   const scanSoundUrl = new URL('../../store-scanner-beep-sound-effect.mp3', import.meta.url).href;
 
-  const [activeTab, setActiveTab] = useState<'scan' | 'manual'>('scan');
+  const [activeTab, setActiveTab] = useState<'scan' | 'manual' | 'face'>('face');
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
   const [sessionLogs, setSessionLogs] = useState<SessionLogItem[]>([]);
 
@@ -545,30 +547,110 @@ export const PresensiView: React.FC = () => {
     }
   };
 
+  if (activeTab === 'face') {
+    return (
+      <div className="mx-auto max-w-5xl space-y-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-800">Presensi Kelas {DEFAULT_KELAS}</h1>
+            <p className="mt-0.5 text-xs text-slate-500">Presensi wajah harian atau pencatatan manual siswa</p>
+          </div>
+          <div className="flex self-start rounded-xl bg-slate-200/80 p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('face')}
+              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs sm:text-sm"
+              aria-current="page"
+            >
+              <ScanFace className="h-4 w-4" />
+              Presensi Wajah Harian
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('manual')}
+              className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
+            >
+              <UserCheck className="h-4 w-4" />
+              Input Manual
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-7">
+            <PresensiWajahHarian onAttendance={handleAttendance} />
+            {notif && (
+              <div className={`flex items-start gap-3 rounded-xl border p-4 ${
+                notif.isError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}>
+                {notif.isError
+                  ? <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                  : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />}
+                <div>
+                  <p className="text-sm font-semibold">{notif.message}</p>
+                  <p className="mt-0.5 text-[11px] opacity-75">Waktu: {notif.time}</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs lg:col-span-5">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/50 p-4">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-blue-600" />
+                <h2 className="text-sm font-bold text-slate-800">Riwayat Sesi Ini</h2>
+              </div>
+              <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                {sessionLogs.length} Terabsen
+              </span>
+            </div>
+            <div className="max-h-[460px] flex-1 divide-y divide-slate-100 overflow-y-auto p-3">
+              {sessionLogs.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-400">
+                  <Clock className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                  Belum ada presensi yang dilakukan pada sesi ini.
+                </div>
+              ) : sessionLogs.map((log, index) => (
+                <div key={`${log.nomorQr}-${index}`} className="flex items-center justify-between gap-2 py-2.5">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800 sm:text-sm">{log.nama}</div>
+                    <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
+                      <span>{log.nomorQr}</span><span>•</span><span>{log.metode}</span>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    {getStatusBadge(log.status)}
+                    <div className="mt-1 font-mono text-[10px] text-slate-400">{log.jam}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Presensi Kelas {DEFAULT_KELAS}</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Scan kode barcode/QR atau input manual kehadiran siswa</p>
+          <p className="text-xs text-slate-500 mt-0.5">Presensi wajah harian atau pencatatan manual siswa</p>
         </div>
 
         {/* Tab switch */}
         <div className="flex bg-slate-200/80 p-1 rounded-xl shrink-0 self-start">
           <button
-            id="tabScanBtn"
+            id="tabFaceBtn"
             onClick={() => {
-              setActiveTab('scan');
+              setActiveTab('face');
             }}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${
-              activeTab === 'scan'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
           >
-            <Camera className="w-4 h-4" />
-            <span>Scan Barcode/QR</span>
+            <ScanFace className="w-4 h-4" />
+            <span>Presensi Wajah Harian</span>
           </button>
           <button
             id="tabManualBtn"

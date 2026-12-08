@@ -10,9 +10,7 @@ import {
   Menu,
   X,
   BellRing,
-  ClipboardCheck,
   BookOpen,
-  Link2
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { isTeacherRole } from '../services/api';
@@ -38,9 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const navItems = [
     { id: 'dashboard' as NavTab, label: 'Dashboard', icon: LayoutDashboard, desc: 'Ringkasan harian' },
-    { id: 'presensi' as NavTab, label: 'Presensi', icon: QrCode, desc: 'Scan QR & manual' },
-    { id: 'presensi-daring' as NavTab, label: 'Presensi Daring', icon: Link2, desc: 'Tautan sesi kelas' },
-    { id: 'presensi-mapel' as NavTab, label: 'Presensi Mapel', icon: ClipboardCheck, desc: 'Observasi guru per mapel' },
+    { id: 'presensi' as NavTab, label: 'Presensi', icon: QrCode, desc: 'Harian, daring & mapel' },
     { id: 'rekap' as NavTab, label: 'Rekap & Laporan', icon: BarChart3, desc: 'Grafik & export Excel' },
     { id: 'rules' as NavTab, label: 'Aturan Kehadiran', icon: BookOpen, desc: 'Panduan pencatatan presensi' },
     { id: 'siswa' as NavTab, label: 'Data Siswa', icon: Users, desc: 'Kelola & cetak kartu' },
@@ -49,10 +45,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const isTeacher = isTeacherRole(user?.role);
+  const isPresensiTab = currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel';
   const visibleNavItems = user?.role === 'Pengunjung'
     ? navItems.filter(item => item.id === 'dashboard' || item.id === 'rekap' || item.id === 'rules')
     : isTeacher
-      ? navItems.filter(item => item.id === 'dashboard' || item.id === 'presensi-mapel' || item.id === 'rules')
+      ? navItems.filter(item => item.id === 'dashboard' || item.id === 'presensi' || item.id === 'rules')
       : navItems;
   const displayedNavItems = isTeacher
     ? visibleNavItems.map(item => item.id === 'dashboard'
@@ -129,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="relative z-10 flex-1 px-3 py-3 space-y-2 overflow-y-auto">
           {displayedNavItems.map((item) => {
             const Icon = item.icon;
-            const isActive = currentTab === item.id;
+            const isActive = item.id === 'presensi' ? isPresensiTab : currentTab === item.id;
             return (
               <button
                 key={item.id}

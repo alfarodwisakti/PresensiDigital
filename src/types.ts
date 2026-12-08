@@ -9,7 +9,7 @@ export interface Siswa {
 }
 
 export type StatusPresensi = 'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa';
-export type MetodePresensi = 'Scan' | 'Manual' | 'Daring' | 'Otomatis' | 'Observasi' | 'Barcode';
+export type MetodePresensi = 'Scan' | 'Manual' | 'Wajah' | 'Daring' | 'Otomatis' | 'Observasi' | 'Barcode';
 
 export interface PresensiRecord {
   id: string;
@@ -89,6 +89,7 @@ export interface ApiResponse<T = any> {
     active: boolean;
   };
   nama?: string;
+  nomorQr?: string;
   status?: StatusPresensi;
   username?: string;
   role?: string;

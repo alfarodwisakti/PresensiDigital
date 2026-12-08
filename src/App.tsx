@@ -7,15 +7,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
 import { GuruDashboardView } from './components/GuruDashboardView';
-import { PresensiView } from './components/PresensiView';
-import { PresensiMapelView } from './components/PresensiMapelView';
+import { PresensiMenuView } from './components/PresensiMenuView';
 import { RekapView } from './components/RekapView';
 import { SiswaView } from './components/SiswaView';
 import { RandomCallView } from './components/RandomCallView';
 import { SettingsView } from './components/SettingsView';
 import { RulesView } from './components/RulesView';
 import { LoginView } from './components/LoginView';
-import { PresensiDaringView } from './components/PresensiDaringView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
 import { DevClockPanel } from './components/DevClockPanel';
 import { getSession, clearSession, saveSession, isTeacherRole } from './services/api';
@@ -283,17 +281,15 @@ export default function App() {
               {currentTab === 'dashboard' && (isTeacher
                 ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
                 : <DashboardView onNavigate={handleSelectTab} userRole={user?.role} />)}
-              {currentTab === 'presensi' && (
+              {(currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel') && (
                 <PresensiErrorBoundary>
-                  <PresensiView />
+                  <PresensiMenuView
+                    activeTab={currentTab}
+                    onSelectTab={handleSelectTab}
+                    guruNama={user?.nama || user?.username || 'Guru'}
+                    userRole={user?.role || ''}
+                  />
                 </PresensiErrorBoundary>
-              )}
-              {currentTab === 'presensi-daring' && <PresensiDaringView />}
-              {currentTab === 'presensi-mapel' && (
-                <PresensiMapelView
-                  guruNama={user?.nama || user?.username || 'Guru'}
-                  userRole={user?.role || ''}
-                />
               )}
               {currentTab === 'rekap' && <RekapView userRole={user?.role} />}
               {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}

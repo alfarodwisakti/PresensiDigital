@@ -17,7 +17,7 @@ interface AttendanceRow {
   nama: string;
   kelas: string;
   status: 'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa';
-  metode: 'Scan' | 'Manual' | 'Daring' | 'Otomatis';
+  metode: 'Scan' | 'Manual' | 'Wajah' | 'Daring' | 'Otomatis';
   keterangan: string;
 }
 

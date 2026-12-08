@@ -480,21 +480,16 @@ function getFaceDescriptorDistance(left, right) {
   return Math.sqrt(squaredDistance);
 }
 
-function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor) {
-  const onlineSession = getOnlineAttendanceSession(sessionToken);
-  if (!onlineSession) {
-    return { success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." };
-  }
-
+function verifyFaceAttendanceCandidate(kelas, faceDescriptor) {
   const submittedDescriptor = parseFaceDescriptor(faceDescriptor);
   if (!submittedDescriptor) {
     return { success: false, message: "Vektor wajah dari kamera tidak valid. Muat ulang halaman dan coba lagi." };
   }
 
-  const sessionStudents = getDaftarSiswa(onlineSession.kelas, true);
+  const sessionStudents = getDaftarSiswa(kelas, true);
   const enrolledStudents = sessionStudents.filter((student) => student.faceDescriptor);
   if (enrolledStudents.length === 0) {
-    return { success: false, message: "Belum ada data wajah siswa yang direkam di kelas sesi ini. Hubungi guru." };
+    return { success: false, message: "Belum ada data wajah siswa yang direkam di kelas ini. Hubungi guru." };
   }
 
   const threshold = getFaceMatchThreshold();
@@ -533,6 +528,14 @@ function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor) {
     siswa: bestMatch.siswa,
     distance: Number(bestMatch.distance.toFixed(4))
   };
+}
+
+function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor) {
+  const onlineSession = getOnlineAttendanceSession(sessionToken);
+  if (!onlineSession) {
+    return { success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." };
+  }
+  return verifyFaceAttendanceCandidate(onlineSession.kelas, faceDescriptor);
 }
 
 function ensureFaceDescriptorColumn(sheet, headerIndex, headers) {
@@ -1519,6 +1522,21 @@ function doPost(e) {
         return outputJson({ success: true, nama: student.nama, status: "Hadir", message: student.nama + " berhasil dicatat hadir dengan barcode." });
       }
 
+      case "verifikasiPresensiWajahHarian": {
+        const verification = verifyFaceAttendanceCandidate(
+          asText(body.kelas || DEFAULT_KELAS),
+          body.faceDescriptor
+        );
+        if (!verification.success) return outputJson(verification);
+
+        return outputJson({
+          success: true,
+          nomorQr: verification.siswa.nomorQr,
+          nama: verification.siswa.nama,
+          message: "Wajah cocok dengan data siswa yang terdaftar."
+        });
+      }
+
       case "verifikasiPresensiDaring": {
         const verification = verifyOnlineAttendanceCandidate(
           body.sessionToken,
@@ -1635,7 +1653,10 @@ function doPost(e) {
         const jam = attendanceTime.jam;
         const requestedStatus = asText(body.status || "Hadir");
         const status = resolveAttendanceStatus(requestedStatus, jam);
-        const metode = asText(body.metode) === "Manual" ? "Manual" : "Scan";
+        const requestedMethod = asText(body.metode);
+        const metode = requestedMethod === "Manual" || requestedMethod === "Wajah"
+          ? requestedMethod
+          : "Scan";
 
         if (isSchoolDay(new Date()) && isAfterAlpaCutoff(jam)) createAutomaticAlpaRecords(tanggal);
 
