@@ -279,26 +279,28 @@ export default function App() {
               </div>
             </div>
 
-            {currentTab === 'dashboard' && (isTeacher
-              ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
-              : <DashboardView onNavigate={handleSelectTab} userRole={user?.role} />)}
-            {currentTab === 'presensi' && (
-              <PresensiErrorBoundary>
-                <PresensiView />
-              </PresensiErrorBoundary>
-            )}
-            {currentTab === 'presensi-daring' && <PresensiDaringView />}
-            {currentTab === 'presensi-mapel' && (
-              <PresensiMapelView
-                guruNama={user?.nama || user?.username || 'Guru'}
-                userRole={user?.role || ''}
-              />
-            )}
-            {currentTab === 'rekap' && <RekapView userRole={user?.role} />}
-            {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
-            {currentTab === 'siswa' && <SiswaView />}
-            {currentTab === 'random-call' && <RandomCallView />}
-            {currentTab === 'settings' && <SettingsView />}
+            <div key={currentTab} className="page-enter">
+              {currentTab === 'dashboard' && (isTeacher
+                ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
+                : <DashboardView onNavigate={handleSelectTab} userRole={user?.role} />)}
+              {currentTab === 'presensi' && (
+                <PresensiErrorBoundary>
+                  <PresensiView />
+                </PresensiErrorBoundary>
+              )}
+              {currentTab === 'presensi-daring' && <PresensiDaringView />}
+              {currentTab === 'presensi-mapel' && (
+                <PresensiMapelView
+                  guruNama={user?.nama || user?.username || 'Guru'}
+                  userRole={user?.role || ''}
+                />
+              )}
+              {currentTab === 'rekap' && <RekapView userRole={user?.role} />}
+              {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
+              {currentTab === 'siswa' && <SiswaView />}
+              {currentTab === 'random-call' && <RandomCallView />}
+              {currentTab === 'settings' && <SettingsView />}
+            </div>
           </div>
         </main>
       </div>
