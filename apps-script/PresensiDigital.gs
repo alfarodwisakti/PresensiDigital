@@ -88,6 +88,10 @@ function asText(value) {
   return value == null ? "" : String(value).trim();
 }
 
+function normalizeClassKey(value) {
+  return asText(value).toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
 function normalizeDate(value) {
   if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, Session.getScriptTimeZone() || "GMT+7", "yyyy-MM-dd");
@@ -359,7 +363,7 @@ function getOpenTeacherSchedule(userSession, requestedTeacher, requestedSubject,
   return schedules.find((schedule) => {
     if (teacherNames.indexOf(schedule.guru.toLowerCase()) < 0) return false;
     if (asText(requestedSubject).toLowerCase() !== schedule.mapel.toLowerCase()) return false;
-    if (asText(requestedClass).toLowerCase() !== schedule.kelas.toLowerCase()) return false;
+    if (normalizeClassKey(requestedClass) !== normalizeClassKey(schedule.kelas)) return false;
     if (normalizeScheduleDay(schedule.hari) !== weekday) return false;
     const startMinutes = parseScheduleMinutes(schedule.jamMulai);
     const endMinutes = parseScheduleMinutes(schedule.jamSelesai);
@@ -416,8 +420,8 @@ function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
   });
 
   if (!kelasFilter) return rows;
-  const normalizedClassFilter = kelasFilter.trim().toUpperCase();
-  return rows.filter((item) => item.kelas.trim().toUpperCase() === normalizedClassFilter);
+  const normalizedClassFilter = normalizeClassKey(kelasFilter);
+  return rows.filter((item) => normalizeClassKey(item.kelas) === normalizedClassFilter);
 }
 
 function parseFaceDescriptor(value) {

@@ -1,7 +1,7 @@
 import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat, TeachingSchedule } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbyD0ZvXVlYdAP2XrRJmyODanJRuqIJCgzn_GPXIt9mMIptLch45Ru0OHX_MdvF_OZ-PKA/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbyidped8WjQnDuDv4qm4BML-yp55x6B6vlDZ6b3NEUz8_RJM0BvLV-YD1-VMa8mKYSSfg/exec";
 
 export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
