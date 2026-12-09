@@ -55,6 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onBrandTrigger
 }) => {
   const activeTabButtonRef = useRef<HTMLButtonElement | null>(null);
+  const mobileDialogRef = useRef<HTMLElement | null>(null);
 
   const navItems: NavDefinition[] = [
     {
@@ -148,10 +149,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   }, [currentTab]);
 
+  // R-32 Modal focus trap & Escape handler for Mobile Navigation Sheet
   useEffect(() => {
     if (!mobileOpen) return;
+    const dialog = mobileDialogRef.current;
+    const focusable = dialog?.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    );
+    const first = focusable?.[0];
+    const last = focusable?.[focusable.length - 1];
+    first?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileOpen(false);
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        return;
+      }
+      if (event.key === 'Tab' && first && last) {
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -171,44 +193,60 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Top Floating Command Deck (Desktop & Mobile Slim Header) */}
+      {/* Top Floating Liquid Glass Command Deck (R-10 Element #1) */}
       <header className="sticky top-0 z-40 w-full px-3 pt-2.5 sm:px-5 sm:pt-3.5 lg:px-6">
-        <div className="mx-auto max-w-7xl rounded-[22px] border border-white/[0.09] bg-slate-950/80 px-3.5 py-2.5 shadow-[0_20px_50px_-15px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl sm:px-4">
+        <div className="liquid-glass mx-auto max-w-7xl rounded-[22px] px-3.5 py-2 sm:px-4">
           <div className="flex items-center justify-between gap-3">
-            {/* Brand Identity Capsule */}
-            <div
-              onClick={onBrandTrigger}
-              className={`flex shrink-0 items-center gap-3 ${
-                onBrandTrigger ? 'cursor-pointer select-none' : ''
-              }`}
-            >
-              <div className="relative flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-tr from-cyan-400/25 via-sky-500/20 to-indigo-500/25 text-cyan-200 shadow-[0_0_24px_rgba(34,211,238,0.18)]">
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-2xl ring-1 ring-inset ring-cyan-300/30"
-                />
-                <GraduationCap aria-hidden="true" className="h-5 w-5 text-cyan-300" />
-              </div>
-              <div className="leading-tight">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-extrabold tracking-tight text-white sm:text-base">
-                    Presensi 8.G
+            {/* Brand Identity */}
+            {onBrandTrigger ? (
+              <button
+                type="button"
+                onClick={onBrandTrigger}
+                className="flex min-h-[44px] shrink-0 items-center gap-3 rounded-xl px-1 text-left select-none"
+                aria-label="Identitas Presensi 8.G SMPN 18 Padang"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-700 text-white shadow-xs">
+                  <GraduationCap aria-hidden="true" className="h-5 w-5" />
+                </span>
+                <span className="leading-tight">
+                  <span className="flex items-center gap-2">
+                    <span className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">
+                      Presensi 8.G
+                    </span>
+                    <span className="inline-flex items-center rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-sky-800">
+                      SMPN 18
+                    </span>
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300 ring-1 ring-inset ring-emerald-400/25">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    SMPN 18
+                  <span className="block text-[11px] font-medium text-slate-600">
+                    Kelas Digital &amp; Biometrik 3D
                   </span>
+                </span>
+              </button>
+            ) : (
+              <div className="flex min-h-[44px] shrink-0 items-center gap-3 px-1">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-700 text-white shadow-xs">
+                  <GraduationCap aria-hidden="true" className="h-5 w-5" />
                 </div>
-                <p className="text-[11px] font-medium text-slate-400">
-                  Digital Class &amp; 3D Biometric System
-                </p>
+                <div className="leading-tight">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">
+                      Presensi 8.G
+                    </span>
+                    <span className="inline-flex items-center rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-sky-800">
+                      SMPN 18
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-slate-600">
+                    Kelas Digital &amp; Biometrik 3D
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Desktop Horizontal Sculpted Tab Track */}
             <nav
               aria-label="Navigasi utama"
-              className="tab-scroller hidden lg:flex items-center gap-1 rounded-2xl bg-slate-900/75 p-1 ring-1 ring-inset ring-white/[0.06]"
+              className="tab-scroller hidden lg:flex items-center gap-1 rounded-2xl border border-slate-200/80 bg-white/70 p-1"
             >
               {displayedNavItems.map((item) => {
                 const Icon = item.icon;
@@ -221,25 +259,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     type="button"
                     onClick={() => onSelectTab(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`group relative flex flex-none items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all duration-200 xl:px-4 xl:text-[13px] ${
+                    className={`group relative flex min-h-[40px] flex-none items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors duration-150 xl:px-4 xl:text-[13px] ${
                       isActive
-                        ? 'bg-gradient-to-b from-cyan-400/18 to-blue-500/10 text-white shadow-[0_8px_20px_-6px_rgba(34,211,238,0.28)] ring-1 ring-inset ring-cyan-300/30'
-                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
+                        ? 'bg-sky-100/95 font-bold text-sky-900 ring-1 ring-inset ring-sky-300'
+                        : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 active:bg-slate-200/70'
                     }`}
                   >
                     <Icon
                       aria-hidden="true"
-                      className={`h-4 w-4 shrink-0 transition-transform duration-200 ${
+                      className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
                         isActive
-                          ? 'scale-105 text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.5)]'
-                          : 'text-slate-400 group-hover:-translate-y-0.5 group-hover:text-cyan-200'
+                          ? 'text-sky-700'
+                          : 'text-slate-600 group-hover:text-sky-700'
                       }`}
                     />
                     <span className="whitespace-nowrap">{item.label}</span>
                     {isActive && (
                       <span
                         aria-hidden="true"
-                        className="absolute inset-x-3.5 bottom-0 border-b-2 border-cyan-300"
+                        className="absolute inset-x-3.5 bottom-0 border-b-2 border-sky-700"
                       />
                     )}
                   </button>
@@ -250,13 +288,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {/* Right User Identity & Quick Actions */}
             <div className="flex shrink-0 items-center gap-2">
               {user && (
-                <div className="hidden sm:flex items-center gap-2.5 rounded-full bg-white/[0.04] py-1 pl-1.5 pr-3 ring-1 ring-inset ring-white/[0.08]">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400/30 to-indigo-500/30 text-xs font-extrabold text-cyan-100 ring-1 ring-cyan-300/30">
+                <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-slate-200/90 bg-white/80 py-1 pl-1.5 pr-3">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-700 text-xs font-extrabold text-white">
                     {user.nama ? user.nama.charAt(0).toUpperCase() : 'U'}
                   </div>
-                  <div className="max-w-[120px] leading-none">
-                    <div className="truncate text-xs font-bold text-slate-100">{user.nama}</div>
-                    <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300/90">
+                  <div className="max-w-[124px] leading-none">
+                    <div className="truncate text-xs font-bold text-slate-900">{user.nama}</div>
+                    <div className="mt-0.5 text-[10px] font-semibold text-sky-800">
                       {user.role || 'Admin'}
                     </div>
                   </div>
@@ -269,9 +307,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={onLogout}
                 title="Keluar dari sesi"
                 aria-label="Keluar dari akun"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-300 ring-1 ring-inset ring-rose-400/20 transition hover:bg-rose-500/20 hover:text-rose-100"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800 transition hover:bg-rose-100 active:bg-rose-200"
               >
-                <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
+                <LogOut aria-hidden="true" className="h-4 w-4" />
                 <span className="hidden xl:inline">Keluar</span>
               </button>
             </div>
@@ -279,12 +317,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </header>
 
-      {/* Mobile Floating Bottom Glass Dock */}
+      {/* Mobile Floating Bottom Liquid Glass Dock (R-10 Element #1 on Mobile) */}
       <nav
         aria-label="Navigasi cepat seluler"
         className="mobile-dock-safe fixed inset-x-3 bottom-2 z-40 lg:hidden"
       >
-        <div className="mx-auto flex max-w-md items-center justify-around gap-1 rounded-2xl border border-white/[0.11] bg-slate-950/88 px-2 py-1.5 shadow-[0_20px_50px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+        <div className="liquid-glass mx-auto flex max-w-md items-center justify-around gap-1.5 rounded-[22px] px-2 py-1.5">
           {primaryMobileTabs.map((item) => {
             const Icon = item.icon;
             const isActive = isItemActive(item.id);
@@ -297,25 +335,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   setMobileOpen(false);
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold transition-all ${
+                className={`group relative flex min-h-[46px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] transition-colors ${
                   isActive
-                    ? 'bg-cyan-400/14 text-cyan-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-sky-100/95 font-bold text-sky-900 ring-1 ring-inset ring-sky-300'
+                    : 'font-semibold text-slate-600 hover:bg-white/70 hover:text-slate-900 active:bg-slate-200/60'
                 }`}
               >
                 <Icon
                   aria-hidden="true"
-                  className={`h-[18px] w-[18px] transition-transform duration-200 ${
-                    isActive
-                      ? 'scale-110 text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.6)]'
-                      : 'text-slate-400 group-active:scale-95'
+                  className={`h-[18px] w-[18px] ${
+                    isActive ? 'text-sky-700' : 'text-slate-600'
                   }`}
                 />
                 <span className="max-w-full truncate leading-none">{item.shortLabel}</span>
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-4 top-0 border-t-2 border-cyan-300"
+                    className="absolute inset-x-3.5 top-0 border-t-2 border-sky-700"
                   />
                 )}
               </button>
@@ -329,19 +365,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => setMobileOpen(!mobileOpen)}
               aria-expanded={mobileOpen}
               aria-label="Menu navigasi lainnya"
-              className={`relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold transition-all ${
+              className={`relative flex min-h-[46px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] transition-colors ${
                 mobileOpen || activeSecondaryMobile
-                  ? 'bg-indigo-400/16 text-indigo-200'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-sky-100/95 font-bold text-sky-900 ring-1 ring-inset ring-sky-300'
+                  : 'font-semibold text-slate-600 hover:bg-white/70 hover:text-slate-900 active:bg-slate-200/60'
               }`}
             >
               {mobileOpen ? (
-                <X aria-hidden="true" className="h-[18px] w-[18px] text-indigo-300" />
+                <X aria-hidden="true" className="h-[18px] w-[18px] text-sky-700" />
               ) : (
                 <Compass
                   aria-hidden="true"
                   className={`h-[18px] w-[18px] ${
-                    activeSecondaryMobile ? 'text-indigo-300' : 'text-slate-400'
+                    activeSecondaryMobile ? 'text-sky-700' : 'text-slate-600'
                   }`}
                 />
               )}
@@ -349,7 +385,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {activeSecondaryMobile && !mobileOpen && (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-x-4 top-0 border-t-2 border-indigo-300"
+                  className="absolute inset-x-3.5 top-0 border-t-2 border-sky-700"
                 />
               )}
             </button>
@@ -357,37 +393,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </nav>
 
-      {/* Mobile Full Navigation Sheet */}
+      {/* Mobile Full Navigation Sheet (Solid Crisp White Dialog per R-10) */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end lg:hidden">
           <div
-            className="absolute inset-0 bg-slate-950/75 backdrop-blur-sm"
+            aria-hidden="true"
+            className="absolute inset-0 bg-slate-900/40"
             onClick={() => setMobileOpen(false)}
           />
           <section
+            ref={mobileDialogRef}
             role="dialog"
             aria-modal="true"
-            aria-label="Menu navigasi lengkap"
-            className="mobile-dock-safe relative z-10 mx-3 mb-3 rounded-3xl border border-white/[0.12] bg-slate-900/95 p-5 shadow-2xl backdrop-blur-2xl"
+            aria-labelledby="mobile-nav-sheet-title"
+            className="mobile-dock-safe relative z-10 mx-3 mb-3 rounded-[22px] border border-slate-200 bg-white p-5 shadow-xl"
           >
             <div className="mb-4 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-cyan-300">
-                  Pusat Navigasi
-                </p>
-                <h2 className="text-base font-extrabold text-white">Pilih Modul Kelas 8.G</h2>
-              </div>
+              <h2 id="mobile-nav-sheet-title" className="text-base font-extrabold text-slate-900">
+                Pilih Modul Kelas 8.G
+              </h2>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                aria-label="Tutup menu"
-                className="rounded-full bg-white/[0.06] p-2 text-slate-300 hover:bg-white/[0.12]"
+                aria-label="Tutup menu navigasi"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 active:bg-slate-200"
               >
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {displayedNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = isItemActive(item.id);
@@ -400,24 +435,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       setMobileOpen(false);
                     }}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`group flex items-start gap-3 rounded-2xl p-3 text-left transition ${
+                    className={`group flex min-h-[56px] items-center gap-3 rounded-xl p-3 text-left transition ${
                       isActive
-                        ? 'bg-cyan-400/15 text-white ring-1 ring-cyan-300/35'
-                        : 'bg-white/[0.03] text-slate-300 ring-1 ring-white/[0.06] hover:bg-white/[0.07]'
+                        ? 'border-2 border-sky-700 bg-sky-50 text-slate-900'
+                        : 'border border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100 active:bg-slate-200/70'
                     }`}
                   >
                     <span
-                      className={`icon-halo mt-0.5 h-9 w-9 shrink-0 rounded-full ${
+                      className={`icon-halo h-9 w-9 shrink-0 ${
                         isActive
-                          ? 'bg-cyan-400/20 text-cyan-200'
-                          : 'bg-white/[0.06] text-slate-300'
+                          ? 'bg-sky-700 text-white'
+                          : 'bg-white text-slate-700 ring-1 ring-slate-200'
                       }`}
                     >
                       <Icon aria-hidden="true" className="h-4 w-4" />
                     </span>
                     <div className="min-w-0">
-                      <div className="truncate text-xs font-bold">{item.label}</div>
-                      <div className="mt-0.5 line-clamp-1 text-[10px] text-slate-400">
+                      <div className="truncate text-xs font-bold text-slate-900">{item.label}</div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-600">
                         {item.desc}
                       </div>
                     </div>

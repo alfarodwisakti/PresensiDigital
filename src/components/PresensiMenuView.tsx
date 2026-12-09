@@ -57,7 +57,7 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
       {!isTeacher && (
         <nav
           aria-label="Mode pencatatan presensi"
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
           {sections.map((item) => {
             const Icon = item.icon;
@@ -68,26 +68,28 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 aria-current={selected ? 'page' : undefined}
-                className={`group relative flex items-center gap-3.5 overflow-hidden rounded-2xl px-4 py-3.5 text-left transition-all duration-200 ${
+                className={`group relative flex min-h-[68px] items-center gap-3.5 overflow-hidden rounded-[20px] px-4 py-3.5 text-left transition ${
                   selected
-                    ? 'bg-gradient-to-br from-cyan-500/18 via-sky-500/10 to-indigo-500/14 text-white shadow-[0_14px_34px_-10px_rgba(34,211,238,0.28)] ring-1 ring-inset ring-cyan-300/35'
-                    : 'surface-card text-slate-300 hover:bg-slate-900/95 hover:text-white'
+                    ? 'border-2 border-sky-700 bg-sky-50/90 text-slate-900 shadow-2xs'
+                    : 'surface-card text-slate-700 hover:border-slate-300 hover:bg-slate-50 active:bg-slate-100'
                 }`}
               >
                 <span
-                  className={`icon-halo flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                  className={`icon-halo flex h-10 w-10 shrink-0 items-center justify-center ${
                     selected
-                      ? 'bg-cyan-400/20 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.28)]'
-                      : 'bg-white/[0.05] text-slate-400 group-hover:text-cyan-300'
+                      ? 'bg-sky-700 text-white'
+                      : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 group-hover:text-sky-700'
                   }`}
                 >
                   <Icon aria-hidden="true" className="h-5 w-5" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-bold tracking-tight">{item.label}</div>
+                  <div className="truncate text-sm font-extrabold tracking-tight text-slate-900">
+                    {item.label}
+                  </div>
                   <div
                     className={`mt-0.5 truncate text-xs ${
-                      selected ? 'text-cyan-100/80' : 'text-slate-400'
+                      selected ? 'font-medium text-sky-900' : 'text-slate-600'
                     }`}
                   >
                     {item.sub}
@@ -96,7 +98,7 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
                 {selected && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-5 bottom-0 border-b-2 border-cyan-300"
+                    className="absolute inset-x-5 bottom-0 border-b-2 border-sky-700"
                   />
                 )}
               </button>

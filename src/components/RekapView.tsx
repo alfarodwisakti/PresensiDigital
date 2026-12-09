@@ -7,6 +7,7 @@ import {
   Clock,
   Download,
   HelpCircle,
+  Loader2,
   Search,
   WifiOff,
   XCircle
@@ -185,7 +186,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
         }
 
         if (dates.length === 0) {
-          alert('Rentang tanggal ini tidak memuat hari sekolah (Senin-Jumat).');
+          alert('Rentang tanggal ini tidak memuat hari sekolah (Senin sampai Jumat).');
           return;
         }
 
@@ -197,7 +198,9 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
           weeks.set(key, [...(weeks.get(key) || []), date]);
         });
 
-        const selectedStudents = new Set(reportRows.map((student) => student.nomorQr.toLowerCase()));
+        const selectedStudents = new Set(
+          reportRows.map((student) => student.nomorQr.toLowerCase())
+        );
         const pdfWeeks: WeeklyPdfPage[] = [];
         for (const weekDates of weeks.values()) {
           const firstDate = toDateKey(weekDates[0]);
@@ -260,20 +263,20 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
   const getStatusPill = (persen: number) => {
     if (persen < 75) {
       return (
-        <span className="inline-flex items-center rounded-full bg-rose-400/15 px-2.5 py-0.5 text-[11px] font-bold text-rose-300 ring-1 ring-inset ring-rose-400/30">
+        <span className="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-bold text-rose-800">
           Perlu Perhatian
         </span>
       );
     }
     if (persen < 90) {
       return (
-        <span className="inline-flex items-center rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 ring-1 ring-inset ring-amber-400/30">
+        <span className="inline-flex items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800">
           Cukup Baik
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+      <span className="inline-flex items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
         Sangat Baik
       </span>
     );
@@ -284,29 +287,35 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       {syncError && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-2xl border border-rose-400/30 bg-rose-500/12 p-4 text-sm text-rose-100"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-950"
         >
-          <WifiOff aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
-          <div>
-            <p className="font-bold">Tidak terhubung ke server pusat</p>
-            <p className="mt-0.5 text-xs text-rose-200/85">
-              {syncError} Rekap yang tampil mungkin belum sinkron dengan perangkat lain.
-            </p>
+          <div className="flex items-start gap-3">
+            <WifiOff aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" />
+            <div>
+              <p className="font-bold">Tidak terhubung ke server pusat</p>
+              <p className="mt-0.5 text-xs text-rose-800">
+                {syncError} Rekap yang tampil mungkin belum tersinkron dengan perangkat lain.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => void loadRekap()}
+            className="min-h-[38px] rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+          >
+            Coba Lagi
+          </button>
         </div>
       )}
 
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">
-            Analitik &amp; Dokumen Resmi
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">
+          <h1 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">
             {isVisitor ? 'Rekap Kehadiran Publik' : `Rekap Presensi Kelas ${DEFAULT_KELAS}`}
           </h1>
-          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Periode {tglMulai} sampai {tglSelesai}
+          <p className="mt-1 text-xs text-slate-600 sm:text-sm">
+            Periode laporan {tglMulai} sampai {tglSelesai}
           </p>
         </div>
 
@@ -315,7 +324,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
           type="button"
           onClick={() => void exportToPdf()}
           disabled={loading || exportingPdf}
-          className="inline-flex items-center gap-2 self-start rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_10px_26px_rgba(52,211,153,0.25)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto sm:text-sm"
+          className="inline-flex min-h-[44px] items-center gap-2 self-start rounded-xl bg-emerald-700 px-5 py-2.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 sm:self-auto sm:text-sm"
         >
           <Download aria-hidden="true" className="h-4 w-4" />
           <span>{exportingPdf ? 'Menyiapkan PDF...' : 'Unduh Rekap PDF'}</span>
@@ -323,10 +332,10 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
       </div>
 
       {/* Filter Card */}
-      <div className="surface-card space-y-4 rounded-3xl p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-200">
-            <Calendar aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+      <div className="surface-card space-y-4 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <Calendar aria-hidden="true" className="h-4 w-4 text-sky-700" />
             <span>Rentang Periode Laporan</span>
           </div>
 
@@ -342,7 +351,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
                 key={key}
                 type="button"
                 onClick={() => setPreset(key)}
-                className="rounded-xl bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition hover:bg-cyan-400/15 hover:text-cyan-200"
+                className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-sky-600 hover:bg-sky-50 hover:text-sky-900"
               >
                 {label}
               </button>
@@ -352,7 +361,10 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
 
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-12">
           <div className="sm:col-span-4">
-            <label htmlFor="inputTglMulai" className="mb-1.5 block text-xs font-bold text-slate-300">
+            <label
+              htmlFor="inputTglMulai"
+              className="mb-1.5 block text-xs font-bold text-slate-800"
+            >
               Dari Tanggal
             </label>
             <input
@@ -360,14 +372,14 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
               type="date"
               value={tglMulai}
               onChange={(e) => setTglMulai(e.target.value)}
-              className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 text-sm font-medium text-white scheme-dark outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+              className="control-input min-h-[44px] w-full px-3.5 py-2.5 text-sm font-medium"
             />
           </div>
 
           <div className="sm:col-span-4">
             <label
               htmlFor="inputTglSelesai"
-              className="mb-1.5 block text-xs font-bold text-slate-300"
+              className="mb-1.5 block text-xs font-bold text-slate-800"
             >
               Sampai Tanggal
             </label>
@@ -376,7 +388,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
               type="date"
               value={tglSelesai}
               onChange={(e) => setTglSelesai(e.target.value)}
-              className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 text-sm font-medium text-white scheme-dark outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+              className="control-input min-h-[44px] w-full px-3.5 py-2.5 text-sm font-medium"
             />
           </div>
 
@@ -386,7 +398,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
               type="button"
               onClick={() => void loadRekap()}
               disabled={loading}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_8px_22px_rgba(34,211,238,0.25)] transition hover:brightness-110 disabled:opacity-50"
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white shadow-2xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-50"
             >
               <BarChart3 aria-hidden="true" className="h-4 w-4" />
               <span>{loading ? 'Memuat Data...' : 'Tampilkan Rekap'}</span>
@@ -395,156 +407,167 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
         </div>
       </div>
 
-      {/* Summary Statistics */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-        <div className="surface-card rounded-3xl p-5">
+      {/* Summary Statistics (Featured Total Hadir + 3 Breakdown Tiles) */}
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-12">
+        <div className="surface-card col-span-2 p-5 sm:col-span-5">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-              Hadir
-            </span>
-            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-300" />
+            <span className="text-xs font-bold text-emerald-800">Total Kehadiran</span>
+            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-700" />
           </div>
-          <div className="tabular-nums text-3xl font-black text-white">{data.totalHadir}</div>
-          <div className="mt-1 text-[11px] text-slate-400">Kehadiran tercatat</div>
+          <div className="flex items-baseline gap-2.5">
+            <span className="tabular-nums text-3xl font-extrabold text-slate-900 sm:text-4xl">
+              {data.totalHadir}
+            </span>
+            <span className="tabular-nums rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-800">
+              {persenHadirOverall}% rata-rata
+            </span>
+          </div>
+          <div className="mt-1 text-xs text-slate-600">Akumulasi Hadir &amp; Terlambat</div>
         </div>
 
-        <div className="surface-card rounded-3xl p-5">
+        <div className="surface-card p-5 sm:col-span-2">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-              Izin
-            </span>
-            <Clock aria-hidden="true" className="h-4 w-4 text-sky-300" />
+            <span className="text-xs font-bold text-sky-800">Izin</span>
+            <Clock aria-hidden="true" className="h-4 w-4 text-sky-700" />
           </div>
-          <div className="tabular-nums text-3xl font-black text-white">{data.totalIzin}</div>
-          <div className="mt-1 text-[11px] text-slate-400">Izin terkonfirmasi</div>
+          <div className="tabular-nums text-2xl font-extrabold text-slate-900 sm:text-3xl">
+            {data.totalIzin}
+          </div>
+          <div className="mt-1 text-xs text-slate-600">Terkonfirmasi</div>
         </div>
 
-        <div className="surface-card rounded-3xl p-5">
+        <div className="surface-card p-5 sm:col-span-2">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-violet-300">
-              Sakit
-            </span>
-            <AlertCircle aria-hidden="true" className="h-4 w-4 text-violet-300" />
+            <span className="text-xs font-bold text-purple-800">Sakit</span>
+            <AlertCircle aria-hidden="true" className="h-4 w-4 text-purple-700" />
           </div>
-          <div className="tabular-nums text-3xl font-black text-white">{data.totalSakit}</div>
-          <div className="mt-1 text-[11px] text-slate-400">Keterangan sakit</div>
+          <div className="tabular-nums text-2xl font-extrabold text-slate-900 sm:text-3xl">
+            {data.totalSakit}
+          </div>
+          <div className="mt-1 text-xs text-slate-600">Surat / wali</div>
         </div>
 
-        <div className="surface-card rounded-3xl p-5">
+        <div className="surface-card col-span-2 p-5 sm:col-span-3">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
-              Alpa
-            </span>
-            <XCircle aria-hidden="true" className="h-4 w-4 text-rose-300" />
+            <span className="text-xs font-bold text-rose-800">Alpa</span>
+            <XCircle aria-hidden="true" className="h-4 w-4 text-rose-700" />
           </div>
-          <div className="tabular-nums text-3xl font-black text-white">{data.totalAlpa}</div>
-          <div className="mt-1 text-[11px] text-slate-400">Tanpa keterangan</div>
+          <div className="tabular-nums text-2xl font-extrabold text-slate-900 sm:text-3xl">
+            {data.totalAlpa}
+          </div>
+          <div className="mt-1 text-xs text-slate-600">Tanpa keterangan</div>
         </div>
       </div>
 
       {/* Visual Distribution Bar */}
-      <div className="surface-card space-y-4 rounded-3xl p-6">
+      <div className="surface-card space-y-4 p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-extrabold text-white">
+            <h2 className="text-sm font-extrabold text-slate-900">
               Distribusi Kehadiran Kelas {DEFAULT_KELAS}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Rata-rata kehadiran periode ini:{' '}
-              <strong className="tabular-nums text-cyan-300">{persenHadirOverall}%</strong>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Proporsi kehadiran periode terpilih:{' '}
+              <strong className="tabular-nums text-sky-800">{persenHadirOverall}%</strong>
             </p>
           </div>
-          <span className="tabular-nums rounded-full bg-white/[0.06] px-3 py-1 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/10">
+          <span className="tabular-nums rounded-lg border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-bold text-slate-800">
             {totalLogs} Total Catatan
           </span>
         </div>
 
         {totalLogs > 0 ? (
           <div className="space-y-3">
-            <div className="flex h-4 w-full overflow-hidden rounded-full bg-white/[0.07]">
+            <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
               {data.totalHadir > 0 && (
                 <div
                   style={{ width: `${(data.totalHadir / totalLogs) * 100}%` }}
-                  className="h-full bg-emerald-400 transition-all"
+                  className="h-full bg-emerald-600 transition-all"
                   title={`Hadir: ${data.totalHadir}`}
                 />
               )}
               {data.totalIzin > 0 && (
                 <div
                   style={{ width: `${(data.totalIzin / totalLogs) * 100}%` }}
-                  className="h-full bg-sky-400 transition-all"
+                  className="h-full bg-sky-600 transition-all"
                   title={`Izin: ${data.totalIzin}`}
                 />
               )}
               {data.totalSakit > 0 && (
                 <div
                   style={{ width: `${(data.totalSakit / totalLogs) * 100}%` }}
-                  className="h-full bg-violet-400 transition-all"
+                  className="h-full bg-purple-600 transition-all"
                   title={`Sakit: ${data.totalSakit}`}
                 />
               )}
               {data.totalAlpa > 0 && (
                 <div
                   style={{ width: `${(data.totalAlpa / totalLogs) * 100}%` }}
-                  className="h-full bg-rose-400 transition-all"
+                  className="h-full bg-rose-600 transition-all"
                   title={`Alpa: ${data.totalAlpa}`}
                 />
               )}
             </div>
 
-            <div className="flex flex-wrap gap-4 text-xs font-semibold text-slate-300">
+            <div className="flex flex-wrap gap-4 text-xs font-bold text-slate-700">
               <div className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
                 <span>Hadir ({Math.round((data.totalHadir / totalLogs) * 100)}%)</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-sky-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-sky-600" />
                 <span>Izin ({Math.round((data.totalIzin / totalLogs) * 100)}%)</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-violet-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-purple-600" />
                 <span>Sakit ({Math.round((data.totalSakit / totalLogs) * 100)}%)</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-600" />
                 <span>Alpa ({Math.round((data.totalAlpa / totalLogs) * 100)}%)</span>
               </div>
             </div>
           </div>
         ) : (
-          <div className="py-6 text-center text-xs text-slate-400">
-            Tidak ada catatan kehadiran pada periode tanggal yang dipilih.
+          <div className="py-6 text-center text-xs text-slate-600">
+            Belum ada catatan kehadiran pada rentang tanggal yang dipilih.
           </div>
         )}
       </div>
 
       {/* Rekap per Siswa Table */}
-      <div className="surface-card overflow-hidden rounded-3xl">
-        <div className="flex flex-col justify-between gap-3 border-b border-white/[0.08] p-5 sm:flex-row sm:items-center">
+      <div className="surface-card overflow-hidden">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-sm font-extrabold text-white">Rincian Kehadiran Per Siswa</h2>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <h2 className="text-sm font-extrabold text-slate-900">Rincian Kehadiran Per Siswa</h2>
+            <p className="mt-0.5 text-xs text-slate-600">
               Siswa dengan tingkat kehadiran di bawah 75% ditandai khusus
             </p>
           </div>
 
           <div className="relative w-full sm:w-64">
+            <label htmlFor="rekapSearchInput" className="sr-only">
+              Cari siswa pada tabel rekap
+            </label>
             <input
+              id="rekapSearchInput"
               type="text"
               placeholder="Cari siswa..."
-              aria-label="Cari siswa pada tabel rekap"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-slate-950/65 py-2 pr-3 pl-9 text-xs font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+              className="control-input min-h-[40px] w-full py-2 pr-3 pl-9 text-xs font-medium"
             />
-            <Search aria-hidden="true" className="absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 left-3 h-3.5 w-3.5 text-slate-500"
+            />
           </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-white/[0.07] bg-slate-950/45 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
                 <th scope="col" className="px-4 py-3.5 text-center">
                   No
                 </th>
@@ -574,12 +597,34 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.05]">
-              {filteredStudents.length === 0 ? (
+            <tbody className="divide-y divide-slate-200">
+              {loading && data.perSiswa.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-xs text-slate-400">
-                    <HelpCircle aria-hidden="true" className="mx-auto mb-2 h-6 w-6 text-slate-600" />
-                    Tidak ada data siswa yang cocok dengan filter pencarian.
+                  <td colSpan={9} className="py-12 text-center text-xs font-medium text-slate-600">
+                    <Loader2
+                      aria-hidden="true"
+                      className="mx-auto mb-2 h-6 w-6 animate-spin text-sky-700"
+                    />
+                    Memuat rincian rekap periode...
+                  </td>
+                </tr>
+              ) : filteredStudents.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-xs text-slate-600">
+                    <HelpCircle
+                      aria-hidden="true"
+                      className="mx-auto mb-2 h-6 w-6 text-slate-400"
+                    />
+                    <p className="font-bold text-slate-800">
+                      {searchQuery
+                        ? 'Tidak ada data siswa yang cocok dengan filter pencarian.'
+                        : 'Belum ada data rekap pada rentang tanggal ini.'}
+                    </p>
+                    <p className="mt-1 text-slate-600">
+                      {searchQuery
+                        ? 'Kosongkan pencarian atau ubah kata kunci nama siswa.'
+                        : 'Pilih rentang tanggal lain lalu tekan Tampilkan Rekap.'}
+                    </p>
                   </td>
                 </tr>
               ) : (
@@ -588,44 +633,44 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
                   return (
                     <tr
                       key={s.nomorQr}
-                      className={`transition hover:bg-white/[0.03] ${
-                        isLow ? 'bg-rose-500/[0.06]' : ''
+                      className={`transition hover:bg-slate-50 ${
+                        isLow ? 'bg-rose-50/60' : ''
                       }`}
                     >
-                      <td className="tabular-nums px-4 py-3.5 text-center text-xs font-semibold text-slate-400">
+                      <td className="tabular-nums px-4 py-3.5 text-center text-xs font-semibold text-slate-600">
                         {index + 1}
                       </td>
-                      <td className="px-4 py-3.5 font-semibold text-white">
+                      <td className="px-4 py-3.5 font-semibold text-slate-900">
                         <div className="flex items-center gap-2">
                           <span>{s.nama}</span>
                           {isLow && (
-                            <span className="rounded bg-rose-400/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                            <span className="rounded border border-rose-200 bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
                               &lt;75%
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3.5 text-center font-mono text-xs font-semibold text-cyan-300">
+                      <td className="px-4 py-3.5 text-center font-mono text-xs font-bold text-sky-800">
                         {s.nomorQr}
                       </td>
-                      <td className="tabular-nums px-4 py-3.5 text-center font-bold text-emerald-300">
+                      <td className="tabular-nums px-4 py-3.5 text-center font-bold text-emerald-800">
                         {s.hadir}
                       </td>
-                      <td className="tabular-nums px-4 py-3.5 text-center text-slate-300">
+                      <td className="tabular-nums px-4 py-3.5 text-center text-slate-700">
                         {s.izin}
                       </td>
-                      <td className="tabular-nums px-4 py-3.5 text-center text-slate-300">
+                      <td className="tabular-nums px-4 py-3.5 text-center text-slate-700">
                         {s.sakit}
                       </td>
-                      <td className="tabular-nums px-4 py-3.5 text-center font-bold text-rose-300">
+                      <td className="tabular-nums px-4 py-3.5 text-center font-bold text-rose-800">
                         {s.alpa}
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <span
-                          className={`tabular-nums inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
+                          className={`tabular-nums inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-extrabold ${
                             isLow
-                              ? 'bg-rose-400/15 text-rose-300'
-                              : 'bg-emerald-400/15 text-emerald-300'
+                              ? 'border-rose-200 bg-rose-50 text-rose-800'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
                           }`}
                         >
                           {s.persenHadir}%

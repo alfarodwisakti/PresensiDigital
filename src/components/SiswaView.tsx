@@ -57,6 +57,23 @@ export const SiswaView: React.FC = () => {
     setTimeout(() => setToast(null), 3500);
   };
 
+  // R-32 Close dialogs via Escape
+  useEffect(() => {
+    if (!deleteTarget && !quickEnrollmentTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (deleteTarget && !deleting) setDeleteTarget(null);
+        if (quickEnrollmentTarget) {
+          quickEnrollmentTargetRef.current = null;
+          setQuickEnrollmentTarget(null);
+          setQuickEnrollmentConsent(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteTarget, deleting, quickEnrollmentTarget]);
+
   const getFaceSaveVerificationError = (
     students: Siswa[] | null,
     studentQr: string
@@ -157,8 +174,8 @@ export const SiswaView: React.FC = () => {
         }
         showToast(
           isEditing
-            ? `Data ${cleanNama} berhasil diperbarui!`
-            : `Siswa ${cleanNama} berhasil ditambahkan!`
+            ? `Data ${cleanNama} berhasil diperbarui.`
+            : `Siswa ${cleanNama} berhasil ditambahkan.`
         );
         resetForm();
       } else {
@@ -343,16 +360,17 @@ export const SiswaView: React.FC = () => {
       {toast && (
         <div
           role="status"
-          className={`fixed right-4 bottom-20 z-50 flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs font-bold shadow-2xl backdrop-blur-xl sm:text-sm lg:bottom-6 ${
+          aria-live="polite"
+          className={`fixed right-4 bottom-20 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-bold shadow-lg sm:text-sm lg:bottom-6 ${
             toast.type === 'success'
-              ? 'border-emerald-400/35 bg-emerald-950/90 text-emerald-100'
-              : 'border-rose-400/35 bg-rose-950/90 text-rose-100'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+              : 'border-rose-300 bg-rose-50 text-rose-950'
           }`}
         >
           {toast.type === 'success' ? (
-            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-400" />
+            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-700" />
           ) : (
-            <AlertCircle aria-hidden="true" className="h-4 w-4 text-rose-400" />
+            <AlertCircle aria-hidden="true" className="h-4 w-4 text-rose-700" />
           )}
           <span>{toast.message}</span>
         </div>
@@ -361,13 +379,10 @@ export const SiswaView: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">
-            Registri Biometrik &amp; Identitas
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">
+          <h1 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">
             Data Siswa Kelas {DEFAULT_KELAS}
           </h1>
-          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+          <p className="mt-1 text-xs text-slate-600 sm:text-sm">
             {siswaList.length} siswa terdaftar · {enrolledCount} memiliki template biometrik wajah
           </p>
         </div>
@@ -375,29 +390,29 @@ export const SiswaView: React.FC = () => {
         <button
           type="button"
           onClick={() => void loadSiswa()}
-          className="inline-flex items-center gap-2 self-start rounded-xl bg-white/[0.06] px-4 py-2.5 text-xs font-bold text-slate-100 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.12] sm:self-auto"
+          className="inline-flex min-h-[44px] items-center gap-2 self-start rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100 sm:self-auto"
         >
-          <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-cyan-300' : ''}`} />
+          <RefreshCw
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-sky-700' : 'text-slate-700'}`}
+          />
           <span>Muat Ulang</span>
         </button>
       </div>
 
-      {/* Subtle Architectural Quick-Pick Strip */}
-      <div className="surface-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center">
+      {/* Quick-Pick Strip */}
+      <div className="surface-card flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
         <div className="flex items-start gap-3.5">
-          <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-400/15 text-indigo-300">
+          <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center bg-sky-50 text-sky-700 ring-1 ring-sky-200">
             <Dices aria-hidden="true" className="h-5 w-5" />
           </span>
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-indigo-300">
-              Pemilih Cepat Kelas
-            </p>
-            <h2 className="mt-0.5 text-lg font-extrabold text-white">
+            <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">
               {randomPick ? randomPick.nama : 'Pilih satu siswa secara acak'}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-slate-600">
               {randomPick
-                ? `Nomor QR: ${randomPick.nomorQr} • Kelas ${randomPick.kelas}`
+                ? `Nomor QR: ${randomPick.nomorQr} · Kelas ${randomPick.kelas}`
                 : 'Gunakan untuk kuis cepat atau tunjuk siswa tanpa meninggalkan halaman ini.'}
             </p>
           </div>
@@ -407,7 +422,7 @@ export const SiswaView: React.FC = () => {
           <button
             type="button"
             onClick={handlePanggilAcak}
-            className="rounded-xl bg-indigo-500/20 px-4 py-2.5 text-xs font-bold text-indigo-100 ring-1 ring-inset ring-indigo-400/35 transition hover:bg-indigo-500/30 sm:text-sm"
+            className="min-h-[44px] rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-xs font-bold text-sky-800 transition hover:bg-sky-100 active:bg-sky-200 sm:text-sm"
           >
             {randomPick ? 'Acak Lagi' : 'Pilih Acak'}
           </button>
@@ -415,7 +430,7 @@ export const SiswaView: React.FC = () => {
             <button
               type="button"
               onClick={() => setRandomPick(null)}
-              className="rounded-xl bg-white/[0.05] px-3.5 py-2.5 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]"
+              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
               Reset
             </button>
@@ -424,24 +439,24 @@ export const SiswaView: React.FC = () => {
       </div>
 
       {/* Form Tambah / Edit Siswa */}
-      <div ref={studentFormRef} className="surface-card scroll-mt-24 space-y-5 rounded-3xl p-5 sm:p-6">
-        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
-          <div className="flex items-center gap-2.5 text-sm font-extrabold text-white">
-            <span className="icon-halo flex h-8 w-8 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+      <div ref={studentFormRef} className="surface-card scroll-mt-24 space-y-5 p-5 sm:p-6">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-3.5">
+          <div className="flex items-center gap-2.5 text-sm font-extrabold text-slate-900">
+            <span className="icon-halo flex h-8 w-8 items-center justify-center bg-sky-50 text-sky-700 ring-1 ring-sky-200">
               {isEditing ? (
                 <Edit3 aria-hidden="true" className="h-4 w-4" />
               ) : (
                 <UserPlus aria-hidden="true" className="h-4 w-4" />
               )}
             </span>
-            <span>{isEditing ? `Edit Siswa — ${nama}` : 'Tambah Siswa Baru'}</span>
+            <span>{isEditing ? `Edit Siswa: ${nama}` : 'Tambah Siswa Baru'}</span>
           </div>
 
           {isEditing && (
             <button
               type="button"
               onClick={resetForm}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400 hover:text-white"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2 text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             >
               <X aria-hidden="true" className="h-3.5 w-3.5" /> Batal Edit
             </button>
@@ -451,9 +466,9 @@ export const SiswaView: React.FC = () => {
         {formError && (
           <div
             role="alert"
-            className="flex items-center gap-2.5 rounded-2xl border border-rose-400/30 bg-rose-500/12 p-3.5 text-xs font-semibold text-rose-200"
+            className="flex items-center gap-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-semibold text-rose-900"
           >
-            <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0 text-rose-400" />
+            <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0 text-rose-700" />
             <span>{formError}</span>
           </div>
         )}
@@ -461,7 +476,7 @@ export const SiswaView: React.FC = () => {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
             <div className="sm:col-span-4">
-              <label htmlFor="siswaQrInput" className="mb-1.5 block text-xs font-bold text-slate-300">
+              <label htmlFor="siswaQrInput" className="mb-1.5 block text-xs font-bold text-slate-800">
                 Nomor QR / NISN
               </label>
               <input
@@ -471,13 +486,16 @@ export const SiswaView: React.FC = () => {
                 value={nomorQr}
                 disabled={isEditing}
                 onChange={(e) => setNomorQr(e.target.value)}
-                className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 font-mono text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50 disabled:opacity-50"
+                className="control-input min-h-[44px] w-full px-3.5 py-2.5 font-mono text-sm font-medium disabled:bg-slate-100 disabled:opacity-70"
                 required
               />
             </div>
 
             <div className="sm:col-span-6">
-              <label htmlFor="siswaNamaInput" className="mb-1.5 block text-xs font-bold text-slate-300">
+              <label
+                htmlFor="siswaNamaInput"
+                className="mb-1.5 block text-xs font-bold text-slate-800"
+              >
                 Nama Lengkap Siswa
               </label>
               <input
@@ -486,13 +504,16 @@ export const SiswaView: React.FC = () => {
                 placeholder="Nama sesuai rapor sekolah"
                 value={nama}
                 onChange={(e) => setNama(e.target.value)}
-                className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+                className="control-input min-h-[44px] w-full px-3.5 py-2.5 text-sm font-medium"
                 required
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label htmlFor="siswaKelasInput" className="mb-1.5 block text-xs font-bold text-slate-300">
+              <label
+                htmlFor="siswaKelasInput"
+                className="mb-1.5 block text-xs font-bold text-slate-800"
+              >
                 Kelas
               </label>
               <input
@@ -500,19 +521,19 @@ export const SiswaView: React.FC = () => {
                 type="text"
                 value={DEFAULT_KELAS}
                 readOnly
-                className="w-full cursor-not-allowed rounded-xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-sm font-bold text-slate-400"
+                className="min-h-[44px] w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm font-bold text-slate-600"
               />
             </div>
           </div>
 
-          <div className="surface-subcard rounded-2xl p-4">
+          <div className="surface-subcard p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="flex items-center gap-2 text-sm font-bold text-white">
-                  <ScanFace aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                <p className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <ScanFace aria-hidden="true" className="h-4 w-4 text-sky-700" />
                   Biometrik 3D Face Mesh
                 </p>
-                <p className="mt-1 text-xs text-slate-300">
+                <p className="mt-1 text-xs text-slate-600">
                   {faceDescriptorChanged
                     ? faceDescriptor
                       ? 'Template 3D Face Mesh (64D) & descriptor wajah (128D) siap disimpan.'
@@ -530,9 +551,9 @@ export const SiswaView: React.FC = () => {
                   type="button"
                   onClick={() => setShowFaceCamera(true)}
                   disabled={!faceConsent || saving}
-                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-400/18 px-3.5 py-2 text-xs font-bold text-cyan-100 ring-1 ring-inset ring-cyan-300/35 transition hover:bg-cyan-400/28 disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-800 transition hover:bg-sky-100 disabled:opacity-45"
                 >
-                  <Camera aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                  <Camera aria-hidden="true" className="h-4 w-4 text-sky-700" />
                   <span>
                     {faceRegistered || faceDescriptor ? 'Rekam Ulang 3D Mesh' : 'Rekam 3D Mesh'}
                   </span>
@@ -545,7 +566,7 @@ export const SiswaView: React.FC = () => {
                       setFaceMesh3d(null);
                       setFaceDescriptorChanged(true);
                     }}
-                    className="rounded-xl bg-white/[0.05] px-3 py-2 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]"
+                    className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
                     Hapus Data Wajah
                   </button>
@@ -553,12 +574,12 @@ export const SiswaView: React.FC = () => {
               </div>
             </div>
 
-            <label className="mt-3.5 flex items-start gap-2.5 text-xs leading-relaxed text-slate-300">
+            <label className="mt-3.5 flex items-start gap-2.5 text-xs leading-relaxed text-slate-700">
               <input
                 type="checkbox"
                 checked={faceConsent}
                 onChange={(event) => setFaceConsent(event.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-400 focus:ring-cyan-400"
+                className="mt-0.5 h-4 w-4 rounded border-slate-400 text-sky-700 focus:ring-sky-700"
               />
               <span>
                 Saya telah memperoleh persetujuan siswa dan orang tua/wali untuk merekam serta menyimpan vektor biometrik wajah.
@@ -570,7 +591,7 @@ export const SiswaView: React.FC = () => {
             <button
               type="submit"
               disabled={saving}
-              className="rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 px-6 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_10px_24px_rgba(34,211,238,0.25)] transition hover:brightness-110 disabled:opacity-50"
+              className="min-h-[44px] rounded-xl bg-sky-700 px-6 py-2.5 text-sm font-bold text-white shadow-2xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-50"
             >
               {saving ? 'Menyimpan...' : isEditing ? 'Simpan Perubahan' : 'Tambah Siswa'}
             </button>
@@ -579,7 +600,7 @@ export const SiswaView: React.FC = () => {
               <button
                 type="button"
                 onClick={resetForm}
-                className="rounded-2xl bg-white/[0.06] px-4 py-2.5 text-sm font-semibold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/[0.12]"
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
               >
                 Batal
               </button>
@@ -589,38 +610,46 @@ export const SiswaView: React.FC = () => {
       </div>
 
       {/* Table Card */}
-      <div className="surface-card overflow-hidden rounded-3xl">
-        <div className="flex flex-col justify-between gap-3 border-b border-white/[0.08] p-5 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2.5">
-            <span className="icon-halo flex h-9 w-9 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+      <div className="surface-card overflow-hidden">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="icon-halo flex h-9 w-9 items-center justify-center bg-sky-50 text-sky-700 ring-1 ring-sky-200">
               <Users aria-hidden="true" className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="text-sm font-extrabold text-white">Daftar Siswa Terdaftar</h2>
-              <p className="text-[11px] text-slate-400">Kelola profil, rekam 3D Mesh, &amp; kartu QR</p>
+              <h2 className="text-sm font-extrabold text-slate-900">Daftar Siswa Terdaftar</h2>
+              <p className="text-[11px] text-slate-600">
+                Kelola profil, rekam 3D Mesh, &amp; kartu QR
+              </p>
             </div>
-            <span className="tabular-nums ml-1 rounded-full bg-cyan-400/12 px-2.5 py-0.5 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
+            <span className="tabular-nums ml-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800">
               {filtered.length} Siswa
             </span>
           </div>
 
           <div className="relative w-full sm:w-64">
+            <label htmlFor="siswaSearchInput" className="sr-only">
+              Cari siswa terdaftar
+            </label>
             <input
+              id="siswaSearchInput"
               type="text"
               placeholder="Cari nama atau nomor QR..."
-              aria-label="Cari siswa terdaftar"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-slate-950/65 py-2 pr-3 pl-9 text-xs font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+              className="control-input min-h-[40px] w-full py-2 pr-3 pl-9 text-xs font-medium"
             />
-            <Search aria-hidden="true" className="absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 left-3 h-3.5 w-3.5 text-slate-500"
+            />
           </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-white/[0.07] bg-slate-950/45 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
                 <th scope="col" className="px-5 py-3.5">
                   Nomor QR
                 </th>
@@ -635,38 +664,47 @@ export const SiswaView: React.FC = () => {
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.05]">
+            <tbody className="divide-y divide-slate-200">
               {loading ? (
                 <tr>
-                  <td colSpan={4} className="py-12 text-center text-xs text-slate-400">
+                  <td colSpan={4} className="py-12 text-center text-xs font-medium text-slate-600">
                     <RefreshCw
                       aria-hidden="true"
-                      className="mx-auto mb-2 h-6 w-6 animate-spin text-cyan-300"
+                      className="mx-auto mb-2 h-6 w-6 animate-spin text-sky-700"
                     />
                     Memuat data siswa...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="py-12 text-center text-xs text-slate-400">
-                    Tidak ada data siswa yang sesuai pencarian.
+                  <td colSpan={4} className="py-12 text-center text-xs text-slate-600">
+                    <p className="font-bold text-slate-800">
+                      {searchQuery
+                        ? 'Tidak ada data siswa yang cocok dengan pencarian.'
+                        : 'Belum ada siswa terdaftar.'}
+                    </p>
+                    <p className="mt-1 text-slate-600">
+                      {searchQuery
+                        ? 'Ubah kata kunci pencarian atau tambahkan siswa baru pada formulir di atas.'
+                        : 'Tambahkan data siswa menggunakan formulir di atas.'}
+                    </p>
                   </td>
                 </tr>
               ) : (
                 filtered.map((s) => (
-                  <tr key={s.nomorQr} className="transition hover:bg-white/[0.03]">
-                    <td className="px-5 py-3.5 font-mono text-xs font-semibold text-cyan-300">
+                  <tr key={s.nomorQr} className="transition hover:bg-slate-50">
+                    <td className="px-5 py-3.5 font-mono text-xs font-bold text-sky-800">
                       {s.nomorQr}
                     </td>
-                    <td className="px-5 py-3.5 font-semibold text-white">
+                    <td className="px-5 py-3.5 font-semibold text-slate-900">
                       <div>{s.nama}</div>
                       <span
-                        className={`mt-1 inline-flex items-center gap-1 text-[11px] font-semibold ${
+                        className={`mt-1 inline-flex items-center gap-1 text-[11px] font-bold ${
                           s.faceMeshRegistered
-                            ? 'text-cyan-300'
+                            ? 'text-sky-800'
                             : s.faceRegistered
-                              ? 'text-emerald-300'
-                              : 'text-amber-300/90'
+                              ? 'text-emerald-800'
+                              : 'text-amber-800'
                         }`}
                       >
                         <ScanFace aria-hidden="true" className="h-3 w-3" />
@@ -678,12 +716,12 @@ export const SiswaView: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-5 py-3.5">
-                      <span className="rounded-lg bg-white/[0.06] px-2.5 py-0.5 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10">
+                      <span className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                         {s.kelas}
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => openQuickEnrollment(s)}
@@ -693,10 +731,10 @@ export const SiswaView: React.FC = () => {
                               ? `Rekam ulang 3D Mesh ${s.nama}`
                               : `Rekam 3D Mesh ${s.nama}`
                           }
-                          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition disabled:opacity-50 ${
+                          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition disabled:opacity-50 ${
                             s.faceRegistered
-                              ? 'bg-white/[0.06] text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-cyan-400/15 hover:text-cyan-200'
-                              : 'bg-cyan-400/15 text-cyan-200 ring-1 ring-inset ring-cyan-300/30 hover:bg-cyan-400/25'
+                              ? 'border-slate-300 bg-white text-slate-800 hover:border-sky-600 hover:bg-sky-50 hover:text-sky-900'
+                              : 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
                           }`}
                         >
                           {quickEnrollmentSaving ? (
@@ -710,7 +748,7 @@ export const SiswaView: React.FC = () => {
                           type="button"
                           onClick={() => handleEdit(s)}
                           aria-label={`Edit data ${s.nama}`}
-                          className="rounded-xl p-2 text-slate-400 transition hover:bg-white/[0.08] hover:text-cyan-200"
+                          className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-700 transition hover:border-slate-300 hover:bg-slate-100"
                         >
                           <Edit3 aria-hidden="true" className="h-4 w-4" />
                         </button>
@@ -718,7 +756,7 @@ export const SiswaView: React.FC = () => {
                           type="button"
                           onClick={() => setDeleteTarget(s)}
                           aria-label={`Hapus data ${s.nama}`}
-                          className="rounded-xl p-2 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                          className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-rose-700 transition hover:border-rose-300 hover:bg-rose-50"
                         >
                           <Trash2 aria-hidden="true" className="h-4 w-4" />
                         </button>
@@ -726,7 +764,7 @@ export const SiswaView: React.FC = () => {
                           type="button"
                           onClick={() => void handleDownloadBarcode(s)}
                           aria-label={`Unduh kartu barcode ${s.nama}`}
-                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-400/12 px-2.5 py-1.5 text-xs font-bold text-emerald-200 ring-1 ring-inset ring-emerald-400/25 transition hover:bg-emerald-400/22"
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
                         >
                           <Download aria-hidden="true" className="h-3.5 w-3.5" />
                           <span>Kartu</span>
@@ -743,30 +781,30 @@ export const SiswaView: React.FC = () => {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <section
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="delete-student-title"
-            className="surface-card w-full max-w-sm rounded-3xl p-6"
+            className="surface-card w-full max-w-sm p-6 shadow-xl"
           >
-            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-rose-500/15 text-rose-300">
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
               <Trash2 aria-hidden="true" className="h-6 w-6" />
             </div>
-            <h3 id="delete-student-title" className="text-base font-extrabold text-white">
+            <h3 id="delete-student-title" className="text-base font-extrabold text-slate-900">
               Hapus Data Siswa?
             </h3>
-            <p className="mt-1.5 mb-5 text-xs leading-relaxed text-slate-300">
+            <p className="mt-1.5 mb-5 text-xs leading-relaxed text-slate-600">
               Apakah Anda yakin ingin menghapus data siswa{' '}
-              <strong className="text-white">{deleteTarget.nama}</strong> ({deleteTarget.nomorQr})?
-              Tindakan ini tidak dapat dibatalkan.
+              <strong className="text-slate-900">{deleteTarget.nama}</strong> (
+              {deleteTarget.nomorQr})? Tindakan ini tidak dapat dibatalkan.
             </p>
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setDeleteTarget(null)}
                 disabled={deleting}
-                className="rounded-xl bg-white/[0.06] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.12]"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
               >
                 Batal
               </button>
@@ -774,7 +812,7 @@ export const SiswaView: React.FC = () => {
                 type="button"
                 onClick={() => void handleDeleteConfirm()}
                 disabled={deleting}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500"
+                className="min-h-[42px] rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800"
               >
                 {deleting ? 'Menghapus...' : 'Ya, Hapus'}
               </button>
@@ -785,27 +823,27 @@ export const SiswaView: React.FC = () => {
 
       {/* Quick Enrollment Consent Modal */}
       {quickEnrollmentTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="quick-face-consent-title"
-            className="surface-card w-full max-w-md space-y-4 rounded-3xl p-6"
+            className="surface-card w-full max-w-md space-y-4 p-6 shadow-xl"
           >
             <div>
-              <h2 id="quick-face-consent-title" className="text-lg font-extrabold text-white">
+              <h2 id="quick-face-consent-title" className="text-lg font-extrabold text-slate-900">
                 Rekam 3D Face Mesh {quickEnrollmentTarget.nama}
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-300">
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
                 Kamera memetakan 478 titik topologi 3D wajah secara lokal di perangkat (mendukung mode Layar Penuh). Foto tidak disimpan; hanya vektor geometri 3D Face Mesh &amp; descriptor wajah yang disimpan.
               </p>
             </div>
-            <label className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-200">
+            <label className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-800">
               <input
                 type="checkbox"
                 checked={quickEnrollmentConsent}
                 onChange={(event) => setQuickEnrollmentConsent(event.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-400 focus:ring-cyan-400"
+                className="mt-1 h-4 w-4 rounded border-slate-400 text-sky-700 focus:ring-sky-700"
               />
               <span>
                 Persetujuan siswa dan orang tua/wali sudah diperoleh untuk menyimpan data biometrik wajah.
@@ -815,7 +853,7 @@ export const SiswaView: React.FC = () => {
               <button
                 type="button"
                 onClick={cancelQuickEnrollment}
-                className="rounded-xl bg-white/[0.06] px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-white/[0.12]"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50"
               >
                 Batal
               </button>
@@ -823,7 +861,7 @@ export const SiswaView: React.FC = () => {
                 type="button"
                 onClick={startQuickEnrollmentCamera}
                 disabled={!quickEnrollmentConsent}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2 text-sm font-extrabold text-slate-950 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-bold text-white hover:bg-sky-800 disabled:opacity-45"
               >
                 <Camera aria-hidden="true" className="h-4 w-4" /> Buka Kamera 3D
               </button>

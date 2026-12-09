@@ -38,15 +38,15 @@ class PresensiErrorBoundary extends React.Component<React.PropsWithChildren, Pre
   render() {
     if (this.state.error) {
       return (
-        <div role="alert" className="surface-card mx-auto max-w-2xl rounded-2xl border border-rose-400/30 p-6 text-slate-100">
-          <h1 className="text-lg font-bold text-white">Tampilan presensi mengalami kendala</h1>
-          <p className="mt-2 text-sm text-rose-300">{this.state.error.message}</p>
+        <div role="alert" className="surface-card mx-auto max-w-2xl border-rose-300 bg-rose-50 p-6 text-slate-900">
+          <h1 className="text-lg font-bold text-rose-950">Tampilan presensi mengalami kendala</h1>
+          <p className="mt-2 text-sm text-rose-800">{this.state.error.message}</p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-4 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-cyan-400"
+            className="mt-4 min-h-[44px] rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-sky-800 active:bg-sky-900"
           >
-            Muat ulang aplikasi
+            Muat Ulang Aplikasi
           </button>
         </div>
       );
@@ -76,7 +76,7 @@ function readSavedTab(): NavTab {
       return saved as NavTab;
     }
   } catch {
-    // Abaikan
+    // Abaikan jika penyimpanan lokal dibatasi
   }
   return 'dashboard';
 }
@@ -103,7 +103,7 @@ export default function App() {
     try {
       localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
     } catch {
-      // Abaikan
+      // Abaikan jika penyimpanan lokal dibatasi
     }
   };
 
@@ -128,7 +128,6 @@ export default function App() {
         clearSession();
         setUser(null);
       } else {
-        // Sinkronkan kembali ke cookie & localStorage agar sesi Admin/Guru tetap bertahan saat refresh / buka ulang
         saveSession(savedUser);
         setUser(savedUser);
       }
@@ -140,8 +139,6 @@ export default function App() {
       const hydrateSupabaseUser = async (session: any, requestVersion: number) => {
         if (!session?.user) {
           if (!mounted || authEventVersion !== requestVersion) return;
-          // PENTING: Hanya hapus sesi jika sesi yang tersimpan memang milik Supabase.
-          // Jangan pernah menghapus sesi login Admin/Guru (provider === 'local') ketika Supabase tidak memiliki sesi OAuth!
           const activeSaved = getSession();
           if (activeSaved?.provider === 'supabase') {
             clearSession();
@@ -232,8 +229,8 @@ export default function App() {
 
   if (!isReady) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm">
-        Memuat aplikasi...
+      <div role="status" aria-live="polite" className="min-h-screen bg-[#F4F7FB] flex items-center justify-center text-slate-600 text-sm font-medium">
+        Memuat sesi aplikasi...
       </div>
     );
   }
@@ -242,15 +239,15 @@ export default function App() {
     return <PresensiDaringSiswaView token={attendanceToken} />;
   }
 
-  // If not logged in, show login page
   if (!user) {
     return <LoginView onLoginSuccess={handleLoginSuccess} />;
   }
 
   return (
-    <div className="digital-app-shell text-slate-100">
-      <div className="digital-grid" />
-      <div className="digital-noise" />
+    <div className="digital-app-shell">
+      <a href="#main-content" className="skip-link">
+        Lewati ke konten utama
+      </a>
 
       <div className="relative z-10 flex min-h-[100dvh] flex-col">
         <Sidebar
@@ -263,7 +260,7 @@ export default function App() {
           onBrandTrigger={import.meta.env.DEV ? handleDevClockTrigger : undefined}
         />
 
-        <main className="relative flex-1 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 lg:px-6 lg:pb-12">
+        <main id="main-content" tabIndex={-1} className="relative flex-1 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 lg:px-6 lg:pb-12 outline-none">
           <div className="mx-auto max-w-7xl">
             <div key={currentTab} className="page-enter">
               {currentTab === 'dashboard' && (isTeacher
@@ -287,6 +284,13 @@ export default function App() {
             </div>
           </div>
         </main>
+
+        <footer className="hidden lg:block border-t border-slate-200/80 bg-white/60 py-4 px-6">
+          <div className="mx-auto flex max-w-7xl items-center justify-between text-xs text-slate-600">
+            <span className="font-semibold text-slate-700">Presensi Digital Kelas 8.G · SMP Negeri 18 Padang</span>
+            <span>Tahun Ajaran 2026/2027 · Zona Waktu WIB (Asia/Jakarta)</span>
+          </div>
+        </footer>
       </div>
       {import.meta.env.DEV && devClockPanelOpen && (
         <DevClockPanel onClose={() => setDevClockPanelOpen(false)} />

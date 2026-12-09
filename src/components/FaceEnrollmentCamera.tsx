@@ -30,7 +30,10 @@ interface FaceEnrollmentCameraProps {
   onClose: () => void;
 }
 
-export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCapture, onClose }) => {
+export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
+  onCapture,
+  onClose
+}) => {
   const modalRef = useRef<HTMLElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const meshCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -61,6 +64,42 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
       document.removeEventListener('webkitfullscreenchange', onFsChange);
     };
   }, []);
+
+  // R-32 Modal Escape & Focus Trap
+  useEffect(() => {
+    const dialog = modalRef.current;
+    const focusable = dialog?.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    );
+    const first = focusable?.[0];
+    const last = focusable?.[focusable.length - 1];
+    first?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isFullscreen) {
+          setIsFullscreen(false);
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => undefined);
+          }
+        } else {
+          onClose();
+        }
+        return;
+      }
+      if (e.key === 'Tab' && first && last) {
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen, onClose]);
 
   const toggleFullscreen = async () => {
     if (isFullscreen) {
@@ -259,7 +298,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
   }, [onCapture]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
       <section
         ref={modalRef}
         role="dialog"
@@ -267,17 +306,30 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         aria-labelledby="face-enrollment-title"
         className={
           isFullscreen
-            ? 'safe-top safe-bottom safe-x fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col justify-between bg-slate-950 text-slate-100'
-            : 'surface-card w-full max-w-lg space-y-4 rounded-3xl p-5 text-slate-100 sm:p-6'
+            ? 'safe-top safe-bottom safe-x fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col justify-between bg-slate-950 text-white'
+            : 'surface-card w-full max-w-lg space-y-4 p-5 text-slate-900 shadow-xl sm:p-6'
         }
       >
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 id="face-enrollment-title" className="flex items-center gap-2 text-lg font-extrabold text-white">
-              <Camera aria-hidden="true" className="h-5 w-5 text-cyan-300" /> Rekam 3D Face Mesh
+            <h2
+              id="face-enrollment-title"
+              className={`flex items-center gap-2 text-lg font-extrabold ${
+                isFullscreen ? 'text-white' : 'text-slate-900'
+              }`}
+            >
+              <Camera
+                aria-hidden="true"
+                className={`h-5 w-5 ${isFullscreen ? 'text-sky-300' : 'text-sky-700'}`}
+              />
+              Rekam 3D Face Mesh
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Pemetaan biometrik 478 titik 3D kraniofasial + vektor wajah mendalam
+            <p
+              className={`mt-0.5 text-xs ${
+                isFullscreen ? 'text-slate-300' : 'text-slate-600'
+              }`}
+            >
+              Pemetaan biometrik 478 titik 3D kraniofasial &amp; vektor wajah siswa
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -285,7 +337,11 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
               type="button"
               onClick={() => void toggleFullscreen()}
               aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
-              className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400/15 px-3 py-1.5 text-xs font-bold text-cyan-200 ring-1 ring-cyan-300/30 hover:bg-cyan-400/25"
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                isFullscreen
+                  ? 'border border-white/25 bg-slate-800 text-white hover:bg-slate-700'
+                  : 'border border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+              }`}
             >
               {isFullscreen ? (
                 <>
@@ -303,7 +359,11 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
               type="button"
               onClick={onClose}
               aria-label="Tutup kamera"
-              className="rounded-full bg-white/[0.06] p-2 text-slate-300 hover:bg-white/[0.14]"
+              className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition ${
+                isFullscreen
+                  ? 'border border-white/20 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  : 'border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
             >
               <X aria-hidden="true" className="h-4 w-4" />
             </button>
@@ -314,12 +374,10 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           className={
             isFullscreen
               ? `relative mx-auto my-3 aspect-square w-[min(86vw,460px)] overflow-hidden rounded-3xl bg-black ring-4 transition-all ${
-                  frameFits ? 'ring-emerald-400 shadow-lg shadow-emerald-500/30' : 'ring-cyan-400/60'
+                  frameFits ? 'ring-emerald-400' : 'ring-sky-400/75'
                 }`
               : `relative mx-auto aspect-square w-64 overflow-hidden rounded-full bg-slate-950 ring-4 transition-all sm:w-72 ${
-                  frameFits
-                    ? 'ring-emerald-400 shadow-lg shadow-emerald-500/30'
-                    : 'ring-cyan-400/70 shadow-md shadow-cyan-500/15'
+                  frameFits ? 'ring-emerald-600' : 'ring-sky-600'
                 }`
           }
         >
@@ -328,6 +386,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             autoPlay
             muted
             playsInline
+            width={1280}
+            height={720}
             className={`h-full w-full object-cover [transform:scaleX(-1)] ${
               isFullscreen ? 'rounded-3xl' : 'rounded-full'
             }`}
@@ -342,25 +402,41 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         </div>
 
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold">
-            <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/25 bg-cyan-950/60 px-2.5 py-1 text-cyan-200">
-              <Box aria-hidden="true" className="h-3.5 w-3.5 text-cyan-400" />
-              3D Mesh • 478 Titik
+          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold">
+            <span
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 ${
+                isFullscreen
+                  ? 'border-sky-400/30 bg-sky-950/60 text-sky-200'
+                  : 'border-sky-200 bg-sky-50 text-sky-800'
+              }`}
+            >
+              <Box aria-hidden="true" className="h-3.5 w-3.5" />
+              3D Mesh · 478 Titik
             </span>
             {meshTelemetry && (
               <>
-                <span className="rounded-full border border-white/10 bg-slate-900 px-2.5 py-1 font-mono text-slate-300">
+                <span
+                  className={`rounded-lg border px-2.5 py-1 font-mono ${
+                    isFullscreen
+                      ? 'border-white/15 bg-slate-900 text-slate-200'
+                      : 'border-slate-200 bg-slate-100 text-slate-800'
+                  }`}
+                >
                   Yaw {meshTelemetry.pose.yawDeg}° · Pitch {meshTelemetry.pose.pitchDeg}°
                 </span>
                 <span
-                  className={`rounded-full px-2.5 py-1 ${
+                  className={`rounded-lg border px-2.5 py-1 ${
                     meshTelemetry.is3dSurfaceValid
-                      ? 'border border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
-                      : 'border border-amber-400/30 bg-amber-500/15 text-amber-200'
+                      ? isFullscreen
+                        ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : isFullscreen
+                        ? 'border-amber-400/30 bg-amber-500/15 text-amber-200'
+                        : 'border-amber-200 bg-amber-50 text-amber-800'
                   }`}
                 >
                   {meshTelemetry.is3dSurfaceValid
-                    ? `Depth 3D OK (${meshTelemetry.depthRelief})`
+                    ? `Kedalaman 3D OK (${meshTelemetry.depthRelief})`
                     : 'Cek Kedalaman 3D'}
                 </span>
               </>
@@ -370,18 +446,30 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           <p
             role={error ? 'alert' : 'status'}
             aria-live="polite"
-            className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-semibold ${
+            className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-semibold ${
               error
-                ? 'border-rose-400/30 bg-rose-500/15 text-rose-200'
+                ? isFullscreen
+                  ? 'border-rose-400/35 bg-rose-950 text-rose-100'
+                  : 'border-rose-300 bg-rose-50 text-rose-900'
                 : frameFits
-                  ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
+                  ? isFullscreen
+                    ? 'border-emerald-400/35 bg-emerald-950 text-emerald-100'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-900'
                   : loadingModels
-                    ? 'border-cyan-400/25 bg-cyan-500/10 text-cyan-100'
-                    : 'border-amber-400/25 bg-amber-500/12 text-amber-100'
+                    ? isFullscreen
+                      ? 'border-sky-400/30 bg-slate-900 text-sky-100'
+                      : 'border-sky-200 bg-sky-50 text-sky-900'
+                    : isFullscreen
+                      ? 'border-amber-400/30 bg-amber-950 text-amber-100'
+                      : 'border-amber-300 bg-amber-50 text-amber-900'
             }`}
           >
-            {loadingModels && !error && <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />}
-            {!loadingModels && !error && <ScanFace aria-hidden="true" className="h-4 w-4 shrink-0" />}
+            {loadingModels && !error && (
+              <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />
+            )}
+            {!loadingModels && !error && (
+              <ScanFace aria-hidden="true" className="h-4 w-4 shrink-0" />
+            )}
             <span>{error || status}</span>
           </p>
 
@@ -390,25 +478,39 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
               aria-label={`Progres perekaman 3D Face Mesh ${captureProgress} dari ${ENROLLMENT_REQUIRED_SAMPLES}`}
               className="flex gap-2"
             >
-              {Array.from({ length: ENROLLMENT_REQUIRED_SAMPLES }, (_, index) => index + 1).map((sample) => (
-                <div
-                  key={sample}
-                  className={`h-2 flex-1 rounded-full transition-colors ${
-                    captureProgress >= sample ? 'bg-emerald-400' : 'bg-white/10'
-                  }`}
-                />
-              ))}
+              {Array.from({ length: ENROLLMENT_REQUIRED_SAMPLES }, (_, index) => index + 1).map(
+                (sample) => (
+                  <div
+                    key={sample}
+                    className={`h-2 flex-1 rounded-full transition-colors ${
+                      captureProgress >= sample
+                        ? 'bg-emerald-600'
+                        : isFullscreen
+                          ? 'bg-white/15'
+                          : 'bg-slate-200'
+                    }`}
+                  />
+                )
+              )}
             </div>
           )}
 
           <div className="flex items-center justify-between gap-3 pt-1">
-            <p className="text-[11px] leading-relaxed text-slate-400">
+            <p
+              className={`text-[11px] leading-relaxed ${
+                isFullscreen ? 'text-slate-300' : 'text-slate-600'
+              }`}
+            >
               Diproses lokal di perangkat; foto tidak pernah disimpan atau dikirim.
             </p>
             <button
               type="button"
               onClick={onClose}
-              className="shrink-0 rounded-xl bg-white/[0.07] px-4 py-2 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/[0.14]"
+              className={`min-h-[40px] shrink-0 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                isFullscreen
+                  ? 'border border-white/20 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                  : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+              }`}
             >
               Tutup
             </button>

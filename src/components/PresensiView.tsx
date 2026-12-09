@@ -221,6 +221,15 @@ export const PresensiView: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!isFullscreenScan) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreenScan(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreenScan]);
+
+  useEffect(() => {
     const loadStudents = async () => {
       const res = await callAPI('getDaftarSiswa', { kelas: DEFAULT_KELAS });
       if (res.success && Array.isArray(res.data)) {
@@ -337,7 +346,7 @@ export const PresensiView: React.FC = () => {
       const studentName = res.nama || 'Siswa';
       const finalStatus = res.status || statusInput;
       const recordedNomorQr = res.nomorQr || nomorQr;
-      const attendanceMessage = `Presensi Berhasil: ${studentName} (${recordedNomorQr}) — Status: ${finalStatus}`;
+      const attendanceMessage = `Presensi Berhasil: ${studentName} (${recordedNomorQr}), Status: ${finalStatus}`;
       if (res.whatsapp && !res.whatsapp.success) {
         showNotification(
           `${attendanceMessage} · WhatsApp tidak terkirim: ${res.whatsapp.message}`,
@@ -572,31 +581,31 @@ export const PresensiView: React.FC = () => {
     switch (status) {
       case 'Hadir':
         return (
-          <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+          <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
             Hadir
           </span>
         );
       case 'Terlambat':
         return (
-          <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-inset ring-amber-400/30">
+          <span className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800">
             Terlambat
           </span>
         );
       case 'Izin':
         return (
-          <span className="rounded-full bg-sky-400/15 px-2.5 py-0.5 text-xs font-bold text-sky-300 ring-1 ring-inset ring-sky-400/30">
+          <span className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800">
             Izin
           </span>
         );
       case 'Sakit':
         return (
-          <span className="rounded-full bg-violet-400/15 px-2.5 py-0.5 text-xs font-bold text-violet-300 ring-1 ring-inset ring-violet-400/30">
+          <span className="rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-xs font-bold text-purple-700">
             Sakit
           </span>
         );
       case 'Alpa':
         return (
-          <span className="rounded-full bg-rose-400/15 px-2.5 py-0.5 text-xs font-bold text-rose-300 ring-1 ring-inset ring-rose-400/30">
+          <span className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-bold text-rose-800">
             Alpa
           </span>
         );
@@ -611,70 +620,83 @@ export const PresensiView: React.FC = () => {
     { id: 'manual' as const, label: 'Input Manual', icon: UserCheck }
   ];
 
+  const handleMethodKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const nextIdx =
+      e.key === 'ArrowRight'
+        ? (idx + 1) % methodTabs.length
+        : (idx - 1 + methodTabs.length) % methodTabs.length;
+    const nextTab = methodTabs[nextIdx];
+    if (nextTab.id !== 'scan') {
+      void stopScanner();
+    }
+    setActiveTab(nextTab.id);
+    const btnId =
+      nextTab.id === 'face'
+        ? 'tabFaceBtn'
+        : nextTab.id === 'scan'
+          ? 'tabScanBtn'
+          : 'tabManualBtn';
+    document.getElementById(btnId)?.focus();
+  };
+
   return (
     <div className="space-y-6">
-      {/* Studio Header & Sculpted Sub-Method Switcher */}
+      {/* Studio Header & Liquid Glass Sub-Method Switcher (R-10 Element #2, no eyebrow pill above H1) */}
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">
-            Terminal Kehadiran Harian
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            Presensi Kelas {DEFAULT_KELAS}
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+            Presensi Harian Kelas {DEFAULT_KELAS}
           </h1>
-          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Pilih pemindaian biometrik 3D Face Mesh, kode kartu QR, atau pencatatan manual petugas.
+          <p className="mt-1 text-xs text-slate-600 sm:text-sm">
+            Pilih verifikasi wajah 3D Face Mesh, pindai kode kartu QR, atau pencatatan manual petugas.
           </p>
         </div>
 
         <div
           role="tablist"
           aria-label="Metode presensi harian"
-          className="tab-scroller inline-flex self-start rounded-2xl border border-white/[0.09] bg-slate-950/75 p-1.5 backdrop-blur-xl md:self-auto"
+          className="liquid-glass tab-scroller inline-flex self-start rounded-[18px] p-1.5 md:self-auto"
         >
-          {methodTabs.map((tab) => {
+          {methodTabs.map((tab, idx) => {
             const Icon = tab.icon;
             const selected = activeTab === tab.id;
+            const btnId =
+              tab.id === 'face'
+                ? 'tabFaceBtn'
+                : tab.id === 'scan'
+                  ? 'tabScanBtn'
+                  : 'tabManualBtn';
             return (
               <button
                 key={tab.id}
-                id={
-                  tab.id === 'face'
-                    ? 'tabFaceBtn'
-                    : tab.id === 'scan'
-                      ? 'tabScanBtn'
-                      : 'tabManualBtn'
-                }
+                id={btnId}
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                aria-controls={`panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
+                onKeyDown={(e) => handleMethodKeyDown(e, idx)}
                 onClick={() => {
                   if (tab.id !== 'scan') {
                     void stopScanner();
                   }
                   setActiveTab(tab.id);
                 }}
-                className={`group relative flex flex-none items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all sm:text-sm ${
+                className={`group relative flex min-h-[42px] flex-none items-center gap-2 rounded-xl px-4 py-2 text-xs transition-colors sm:text-sm ${
                   selected
-                    ? 'bg-gradient-to-b from-cyan-400/20 to-blue-500/12 text-white shadow-[0_6px_18px_-4px_rgba(34,211,238,0.3)] ring-1 ring-inset ring-cyan-300/35'
-                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+                    ? 'bg-sky-700 font-bold text-white shadow-2xs'
+                    : 'font-semibold text-slate-700 hover:bg-white/80 hover:text-slate-900 active:bg-slate-200/60'
                 }`}
               >
                 <Icon
                   aria-hidden="true"
-                  className={`h-4 w-4 transition-transform duration-200 ${
-                    selected
-                      ? 'scale-105 text-cyan-300'
-                      : 'text-slate-400 group-hover:-translate-y-0.5 group-hover:text-cyan-200'
+                  className={`h-4 w-4 ${
+                    selected ? 'text-white' : 'text-slate-600 group-hover:text-sky-700'
                   }`}
                 />
                 <span>{tab.label}</span>
-                {selected && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-3.5 bottom-0 border-b-2 border-cyan-300"
-                  />
-                )}
               </button>
             );
           })}
@@ -683,11 +705,22 @@ export const PresensiView: React.FC = () => {
 
       {/* Main 12-Column Workspace */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-7">
+        <div
+          id={`panel-${activeTab}`}
+          role="tabpanel"
+          aria-labelledby={
+            activeTab === 'face'
+              ? 'tabFaceBtn'
+              : activeTab === 'scan'
+                ? 'tabScanBtn'
+                : 'tabManualBtn'
+          }
+          className="space-y-4 lg:col-span-7"
+        >
           {activeTab === 'face' ? (
             <PresensiWajahHarian onAttendance={handleAttendance} />
           ) : activeTab === 'scan' ? (
-            <div className="surface-card space-y-4 rounded-3xl p-5 sm:p-6">
+            <div className="surface-card space-y-4 p-5 sm:p-6">
               <div className="flex flex-wrap items-center gap-2.5">
                 <div className="min-w-[190px] flex-1">
                   <label htmlFor="cameraSelector" className="sr-only">
@@ -698,7 +731,7 @@ export const PresensiView: React.FC = () => {
                     value={selectedFacing}
                     onChange={(e) => setSelectedFacing(e.target.value)}
                     disabled={isScanning}
-                    className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2 text-xs font-semibold text-slate-100 outline-hidden focus:ring-2 focus:ring-cyan-400/50 sm:text-sm"
+                    className="control-input min-h-[44px] w-full px-3.5 py-2 text-xs font-semibold sm:text-sm"
                   >
                     <option value="environment">Kamera Belakang (Utama)</option>
                     <option value="user">Kamera Depan (Selfie)</option>
@@ -715,7 +748,7 @@ export const PresensiView: React.FC = () => {
                     id="btnStartScanner"
                     type="button"
                     onClick={startScanner}
-                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-[0_8px_20px_rgba(34,211,238,0.25)] transition hover:brightness-110 sm:text-sm"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-sky-800 active:bg-sky-900 sm:text-sm"
                   >
                     <Video aria-hidden="true" className="h-4 w-4" />
                     <span>Mulai Kamera QR</span>
@@ -725,15 +758,15 @@ export const PresensiView: React.FC = () => {
                     id="btnStopScanner"
                     type="button"
                     onClick={stopScanner}
-                    className="inline-flex items-center gap-2 rounded-xl bg-rose-500/20 px-4 py-2 text-xs font-bold text-rose-200 ring-1 ring-inset ring-rose-400/35 transition hover:bg-rose-500/30 sm:text-sm"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-800 transition hover:bg-rose-100 active:bg-rose-200 sm:text-sm"
                   >
                     <Square aria-hidden="true" className="h-4 w-4" />
                     <span>Hentikan</span>
                   </button>
                 )}
 
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.1]">
-                  <Upload aria-hidden="true" className="h-3.5 w-3.5 text-cyan-300" />
+                <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100">
+                  <Upload aria-hidden="true" className="h-3.5 w-3.5 text-sky-700" />
                   <span>Unggah QR</span>
                   <input type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
                 </label>
@@ -747,7 +780,7 @@ export const PresensiView: React.FC = () => {
                     }
                     setIsFullscreenScan(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400/12 px-3.5 py-2 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/30 transition hover:bg-cyan-400/20"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-800 transition hover:bg-sky-100 active:bg-sky-200"
                 >
                   <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
                   <span>Layar Penuh</span>
@@ -758,7 +791,11 @@ export const PresensiView: React.FC = () => {
                 className={
                   isFullscreenScan
                     ? 'fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col items-center justify-center bg-black'
-                    : 'relative flex min-h-[340px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/[0.08] bg-slate-950'
+                    : `relative flex min-h-[340px] flex-col items-center justify-center overflow-hidden rounded-2xl border ${
+                        isScanning
+                          ? 'border-slate-800 bg-slate-950'
+                          : 'border-slate-200 bg-slate-50'
+                      }`
                 }
               >
                 {isFullscreenScan && (
@@ -766,9 +803,9 @@ export const PresensiView: React.FC = () => {
                     type="button"
                     onClick={() => setIsFullscreenScan(false)}
                     aria-label="Tutup layar penuh"
-                    className="safe-top absolute top-4 right-4 z-40 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-slate-950/75 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/20"
+                    className="liquid-glass-dark safe-top absolute top-4 right-4 z-40 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white transition hover:bg-slate-900/90"
                   >
-                    <Minimize2 aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                    <Minimize2 aria-hidden="true" className="h-4 w-4 text-sky-300" />
                     <span>Tutup Layar Penuh</span>
                   </button>
                 )}
@@ -781,27 +818,29 @@ export const PresensiView: React.FC = () => {
                 {isFullscreenScan && isScanning && !scanFeedback && (
                   <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
                     <div className="relative h-64 w-64 sm:h-80 sm:w-80">
-                      <span className="absolute top-0 left-0 h-9 w-9 rounded-tl-3xl border-t-3 border-l-3 border-cyan-400" />
-                      <span className="absolute top-0 right-0 h-9 w-9 rounded-tr-3xl border-t-3 border-r-3 border-cyan-400" />
-                      <span className="absolute bottom-0 left-0 h-9 w-9 rounded-bl-3xl border-b-3 border-l-3 border-cyan-400" />
-                      <span className="absolute bottom-0 right-0 h-9 w-9 rounded-br-3xl border-b-3 border-r-3 border-cyan-400" />
+                      <span className="absolute top-0 left-0 h-9 w-9 rounded-tl-2xl border-t-3 border-l-3 border-sky-400" />
+                      <span className="absolute top-0 right-0 h-9 w-9 rounded-tr-2xl border-t-3 border-r-3 border-sky-400" />
+                      <span className="absolute bottom-0 left-0 h-9 w-9 rounded-bl-2xl border-b-3 border-l-3 border-sky-400" />
+                      <span className="absolute bottom-0 right-0 h-9 w-9 rounded-br-2xl border-b-3 border-r-3 border-sky-400" />
                     </div>
                   </div>
                 )}
 
                 {!isScanning && (
-                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-950/92 p-6 text-center">
-                    <div className="mb-4 flex h-15 w-15 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300 ring-1 ring-cyan-300/30">
+                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-50 p-6 text-center">
+                    <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-100 text-sky-700 ring-1 ring-sky-200">
                       <Camera aria-hidden="true" className="h-7 w-7" />
                     </div>
-                    <p className="text-base font-bold text-white">Pemindai QR &amp; Barcode Siap</p>
-                    <p className="mt-1 mb-5 max-w-xs text-xs text-slate-400">
+                    <p className="text-base font-extrabold text-slate-900">
+                      Pemindai QR &amp; Barcode Siap
+                    </p>
+                    <p className="mt-1 mb-5 max-w-xs text-xs text-slate-600">
                       Arahkan kartu identitas siswa ke tengah bingkai kamera.
                     </p>
                     <button
                       type="button"
                       onClick={startScanner}
-                      className="rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_8px_22px_rgba(34,211,238,0.28)] transition hover:brightness-110"
+                      className="min-h-[44px] rounded-xl bg-sky-700 px-5 py-2.5 text-xs font-bold text-white shadow-2xs transition hover:bg-sky-800 active:bg-sky-900"
                     >
                       Aktifkan Kamera QR
                     </button>
@@ -815,40 +854,40 @@ export const PresensiView: React.FC = () => {
                         type="button"
                         onClick={toggleTorch}
                         aria-label="Senter"
-                        className={`flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-sm transition ${
+                        className={`flex h-11 w-11 items-center justify-center rounded-xl border transition ${
                           torchOn
-                            ? 'border-amber-300 bg-amber-400 text-slate-900'
-                            : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+                            ? 'border-amber-300 bg-amber-400 text-slate-950'
+                            : 'border-white/25 bg-slate-900/80 text-white hover:bg-slate-800'
                         }`}
                       >
                         {torchOn ? (
-                          <Flashlight className="h-5 w-5" />
+                          <Flashlight aria-hidden="true" className="h-5 w-5" />
                         ) : (
-                          <FlashlightOff className="h-5 w-5" />
+                          <FlashlightOff aria-hidden="true" className="h-5 w-5" />
                         )}
                       </button>
                     )}
 
                     {zoomSupported && zoomCaps && (
-                      <div className="flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-1 py-1 backdrop-blur-sm">
+                      <div className="flex items-center gap-1 rounded-xl border border-white/25 bg-slate-900/80 px-1 py-1">
                         <button
                           type="button"
                           aria-label="Perkecil zoom"
                           onClick={() => handleZoomChange(zoomValue - zoomCaps.step)}
-                          className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/20"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-white transition hover:bg-white/20"
                         >
-                          <ZoomOut className="h-4 w-4" />
+                          <ZoomOut aria-hidden="true" className="h-4 w-4" />
                         </button>
-                        <span className="w-9 select-none text-center font-mono text-[11px] font-bold text-white">
+                        <span className="w-10 select-none text-center font-mono text-[11px] font-bold text-white">
                           {zoomValue.toFixed(1)}x
                         </span>
                         <button
                           type="button"
                           aria-label="Perbesar zoom"
                           onClick={() => handleZoomChange(zoomValue + zoomCaps.step)}
-                          className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/20"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-white transition hover:bg-white/20"
                         >
-                          <ZoomIn className="h-4 w-4" />
+                          <ZoomIn aria-hidden="true" className="h-4 w-4" />
                         </button>
                       </div>
                     )}
@@ -856,22 +895,22 @@ export const PresensiView: React.FC = () => {
                 )}
 
                 {isFullscreenScan && (
-                  <div className="safe-bottom absolute bottom-5 left-1/2 z-20 max-w-[90%] -translate-x-1/2 rounded-full border border-white/15 bg-slate-950/75 px-4 py-2 text-center text-xs font-medium text-white backdrop-blur-md">
+                  <div className="safe-bottom absolute bottom-5 left-1/2 z-20 max-w-[90%] -translate-x-1/2 rounded-xl border border-white/20 bg-slate-950/85 px-4 py-2 text-center text-xs font-medium text-white">
                     {scannerStatus}
                   </div>
                 )}
 
                 {isFullscreenScan && scanFeedback && (
-                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm">
+                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/85">
                     {scanFeedback.type === 'success' && (
                       <div className="animate-scan-pop flex flex-col items-center px-6 text-center">
                         <div className="relative mb-4 flex items-center justify-center">
                           <span className="animate-scan-ring absolute h-24 w-24 rounded-full border-4 border-emerald-400" />
-                          <div className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-500 shadow-lg shadow-emerald-500/40">
-                            <CheckCircle2 className="h-14 w-14 text-slate-950" />
+                          <div className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-500">
+                            <CheckCircle2 aria-hidden="true" className="h-14 w-14 text-slate-950" />
                           </div>
                         </div>
-                        <p className="mb-1 text-2xl font-black text-white">
+                        <p className="mb-1 text-2xl font-extrabold text-white">
                           {scanFeedback.nama || 'Presensi Berhasil'}
                         </p>
                         <p className="text-sm font-semibold text-emerald-300">
@@ -882,11 +921,11 @@ export const PresensiView: React.FC = () => {
 
                     {scanFeedback.type === 'duplicate' && (
                       <div className="animate-scan-pop flex flex-col items-center px-6 text-center">
-                        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full bg-amber-500 shadow-lg shadow-amber-500/40">
-                          <Monitor className="h-14 w-14 text-slate-950" />
+                        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full bg-amber-500">
+                          <Monitor aria-hidden="true" className="h-14 w-14 text-slate-950" />
                         </div>
-                        <p className="mb-1 text-2xl font-black text-white">
-                          Hebat, {scanFeedback.nama || 'Siswa'}!
+                        <p className="mb-1 text-2xl font-extrabold text-white">
+                          Hebat, {scanFeedback.nama || 'Siswa'}
                         </p>
                         <p className="text-sm font-semibold text-amber-300">
                           {scanFeedback.message}
@@ -896,11 +935,11 @@ export const PresensiView: React.FC = () => {
 
                     {scanFeedback.type === 'error' && (
                       <div className="animate-scan-shake flex flex-col items-center px-6 text-center">
-                        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full bg-rose-600 shadow-lg shadow-rose-600/40">
-                          <XCircle className="h-14 w-14 text-white" />
+                        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full bg-rose-600">
+                          <XCircle aria-hidden="true" className="h-14 w-14 text-white" />
                         </div>
-                        <p className="mb-1 text-xl font-black text-white">Gagal</p>
-                        <p className="max-w-xs text-sm font-semibold text-rose-300">
+                        <p className="mb-1 text-xl font-extrabold text-white">Pemindaian Gagal</p>
+                        <p className="max-w-xs text-sm font-semibold text-rose-200">
                           {scanFeedback.message}
                         </p>
                       </div>
@@ -909,16 +948,16 @@ export const PresensiView: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex items-center justify-between px-1 text-xs text-slate-400">
+              <div className="flex items-center justify-between px-1 text-xs text-slate-600">
                 <span className="truncate font-medium">{scannerStatus}</span>
-                <span className="ml-2 flex shrink-0 items-center gap-1 text-[11px] text-slate-500">
-                  <Volume2 aria-hidden="true" className="h-3.5 w-3.5 text-cyan-400" /> Audio Aktif
+                <span className="ml-2 flex shrink-0 items-center gap-1 text-[11px] font-semibold text-slate-600">
+                  <Volume2 aria-hidden="true" className="h-3.5 w-3.5 text-sky-700" /> Audio Aktif
                 </span>
               </div>
 
               {siswaList.length > 0 && (
-                <div className="border-t border-white/[0.08] pt-3.5">
-                  <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <div className="border-t border-slate-200 pt-3.5">
+                  <div className="mb-2 text-xs font-bold text-slate-700">
                     Uji Cepat Kode Siswa
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -927,7 +966,7 @@ export const PresensiView: React.FC = () => {
                         key={s.nomorQr}
                         type="button"
                         onClick={() => handleAttendance(s.nomorQr, 'Hadir', 'Scan', 'Simulasi Scan')}
-                        className="rounded-lg bg-white/[0.04] px-2.5 py-1 font-mono text-xs text-slate-300 ring-1 ring-inset ring-white/10 transition hover:bg-cyan-400/15 hover:text-cyan-200 hover:ring-cyan-300/30"
+                        className="min-h-[34px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-slate-800 transition hover:border-sky-600 hover:bg-sky-50 hover:text-sky-900"
                       >
                         {s.nomorQr} · {s.nama.split(' ')[0]}
                       </button>
@@ -939,12 +978,12 @@ export const PresensiView: React.FC = () => {
           ) : (
             <form
               onSubmit={handleManualSubmit}
-              className="surface-card space-y-5 rounded-3xl p-5 sm:p-6"
+              className="surface-card space-y-5 p-5 sm:p-6"
             >
               <div className="relative">
                 <label
                   htmlFor="manualSearchInput"
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300"
+                  className="mb-1.5 block text-xs font-bold text-slate-800"
                 >
                   Cari Nama Siswa atau Nomor QR
                 </label>
@@ -964,17 +1003,17 @@ export const PresensiView: React.FC = () => {
                       }
                     }}
                     onFocus={() => setShowAutocomplete(true)}
-                    className="w-full rounded-xl border border-white/12 bg-slate-950/70 py-2.5 pr-4 pl-10 text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+                    className="control-input min-h-[44px] w-full py-2.5 pr-4 pl-10 text-sm font-medium"
                     required
                   />
                   <Search
                     aria-hidden="true"
-                    className="absolute top-3 left-3.5 h-4 w-4 text-slate-400"
+                    className="pointer-events-none absolute top-3.5 left-3.5 h-4 w-4 text-slate-500"
                   />
                 </div>
 
                 {showAutocomplete && filteredAutocomplete.length > 0 && (
-                  <div className="absolute top-full right-0 left-0 z-20 mt-1.5 divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/15 bg-slate-900/98 shadow-2xl backdrop-blur-xl">
+                  <div className="absolute top-full right-0 left-0 z-20 mt-1.5 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-300 bg-white shadow-lg">
                     {filteredAutocomplete.map((s) => (
                       <button
                         key={s.nomorQr}
@@ -986,10 +1025,10 @@ export const PresensiView: React.FC = () => {
                           setManualConfirmChecked(false);
                           setShowAutocomplete(false);
                         }}
-                        className="flex w-full items-center justify-between px-4 py-2.5 text-left text-sm transition hover:bg-cyan-400/12"
+                        className="flex min-h-[44px] w-full items-center justify-between px-4 py-2.5 text-left text-sm transition hover:bg-sky-50"
                       >
-                        <span className="font-semibold text-slate-100">{s.nama}</span>
-                        <span className="rounded-md bg-cyan-400/15 px-2 py-0.5 font-mono text-xs font-bold text-cyan-300">
+                        <span className="font-semibold text-slate-900">{s.nama}</span>
+                        <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-xs font-bold text-sky-800">
                           {s.nomorQr}
                         </span>
                       </button>
@@ -998,47 +1037,46 @@ export const PresensiView: React.FC = () => {
                 )}
               </div>
 
-              <div>
-                <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300">
+              <fieldset>
+                <legend className="mb-1.5 block text-xs font-bold text-slate-800">
                   Status Kehadiran
-                </span>
+                </legend>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {(['Hadir', 'Izin', 'Sakit', 'Alpa'] as StatusPresensi[]).map((st) => (
                     <button
                       key={st}
                       type="button"
+                      aria-pressed={manualStatus === st}
                       onClick={() => {
                         setManualStatus(st);
                         setManualConfirmChecked(false);
                       }}
-                      className={`rounded-xl py-2.5 px-3 text-center text-xs font-bold transition sm:text-sm ${
+                      className={`min-h-[44px] rounded-xl py-2.5 px-3 text-center text-xs font-bold transition sm:text-sm ${
                         manualStatus === st
-                          ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_18px_rgba(34,211,238,0.28)]'
-                          : 'bg-white/[0.04] text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.09]'
+                          ? 'bg-sky-700 text-white shadow-2xs'
+                          : 'border border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-50'
                       }`}
                     >
                       {st}
                     </button>
                   ))}
                 </div>
-              </div>
+              </fieldset>
 
-              <div className="surface-subcard rounded-2xl p-3.5">
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-                  Validasi Petugas
-                </p>
-                <label className="flex items-start gap-3 text-sm text-slate-300">
+              <div className="surface-subcard p-3.5">
+                <p className="mb-2 text-xs font-bold text-sky-800">Validasi Petugas</p>
+                <label className="flex items-start gap-3 text-sm text-slate-700">
                   <input
                     id="manualConfirmCheckbox"
                     type="checkbox"
                     checked={manualConfirmChecked}
                     onChange={(e) => setManualConfirmChecked(e.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-400 focus:ring-cyan-400"
+                    className="mt-1 h-4 w-4 rounded border-slate-400 text-sky-700 focus:ring-sky-700"
                   />
                   <span className="leading-relaxed">
                     Saya memverifikasi data siswa{' '}
-                    <strong className="text-white">{manualNama || 'belum dipilih'}</strong> dengan
-                    status <strong className="text-cyan-300">{manualStatus}</strong>.
+                    <strong className="text-slate-900">{manualNama || 'belum dipilih'}</strong>{' '}
+                    dengan status <strong className="text-sky-800">{manualStatus}</strong>.
                   </span>
                 </label>
               </div>
@@ -1046,7 +1084,7 @@ export const PresensiView: React.FC = () => {
               <div>
                 <label
                   htmlFor="manualKetInput"
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300"
+                  className="mb-1.5 block text-xs font-bold text-slate-800"
                 >
                   Keterangan (Opsional)
                 </label>
@@ -1056,7 +1094,7 @@ export const PresensiView: React.FC = () => {
                   value={manualKeterangan}
                   onChange={(e) => setManualKeterangan(e.target.value)}
                   placeholder="Contoh: Surat izin dokter, kegiatan lomba sekolah, dsb."
-                  className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+                  className="control-input w-full px-3.5 py-2.5 text-sm font-medium"
                 />
               </div>
 
@@ -1064,7 +1102,7 @@ export const PresensiView: React.FC = () => {
                 id="btnSubmitManual"
                 type="submit"
                 disabled={submittingManual || !manualNomorQr || !manualConfirmChecked}
-                className="w-full rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 py-3 text-sm font-extrabold text-slate-950 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition hover:brightness-110 disabled:opacity-45"
+                className="min-h-[46px] w-full rounded-xl bg-sky-700 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-45"
               >
                 {submittingManual ? 'Menyimpan Presensi...' : 'Konfirmasi & Simpan Presensi'}
               </button>
@@ -1076,21 +1114,21 @@ export const PresensiView: React.FC = () => {
               role={notif.isError ? 'alert' : 'status'}
               className={`flex items-start gap-3 rounded-2xl border p-4 ${
                 notif.isError
-                  ? 'border-rose-400/30 bg-rose-500/12 text-rose-200'
-                  : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200'
+                  ? 'border-rose-300 bg-rose-50 text-rose-900'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-900'
               }`}
             >
               {notif.isError ? (
-                <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+                <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" />
               ) : (
                 <CheckCircle2
                   aria-hidden="true"
-                  className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400"
+                  className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700"
                 />
               )}
               <div className="flex-1">
                 <p className="text-sm font-semibold">{notif.message}</p>
-                <p className="mt-0.5 font-mono text-[11px] opacity-75">Waktu: {notif.time}</p>
+                <p className="mt-0.5 font-mono text-[11px] opacity-80">Waktu: {notif.time}</p>
               </div>
             </div>
           )}
@@ -1099,28 +1137,28 @@ export const PresensiView: React.FC = () => {
             <section
               className={`rounded-2xl border p-4 ${
                 scanResult.whatsappStatus === 'sent'
-                  ? 'border-emerald-400/30 bg-emerald-500/10'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
                   : scanResult.whatsappStatus === 'failed' ||
                       scanResult.whatsappStatus === 'not-sent'
-                    ? 'border-rose-400/30 bg-rose-500/10'
-                    : 'border-amber-400/30 bg-amber-500/10'
+                    ? 'border-rose-300 bg-rose-50 text-rose-950'
+                    : 'border-amber-300 bg-amber-50 text-amber-950'
               }`}
               aria-live="polite"
             >
               <div className="flex items-start gap-3">
                 {scanResult.whatsappStatus === 'sent' ? (
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                  <CheckCircle2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
                 ) : scanResult.whatsappStatus === 'failed' ||
                   scanResult.whatsappStatus === 'not-sent' ? (
-                  <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+                  <XCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" />
                 ) : (
-                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+                  <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
                 )}
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-bold text-white">Hasil Presensi &amp; WhatsApp</h3>
-                  <p className="mt-1 text-xs font-semibold text-cyan-200">{scanResult.nama}</p>
-                  <p className="mt-1.5 text-sm text-slate-200">{scanResult.attendanceMessage}</p>
-                  <p className="mt-1.5 text-xs font-bold text-slate-100">
+                  <h3 className="text-sm font-bold text-slate-900">Hasil Presensi &amp; WhatsApp</h3>
+                  <p className="mt-1 text-xs font-bold text-sky-800">{scanResult.nama}</p>
+                  <p className="mt-1.5 text-sm text-slate-800">{scanResult.attendanceMessage}</p>
+                  <p className="mt-1.5 text-xs font-bold text-slate-900">
                     WhatsApp:{' '}
                     {scanResult.whatsappStatus === 'sent'
                       ? 'Diterima Fonnte'
@@ -1130,7 +1168,7 @@ export const PresensiView: React.FC = () => {
                           ? 'Tidak dikirim ulang'
                           : 'Belum dapat dipastikan'}
                   </p>
-                  <p className="mt-1 break-words text-xs leading-relaxed text-slate-400">
+                  <p className="mt-1 break-words text-xs leading-relaxed text-slate-700">
                     {scanResult.whatsappMessage}
                   </p>
                 </div>
@@ -1140,27 +1178,30 @@ export const PresensiView: React.FC = () => {
         </div>
 
         {/* Right Stream: Session Logs */}
-        <aside className="surface-card flex flex-col overflow-hidden rounded-3xl lg:col-span-5">
-          <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+        <aside className="surface-card flex flex-col overflow-hidden lg:col-span-5">
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
             <div className="flex items-center gap-2.5">
-              <span className="icon-halo flex h-8 w-8 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+              <span className="icon-halo flex h-8 w-8 items-center justify-center bg-sky-50 text-sky-700 ring-1 ring-sky-200">
                 <History aria-hidden="true" className="h-4 w-4" />
               </span>
               <div>
-                <h2 className="text-sm font-bold text-white">Log Aktivitas Sesi</h2>
-                <p className="text-[11px] text-slate-400">Rekaman langsung perangkat ini</p>
+                <h2 className="text-sm font-bold text-slate-900">Log Aktivitas Sesi</h2>
+                <p className="text-[11px] text-slate-600">Rekaman langsung perangkat ini</p>
               </div>
             </div>
-            <span className="tabular-nums rounded-full bg-cyan-400/12 px-2.5 py-1 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
+            <span className="tabular-nums rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-800">
               {sessionLogs.length} Tercatat
             </span>
           </div>
 
-          <div className="max-h-[480px] flex-1 divide-y divide-white/[0.06] overflow-y-auto px-5 py-2">
+          <div className="max-h-[480px] flex-1 divide-y divide-slate-200 overflow-y-auto px-5 py-2">
             {sessionLogs.length === 0 ? (
-              <div className="py-16 text-center text-xs text-slate-400">
-                <Clock aria-hidden="true" className="mx-auto mb-2.5 h-8 w-8 text-slate-600" />
-                Belum ada presensi tercatat pada sesi aktif ini.
+              <div className="py-16 text-center text-xs text-slate-600">
+                <Clock aria-hidden="true" className="mx-auto mb-2.5 h-8 w-8 text-slate-400" />
+                <p className="font-semibold text-slate-800">Belum ada presensi di sesi ini</p>
+                <p className="mt-1 text-xs text-slate-600">
+                  Hasil pemindaian wajah 3D atau QR akan langsung muncul di sini.
+                </p>
               </div>
             ) : (
               sessionLogs.map((log, index) => (
@@ -1169,16 +1210,16 @@ export const PresensiView: React.FC = () => {
                   className="flex items-center justify-between gap-3 py-3"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-bold text-slate-100">{log.nama}</div>
-                    <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-slate-400">
-                      <span className="text-cyan-300">{log.nomorQr}</span>
-                      <span>•</span>
+                    <div className="truncate text-sm font-bold text-slate-900">{log.nama}</div>
+                    <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-slate-600">
+                      <span className="font-bold text-sky-800">{log.nomorQr}</span>
+                      <span>·</span>
                       <span>{log.metode}</span>
                     </div>
                   </div>
                   <div className="shrink-0 text-right">
                     {getStatusBadge(log.status)}
-                    <div className="mt-1 font-mono text-[10px] text-slate-500">{log.jam}</div>
+                    <div className="mt-1 font-mono text-[10px] text-slate-600">{log.jam}</div>
                   </div>
                 </div>
               ))

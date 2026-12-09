@@ -11,7 +11,11 @@ import {
   Square
 } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
-import { getOnlineAttendanceSession, submitOnlineAttendance, verifyOnlineAttendance } from '../services/api';
+import {
+  getOnlineAttendanceSession,
+  submitOnlineAttendance,
+  verifyOnlineAttendance
+} from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
 import {
   appendConsistentFace3dSample,
@@ -85,7 +89,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
           setError(response.message || 'Tautan sesi tidak valid atau sudah kedaluwarsa.');
         }
       } catch {
-        if (mounted) setError('Tidak dapat memeriksa tautan sesi. Periksa koneksi internet lalu coba lagi.');
+        if (mounted)
+          setError('Tidak dapat memeriksa tautan sesi. Periksa koneksi internet lalu coba lagi.');
       } finally {
         if (mounted) setLoading(false);
       }
@@ -146,7 +151,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-      } else if ((document as any).webkitFullscreenElement && (document as any).webkitExitFullscreen) {
+      } else if (
+        (document as any).webkitFullscreenElement &&
+        (document as any).webkitExitFullscreen
+      ) {
         await (document as any).webkitExitFullscreen();
       }
     } catch {
@@ -154,16 +162,19 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     }
   };
 
-  useEffect(() => () => {
-    scanningRef.current = false;
-    if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    clearFaceMesh3dOverlay(meshCanvasRef.current);
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => undefined);
-    }
-    if (audioContextRef.current) void audioContextRef.current.close();
-  }, []);
+  useEffect(
+    () => () => {
+      scanningRef.current = false;
+      if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      clearFaceMesh3dOverlay(meshCanvasRef.current);
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
+      if (audioContextRef.current) void audioContextRef.current.close();
+    },
+    []
+  );
 
   const playFeedbackSound = (matched: boolean) => {
     const audioContext = audioContextRef.current;
@@ -217,7 +228,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     try {
       const response = await verifyOnlineAttendance(token, sample.descriptor, sample.mesh3d);
       if (!response.success) {
-        setSubmission({ message: response.message || 'Wajah tidak dapat diverifikasi. Coba lagi.', error: true });
+        setSubmission({
+          message: response.message || 'Wajah tidak dapat diverifikasi. Coba lagi.',
+          error: true
+        });
         playFeedbackSound(false);
         return;
       }
@@ -228,7 +242,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       });
       playFeedbackSound(true);
     } catch {
-      setSubmission({ message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.', error: true });
+      setSubmission({
+        message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.',
+        error: true
+      });
       playFeedbackSound(false);
     } finally {
       attendanceRequestRef.current = false;
@@ -248,7 +265,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         verifiedAttendance.mesh3d
       );
       if (!response.success) {
-        setSubmission({ message: response.message || 'Presensi tidak dapat disimpan. Coba lagi.', error: true });
+        setSubmission({
+          message: response.message || 'Presensi tidak dapat disimpan. Coba lagi.',
+          error: true
+        });
         playFeedbackSound(false);
         return;
       }
@@ -262,7 +282,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       setVerifiedAttendance(null);
       playFeedbackSound(true);
     } catch {
-      setSubmission({ message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.', error: true });
+      setSubmission({
+        message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.',
+        error: true
+      });
       playFeedbackSound(false);
     } finally {
       attendanceRequestRef.current = false;
@@ -343,7 +366,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       } catch (scanError) {
         stopCamera();
         if (isFullscreen) void exitFullscreen();
-        const detail = scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
+        const detail =
+          scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
         setSubmission({ message: `Pemindaian 3D Face Mesh gagal: ${detail}`, error: true });
         return;
       }
@@ -354,7 +378,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   };
 
   const startFaceScan = async () => {
-    if (!session || cameraStartRequestRef.current || streamRef.current || isScanning || submitting) return;
+    if (!session || cameraStartRequestRef.current || streamRef.current || isScanning || submitting)
+      return;
 
     cameraStartRequestRef.current = true;
     setCameraStarting(true);
@@ -397,7 +422,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     } catch (scanError) {
       stopCamera();
       const detail = scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
-      setSubmission({ message: `Pemindaian 3D Face Mesh tidak dapat dimulai: ${detail}`, error: true });
+      setSubmission({
+        message: `Pemindaian 3D Face Mesh tidak dapat dimulai: ${detail}`,
+        error: true
+      });
     } finally {
       cameraStartRequestRef.current = false;
     }
@@ -444,48 +472,50 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
           : scanStatus || 'Posisikan wajahmu dalam kamera';
 
   return (
-    <main
-      className={`digital-app-shell flex min-h-[100dvh] items-center justify-center px-4 py-8 text-slate-100 ${
-        submission?.error ? 'bg-rose-950' : ''
-      }`}
-    >
-      <div className="digital-grid" />
-      <section className="surface-card relative z-10 w-full max-w-lg space-y-5 rounded-3xl p-5 sm:p-7">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-tr from-cyan-400/25 to-indigo-500/25 text-cyan-300 ring-1 ring-cyan-300/30">
-              <GraduationCap aria-hidden="true" className="h-6 w-6" />
-            </div>
-            <div>
-              <h1 className="text-lg font-extrabold text-white sm:text-xl">Presensi Daring • 3D Mesh</h1>
-              <p className="text-xs text-slate-400">Kelas {session?.kelas || '8.G'} · SMPN 18 Padang</p>
-            </div>
+    <main className="digital-app-shell flex min-h-[100dvh] flex-col items-center justify-center px-4 py-8">
+      {/* Liquid Glass Top Capsule (R-10 Element #1 on Student Online Portal) */}
+      <div className="liquid-glass mb-4 flex w-full max-w-lg items-center justify-between gap-3 rounded-[20px] px-4 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-700 text-white">
+            <GraduationCap aria-hidden="true" className="h-5 w-5" />
           </div>
-
-          {cameraViewActive && (
-            <button
-              type="button"
-              onClick={() => void (isFullscreen ? exitFullscreen() : enterFullscreen())}
-              className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400/15 px-3.5 py-2 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/30 transition hover:bg-cyan-400/25"
-            >
-              <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
-              <span>Layar Penuh</span>
-            </button>
-          )}
+          <div>
+            <h1 className="text-base font-extrabold text-slate-900 sm:text-lg">
+              Presensi Daring 3D Mesh
+            </h1>
+            <p className="text-xs font-medium text-slate-600">
+              Kelas {session?.kelas || '8.G'} · SMP Negeri 18 Padang
+            </p>
+          </div>
         </div>
 
+        {cameraViewActive && (
+          <button
+            type="button"
+            onClick={() => void (isFullscreen ? exitFullscreen() : enterFullscreen())}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 transition hover:bg-sky-100"
+          >
+            <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
+            <span>Layar Penuh</span>
+          </button>
+        )}
+      </div>
+
+      <section className="surface-card relative z-10 w-full max-w-lg space-y-5 p-5 sm:p-7">
         {loading ? (
-          <p className="flex items-center gap-2 text-sm text-slate-300">
-            <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-cyan-300" /> Memeriksa tautan sesi...
+          <p role="status" className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-sky-700" /> Memeriksa
+            tautan sesi presensi...
           </p>
         ) : error ? (
-          <p role="alert" className="rounded-2xl border border-rose-300/30 bg-rose-950/50 p-4 text-sm text-rose-200">
-            {error}
-          </p>
+          <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900">
+            <p className="font-bold">Tautan tidak dapat digunakan</p>
+            <p className="mt-1 text-xs text-rose-800">{error}</p>
+          </div>
         ) : session ? (
           <>
-            <p className="text-xs text-slate-400">
-              Sesi kelas <strong className="text-slate-200">{session.kelas}</strong> aktif sampai{' '}
+            <p className="text-xs text-slate-600">
+              Sesi kelas <strong className="text-slate-900">{session.kelas}</strong> aktif sampai{' '}
               {new Date(session.expiresAt).toLocaleString('id-ID')}.
             </p>
 
@@ -497,10 +527,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   className={
                     isFullscreen
                       ? 'fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col justify-between overflow-hidden bg-black'
-                      : `relative mx-auto aspect-square w-[min(74vw,320px)] overflow-hidden rounded-full bg-slate-950 ring-4 shadow-xl transition-all ${
-                          isLockedState
-                            ? 'ring-emerald-400 shadow-emerald-950/50'
-                            : 'ring-cyan-400/70 shadow-cyan-950/40'
+                      : `relative mx-auto aspect-square w-[min(74vw,320px)] overflow-hidden rounded-full bg-slate-950 ring-4 transition-all ${
+                          isLockedState ? 'ring-emerald-600' : 'ring-sky-600'
                         }`
                   }
                 >
@@ -509,6 +537,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     autoPlay
                     muted
                     playsInline
+                    width={1280}
+                    height={720}
                     aria-label="Pratinjau kamera untuk pencocokan 3D Face Mesh"
                     className={`${
                       isFullscreen
@@ -526,11 +556,11 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
 
                   {isFullscreen && (
                     <div className="safe-top safe-x relative z-20 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/30 to-transparent pb-6">
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/75 px-3 py-1.5 text-xs font-semibold text-cyan-200 backdrop-blur-md">
-                        <Box aria-hidden="true" className="h-3.5 w-3.5 text-cyan-400" />
-                        3D Mesh • 478 Titik
+                      <span className="liquid-glass-dark inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-white">
+                        <Box aria-hidden="true" className="h-3.5 w-3.5 text-sky-300" />
+                        3D Mesh · 478 Titik
                         {meshTelemetry && (
-                          <span className="font-mono text-slate-300">
+                          <span className="font-mono text-slate-200">
                             · Y:{meshTelemetry.pose.yawDeg}° · Z:{meshTelemetry.depthRelief}
                           </span>
                         )}
@@ -538,18 +568,18 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                       <button
                         type="button"
                         onClick={() => void exitFullscreen()}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-slate-950/75 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-md hover:bg-white/15"
+                        className="liquid-glass-dark inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-900/90"
                       >
-                        <Minimize2 aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                        <Minimize2 aria-hidden="true" className="h-4 w-4 text-sky-300" />
                         <span>Tutup Layar Penuh</span>
                       </button>
                     </div>
                   )}
 
                   {(cameraStarting || submitting) && (
-                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/50">
-                      <p className="flex items-center gap-2 rounded-full bg-black/80 px-4 py-2 text-sm text-white">
-                        <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-cyan-300" />
+                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65">
+                      <p className="flex items-center gap-2 rounded-xl bg-slate-950/90 px-4 py-2 text-sm font-semibold text-white">
+                        <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-sky-300" />
                         {submitting ? 'Memeriksa 3D Face Mesh...' : 'Membuka kamera...'}
                       </p>
                     </div>
@@ -560,7 +590,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                       <div className="mx-auto flex max-w-md flex-col items-center gap-3">
                         <p
                           role="status"
-                          className="w-full rounded-2xl border border-white/15 bg-slate-950/80 px-4 py-3 text-center text-sm font-semibold text-white backdrop-blur-md"
+                          className="w-full rounded-xl border border-white/20 bg-slate-950/85 px-4 py-3 text-center text-sm font-semibold text-white"
                         >
                           {scanStatus || mobileScanMessage}
                         </p>
@@ -569,13 +599,13 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-semibold">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/25 bg-cyan-950/50 px-2.5 py-1 text-cyan-200">
-                    <Box aria-hidden="true" className="h-3.5 w-3.5 text-cyan-400" />
-                    3D Face Mesh • 478 Titik
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold">
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-sky-800">
+                    <Box aria-hidden="true" className="h-3.5 w-3.5" />
+                    3D Face Mesh · 478 Titik
                   </span>
                   {meshTelemetry && (
-                    <span className="rounded-full border border-white/10 bg-slate-900/90 px-2.5 py-1 font-mono text-[11px] text-slate-300">
+                    <span className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 font-mono text-[11px] text-slate-800">
                       Yaw {meshTelemetry.pose.yawDeg}° · Depth {meshTelemetry.depthRelief}
                     </span>
                   )}
@@ -584,12 +614,12 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 {scanStatus && (
                   <p
                     role="status"
-                    className="flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-950/65 px-4 py-3.5 text-sm font-medium text-slate-100"
+                    className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm font-medium text-slate-800"
                   >
                     {isLockedState ? (
-                      <ScanFace aria-hidden="true" className="h-5 w-5 shrink-0 text-emerald-400" />
+                      <ScanFace aria-hidden="true" className="h-5 w-5 shrink-0 text-emerald-700" />
                     ) : (
-                      <CircleAlert aria-hidden="true" className="h-5 w-5 shrink-0 text-cyan-300" />
+                      <CircleAlert aria-hidden="true" className="h-5 w-5 shrink-0 text-sky-700" />
                     )}
                     <span className="hidden sm:inline">{scanStatus}</span>
                     <span className="sm:hidden">{mobileScanMessage}</span>
@@ -601,16 +631,16 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     <button
                       type="button"
                       onClick={() => (isScanning ? stopCamera() : void startFaceScan())}
-                      className="inline-flex items-center gap-2 rounded-xl bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]"
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
                     >
                       <Square aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>{isScanning ? 'Jeda kamera' : 'Aktifkan kamera'}</span>
+                      <span>{isScanning ? 'Jeda Kamera' : 'Aktifkan Kamera'}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => void enterFullscreen()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400/12 px-3.5 py-2 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/25 hover:bg-cyan-400/20"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100"
                     >
                       <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
                       <span>Mode Layar Penuh</span>
@@ -624,45 +654,50 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       </section>
 
       {session && !welcomeAcknowledged && !showResultDialog && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 px-4 py-8 backdrop-blur-sm">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 px-4 py-8">
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="attendance-welcome-title"
-            className="surface-card w-full max-w-md space-y-5 rounded-3xl p-6 text-slate-100 sm:p-8"
+            className="surface-card w-full max-w-md space-y-5 p-6 text-slate-900 shadow-xl sm:p-8"
           >
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-tr from-cyan-400/25 to-indigo-500/25 text-cyan-300 ring-1 ring-cyan-300/30">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-sky-700 text-white">
                 <GraduationCap aria-hidden="true" className="h-7 w-7" />
               </div>
               <div>
-                <h2 id="attendance-welcome-title" className="text-xl font-extrabold text-white">
-                  Selamat datang!
+                <h2 id="attendance-welcome-title" className="text-xl font-extrabold text-slate-900">
+                  Verifikasi Presensi Daring
                 </h2>
-                <p className="text-sm text-slate-400">Presensi 3D Mesh Kelas {session.kelas}</p>
+                <p className="text-sm text-slate-600">Kelas {session.kelas} · SMPN 18 Padang</p>
               </div>
             </div>
-            <p className="text-sm leading-relaxed text-slate-300">
-              Posisikan wajah di tengah kamera (tersedia mode <strong className="text-cyan-200">Layar Penuh</strong> untuk HP &amp; laptop) saat sistem memetakan jaring <strong>3D Face Mesh (478 titik)</strong>. Foto tidak pernah dikirim atau disimpan.
+            <p className="text-sm leading-relaxed text-slate-700">
+              Posisikan wajah di tengah kamera (tersedia mode{' '}
+              <strong className="text-sky-800">Layar Penuh</strong> untuk smartphone &amp; laptop)
+              saat sistem memetakan jaring <strong>3D Face Mesh (478 titik)</strong>. Foto tidak
+              pernah dikirim atau disimpan.
             </p>
-            <div className="surface-subcard space-y-3 rounded-2xl p-4">
-              <p className="text-sm text-slate-300">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Hari/tanggal presensi
+            <div className="surface-subcard space-y-3 p-4">
+              <p className="text-sm text-slate-700">
+                <span className="block text-xs font-bold text-slate-600">
+                  Hari &amp; tanggal presensi
                 </span>
-                <strong className="mt-1 block text-base capitalize text-white">{attendanceDate}</strong>
+                <strong className="mt-0.5 block text-base capitalize text-slate-900">
+                  {attendanceDate}
+                </strong>
               </p>
-              <p className="text-sm text-slate-300">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Batas sesi
-                </span>
-                <strong className="mt-1 block text-base capitalize text-white">{sessionDeadline} WIB</strong>
+              <p className="text-sm text-slate-700">
+                <span className="block text-xs font-bold text-slate-600">Batas waktu sesi</span>
+                <strong className="mt-0.5 block text-base capitalize text-slate-900">
+                  {sessionDeadline} WIB
+                </strong>
               </p>
             </div>
             <button
               type="button"
               onClick={() => setWelcomeAcknowledged(true)}
-              className="w-full rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-3.5 text-sm font-extrabold text-slate-950 shadow-[0_12px_28px_rgba(34,211,238,0.28)] transition hover:brightness-110"
+              className="min-h-[46px] w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-sky-800 active:bg-sky-900"
             >
               Mulai Pindai 3D Face Mesh
             </button>
@@ -671,23 +706,28 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       )}
 
       {showResultDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 px-4 py-8 backdrop-blur-sm" role="presentation">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4 py-8"
+          role="presentation"
+        >
           {submission?.error ? (
             <section
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="attendance-error-title"
-              className="w-full max-w-md space-y-4 rounded-3xl border border-rose-400/35 bg-rose-950/95 p-6 text-center shadow-2xl"
+              className="surface-card w-full max-w-md space-y-4 border-rose-300 p-6 text-center shadow-xl"
             >
-              <CircleAlert aria-hidden="true" className="mx-auto h-14 w-14 text-rose-300" />
-              <h2 id="attendance-error-title" className="text-2xl font-extrabold text-rose-100">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rose-100 text-rose-700">
+                <CircleAlert aria-hidden="true" className="h-8 w-8" />
+              </div>
+              <h2 id="attendance-error-title" className="text-xl font-extrabold text-slate-900">
                 {submission.message.includes('Wajah tidak cocok')
-                  ? '3D Face Mesh tidak cocok'
+                  ? '3D Face Mesh Belum Cocok'
                   : verifiedAttendance
-                    ? 'Presensi belum tersimpan'
-                    : 'Verifikasi gagal'}
+                    ? 'Presensi Belum Tersimpan'
+                    : 'Verifikasi Gagal'}
               </h2>
-              <p className="text-sm text-rose-100/90">{submission.message}</p>
+              <p className="text-sm text-slate-700">{submission.message}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -700,9 +740,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   }
                 }}
                 disabled={submitting}
-                className="w-full rounded-xl bg-rose-200 px-4 py-3 font-bold text-rose-950 hover:bg-white disabled:opacity-50"
+                className="min-h-[44px] w-full rounded-xl bg-rose-700 px-4 py-3 text-sm font-bold text-white hover:bg-rose-800 disabled:opacity-50"
               >
-                {verifiedAttendance ? 'Coba simpan lagi' : 'Coba lagi'}
+                {verifiedAttendance ? 'Coba Simpan Lagi' : 'Pindai Ulang'}
               </button>
             </section>
           ) : verifiedAttendance ? (
@@ -710,23 +750,27 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="attendance-match-title"
-              className="w-full max-w-md space-y-4 rounded-3xl border border-emerald-400/35 bg-emerald-950/95 p-6 text-center shadow-2xl"
+              className="surface-card w-full max-w-md space-y-4 border-emerald-300 p-6 text-center shadow-xl"
             >
-              <Check aria-hidden="true" className="mx-auto h-14 w-14 text-emerald-300" />
-              <h2 id="attendance-match-title" className="text-2xl font-extrabold text-emerald-100">
-                3D Face Mesh cocok
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                <Check aria-hidden="true" className="h-8 w-8" />
+              </div>
+              <h2 id="attendance-match-title" className="text-xl font-extrabold text-slate-900">
+                3D Face Mesh Cocok
               </h2>
-              <p className="text-sm text-emerald-100/90">
-                Topologi 3D wajah cocok dengan siswa <strong>{verifiedAttendance.nama}</strong>. Pastikan nama sudah benar, lalu konfirmasi presensi.
+              <p className="text-sm text-slate-700">
+                Topologi 3D wajah cocok dengan siswa{' '}
+                <strong className="text-slate-900">{verifiedAttendance.nama}</strong>. Pastikan nama
+                sudah benar, lalu simpan presensi.
               </p>
               <button
                 type="button"
                 onClick={() => void confirmAttendance()}
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-300 px-4 py-3 font-bold text-emerald-950 hover:bg-white disabled:opacity-50"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 {submitting && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />}
-                {submitting ? 'Menyimpan presensi...' : 'Konfirmasi & simpan presensi'}
+                {submitting ? 'Menyimpan Presensi...' : 'Konfirmasi & Simpan Presensi'}
               </button>
               <button
                 type="button"
@@ -736,22 +780,24 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   setCameraRestartKey((key) => key + 1);
                 }}
                 disabled={submitting}
-                className="w-full rounded-xl border border-emerald-200/40 px-4 py-2.5 text-sm font-semibold text-emerald-100 hover:bg-emerald-900 disabled:opacity-50"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
               >
-                Pindai ulang
+                Pindai Ulang
               </button>
             </section>
           ) : completed && submission ? (
             <section
               role="status"
               aria-labelledby="attendance-saved-title"
-              className="w-full max-w-md space-y-4 rounded-3xl border border-emerald-400/35 bg-emerald-950/95 p-6 text-center shadow-2xl"
+              className="surface-card w-full max-w-md space-y-4 border-emerald-300 p-6 text-center shadow-xl"
             >
-              <Check aria-hidden="true" className="mx-auto h-14 w-14 text-emerald-300" />
-              <h2 id="attendance-saved-title" className="text-2xl font-extrabold text-emerald-100">
-                Presensi berhasil
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                <Check aria-hidden="true" className="h-8 w-8" />
+              </div>
+              <h2 id="attendance-saved-title" className="text-xl font-extrabold text-slate-900">
+                Presensi Berhasil Dicatat
               </h2>
-              <p className="text-sm text-emerald-100/90">{submission.message}</p>
+              <p className="text-sm text-slate-700">{submission.message}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -759,7 +805,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                   setSubmission(null);
                   setCameraRestartKey((key) => key + 1);
                 }}
-                className="w-full rounded-xl bg-emerald-300 px-4 py-3 font-bold text-emerald-950 hover:bg-white"
+                className="min-h-[44px] w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white hover:bg-sky-800"
               >
                 Selesai
               </button>

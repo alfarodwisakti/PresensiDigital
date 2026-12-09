@@ -66,24 +66,24 @@ export function CookieConsent() {
       {isOpen ? (
         <aside
           aria-label="Pengaturan cookie"
-          className="fixed inset-x-3 bottom-3 z-[100] mx-auto max-w-3xl rounded-2xl border border-slate-700 bg-slate-950/95 p-5 text-slate-100 shadow-2xl backdrop-blur-xl sm:inset-x-5 sm:bottom-5 sm:p-6"
+          className="fixed inset-x-3 bottom-3 z-[100] mx-auto max-w-3xl rounded-2xl border border-slate-300 bg-white p-5 text-slate-900 shadow-xl sm:inset-x-5 sm:bottom-5 sm:p-6"
         >
           <div className="flex items-start gap-3">
-            <Cookie aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-cyan-300" />
+            <Cookie aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-sky-700" />
             <div className="min-w-0">
-              <h2 className="text-base font-bold">Pilihan cookie Anda</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-300">
-                Cookie esensial menyimpan sesi masuk (login) dan pilihan ini agar Anda tetap masuk saat memuat ulang atau membuka kembali halaman. Cookie analitik dan pemasaran tidak digunakan.
+              <h2 className="text-base font-extrabold text-slate-900">Pilihan Cookie Sesi</h2>
+              <p className="mt-1.5 text-sm leading-6 text-slate-700">
+                Cookie esensial menyimpan sesi masuk (login) dan pilihan ini agar Anda tetap masuk saat memuat ulang halaman. Cookie pelacakan atau pemasaran tidak digunakan.
               </p>
               {choice && (
-                <p className="mt-2 text-xs text-cyan-200">
+                <p className="mt-2 text-xs font-semibold text-sky-800">
                   Pilihan tersimpan: {choice === 'all' ? 'setujui semua' : 'hanya yang esensial'}.
                 </p>
               )}
             </div>
           </div>
           {saveError && (
-            <p role="alert" className="mt-3 text-sm text-rose-300">
+            <p role="alert" className="mt-3 text-sm font-semibold text-rose-800">
               Preferensi tidak dapat disimpan. Periksa pengaturan cookie browser lalu coba lagi.
             </p>
           )}
@@ -91,16 +91,16 @@ export function CookieConsent() {
             <button
               type="button"
               onClick={() => chooseConsent('essential')}
-              className="rounded-xl border border-slate-600 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
+              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 transition hover:bg-slate-50"
             >
-              Hanya yang esensial
+              Hanya yang Esensial
             </button>
             <button
               type="button"
               onClick={() => chooseConsent('all')}
-              className="rounded-xl bg-cyan-300 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+              className="min-h-[44px] rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-sky-800"
             >
-              Setujui semua
+              Setujui Semua
             </button>
           </div>
         </aside>
@@ -108,11 +108,13 @@ export function CookieConsent() {
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          aria-label={`Ubah pilihan cookie saat ini: ${choice === 'all' ? 'setujui semua' : 'hanya yang esensial'}`}
-          className="fixed bottom-20 right-3 z-30 inline-flex items-center gap-2 rounded-full border border-white/10 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-xl transition hover:border-cyan-300/40 hover:text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 lg:bottom-5 lg:right-5"
+          aria-label={`Ubah pilihan cookie saat ini: ${
+            choice === 'all' ? 'setujui semua' : 'hanya yang esensial'
+          }`}
+          className="fixed right-3 bottom-20 z-30 inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-sky-600 hover:bg-sky-50 hover:text-sky-900 lg:right-5 lg:bottom-5"
         >
-          <Cookie aria-hidden="true" className="h-4 w-4" />
-          Preferensi cookie
+          <Cookie aria-hidden="true" className="h-4 w-4 text-sky-700" />
+          Preferensi Cookie
         </button>
       )}
     </>

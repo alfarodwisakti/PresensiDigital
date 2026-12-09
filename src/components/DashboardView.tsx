@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Activity,
   AlertCircle,
-  ArrowUpRight,
   BarChart3,
   BookOpen,
   Calendar,
   CheckCircle2,
   Clock,
   HelpCircle,
+  Loader2,
   RefreshCw,
   ScanFace,
   Search,
@@ -113,37 +112,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
     switch (status) {
       case 'Hadir':
         return (
-          <span className="inline-flex items-center rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+          <span className="inline-flex items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
             Hadir
           </span>
         );
       case 'Terlambat':
         return (
-          <span className="inline-flex items-center rounded-full bg-amber-400/15 px-2.5 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-inset ring-amber-400/30">
+          <span className="inline-flex items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800">
             Terlambat
           </span>
         );
       case 'Izin':
         return (
-          <span className="inline-flex items-center rounded-full bg-sky-400/15 px-2.5 py-0.5 text-xs font-bold text-sky-300 ring-1 ring-inset ring-sky-400/30">
+          <span className="inline-flex items-center rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800">
             Izin
           </span>
         );
       case 'Sakit':
         return (
-          <span className="inline-flex items-center rounded-full bg-violet-400/15 px-2.5 py-0.5 text-xs font-bold text-violet-300 ring-1 ring-inset ring-violet-400/30">
+          <span className="inline-flex items-center rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-xs font-bold text-purple-700">
             Sakit
           </span>
         );
       case 'Alpa':
         return (
-          <span className="inline-flex items-center rounded-full bg-rose-400/15 px-2.5 py-0.5 text-xs font-bold text-rose-300 ring-1 ring-inset ring-rose-400/30">
+          <span className="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-bold text-rose-800">
             Alpa
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-slate-200">
+          <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800">
             {status}
           </span>
         );
@@ -155,41 +154,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
       {syncError && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-2xl border border-rose-400/30 bg-rose-500/12 p-4 text-sm text-rose-100"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-950"
         >
-          <WifiOff aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
-          <div>
-            <p className="font-bold">Tidak terhubung ke server pusat</p>
-            <p className="mt-0.5 text-xs text-rose-200/85">
-              {syncError} Data yang tampil mungkin belum tersinkron dengan perangkat lain.
-            </p>
+          <div className="flex items-start gap-3">
+            <WifiOff aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" />
+            <div>
+              <p className="font-bold">Tidak terhubung ke server pusat</p>
+              <p className="mt-0.5 text-xs text-rose-800">
+                {syncError} Periksa jaringan atau tekan Muat Ulang untuk menyinkronkan data terbaru.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="min-h-[40px] rounded-xl border border-rose-300 bg-white px-3.5 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100 active:bg-rose-200"
+          >
+            Coba Lagi
+          </button>
         </div>
       )}
 
-      {/* Architectural Hero Telemetry Header */}
-      <section className="relative overflow-hidden rounded-3xl border border-white/[0.1] bg-gradient-to-br from-slate-900/95 via-[#0b1730] to-indigo-950/85 p-6 shadow-2xl sm:p-7">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-20 h-64 w-64 rounded-full bg-cyan-400/14 blur-3xl"
-        />
-        <div className="relative flex flex-col justify-between gap-5 md:flex-row md:items-center">
-          <div className="space-y-2">
+      {/* Daylight Architectural Header (No redundant eyebrow pill above H1 per R-09) */}
+      <section className="surface-card p-5 sm:p-6">
+        <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
+          <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400/12 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
-                <Activity aria-hidden="true" className="h-3.5 w-3.5 text-cyan-300" />
-                {isVisitor ? 'Pantauan Publik' : 'Pusat Kendali'} · Kelas {DEFAULT_KELAS}
-              </span>
+              <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+                {isVisitor
+                  ? `Monitor Kehadiran Kelas ${DEFAULT_KELAS}`
+                  : `Ringkasan Kehadiran Kelas ${DEFAULT_KELAS}`}
+              </h1>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold ${
                   realtimeActive
-                    ? 'bg-emerald-400/12 text-emerald-200 ring-emerald-400/25'
-                    : 'bg-slate-800/80 text-slate-300 ring-white/10'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-slate-300 bg-slate-100 text-slate-700'
                 }`}
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    realtimeActive ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-slate-400'
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${
+                    realtimeActive ? 'bg-emerald-600' : 'bg-slate-500'
                   }`}
                 />
                 {realtimeActive
@@ -199,22 +205,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
                     : 'Mode Standar'}
               </span>
             </div>
-
-            <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-              {isVisitor ? 'Monitor Kehadiran Kelas 8.G' : 'Ringkasan Kehadiran Harian'}
-            </h1>
-            <p className="max-w-xl text-xs leading-relaxed text-slate-300 sm:text-sm">
+            <p className="max-w-xl text-xs leading-relaxed text-slate-600 sm:text-sm">
               {isVisitor
-                ? 'Pemantauan kehadiran siswa SMPN 18 Padang secara transparan dan real-time.'
-                : 'Pemantauan biometrik 3D Face Mesh, pemindaian QR, dan rekapitulasi kehadiran terpusat.'}
+                ? 'Rekapitulasi kehadiran siswa SMP Negeri 18 Padang hari ini berdasarkan pencatatan kelas.'
+                : 'Pantauan langsung presensi wajah 3D Face Mesh, kode kartu QR, dan pencatatan kehadiran harian.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 self-start rounded-2xl border border-white/12 bg-slate-950/60 px-4 py-3 backdrop-blur-md md:self-auto">
-            <Calendar aria-hidden="true" className="h-5 w-5 text-cyan-300" />
+          <div className="surface-subcard flex items-center gap-3 self-start px-4 py-2.5 md:self-auto">
+            <Calendar aria-hidden="true" className="h-5 w-5 text-sky-700" />
             <div className="text-right">
-              <div className="text-[11px] font-semibold text-slate-400">{todayStr}</div>
-              <div className="font-mono text-lg font-extrabold tracking-wider text-white">
+              <div className="text-[11px] font-semibold text-slate-600">{todayStr}</div>
+              <div className="font-mono text-lg font-extrabold tracking-wider text-slate-900">
                 {currentTime}
               </div>
             </div>
@@ -224,215 +226,217 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
               onClick={() => void loadData()}
               title="Muat ulang data"
               aria-label="Muat ulang data kehadiran"
-              className="ml-1 rounded-xl bg-white/[0.07] p-2.5 text-slate-200 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.14]"
+              className="ml-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100"
             >
-              <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin text-cyan-300' : ''}`} />
+              <RefreshCw
+                aria-hidden="true"
+                className={`h-4 w-4 ${loading ? 'animate-spin text-sky-700' : ''}`}
+              />
             </button>
           </div>
         </div>
       </section>
 
-      {/* Asymmetric Editorial Bento Metrics */}
+      {/* Asymmetric Attendance Breakdown (Featured Primary Stat + 3 Supporting Counts) */}
       <section aria-label="Statistik hari ini" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Primary Featured Metric: Hadir */}
-        <div className="surface-card relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 sm:p-6 lg:col-span-5">
+        <div className="surface-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-5">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-300">
-                Hadir Hari Ini
-              </span>
-              <div className="mt-2 flex items-baseline gap-3">
-                <span className="tabular-nums text-4xl font-black tracking-tight text-white sm:text-5xl">
+              <span className="text-xs font-bold text-emerald-800">Hadir Hari Ini</span>
+              <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
+                <span className="tabular-nums text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl">
                   {data.hadir}
                 </span>
-                <span className="tabular-nums rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
+                <span className="tabular-nums rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                   {hadirPct}% dari tercatat
                 </span>
               </div>
             </div>
-            <span className="icon-halo flex h-12 w-12 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-300">
-              <CheckCircle2 aria-hidden="true" className="h-6 w-6" />
+            <span className="icon-halo flex h-11 w-11 items-center justify-center bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
+              <CheckCircle2 aria-hidden="true" className="h-5 w-5" />
             </span>
           </div>
 
           <div className="mt-5 space-y-2">
-            <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
               <div
                 style={{ width: `${Math.min(100, hadirPct)}%` }}
-                className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-500"
+                className="h-full rounded-full bg-emerald-600 transition-all duration-300"
               />
             </div>
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex items-center justify-between text-xs text-slate-600">
               <span>
-                <strong className="tabular-nums text-slate-200">{onTimeCount}</strong> tepat waktu
+                <strong className="tabular-nums text-slate-900">{onTimeCount}</strong> tepat waktu
               </span>
               <span>
-                <strong className="tabular-nums text-amber-300">{data.terlambat}</strong> terlambat
+                <strong className="tabular-nums text-amber-800">{data.terlambat}</strong> terlambat
               </span>
             </div>
           </div>
         </div>
 
-        {/* Secondary Stat Bento Tiles */}
         <div className="grid grid-cols-3 gap-3 sm:gap-4 lg:col-span-7">
-          <div className="surface-card flex flex-col justify-between rounded-3xl p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                Izin
-              </span>
-              <span className="icon-halo flex h-9 w-9 items-center justify-center rounded-full bg-sky-400/15 text-sky-300">
+          <div className="surface-card flex flex-col justify-between p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-sky-800">Izin</span>
+              <span className="icon-halo flex h-9 w-9 items-center justify-center bg-sky-50 text-sky-700 ring-1 ring-sky-200">
                 <Clock aria-hidden="true" className="h-4 w-4" />
               </span>
             </div>
             <div className="mt-4">
-              <div className="tabular-nums text-3xl font-black text-white">{data.izin}</div>
-              <p className="mt-1 text-[11px] text-slate-400">Terkonfirmasi</p>
+              <div className="tabular-nums text-3xl font-extrabold text-slate-900">{data.izin}</div>
+              <p className="mt-1 text-xs text-slate-600">Terkonfirmasi</p>
             </div>
           </div>
 
-          <div className="surface-card flex flex-col justify-between rounded-3xl p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-violet-300">
-                Sakit
-              </span>
-              <span className="icon-halo flex h-9 w-9 items-center justify-center rounded-full bg-violet-400/15 text-violet-300">
+          <div className="surface-card flex flex-col justify-between p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-purple-800">Sakit</span>
+              <span className="icon-halo flex h-9 w-9 items-center justify-center bg-purple-50 text-purple-700 ring-1 ring-purple-200">
                 <AlertCircle aria-hidden="true" className="h-4 w-4" />
               </span>
             </div>
             <div className="mt-4">
-              <div className="tabular-nums text-3xl font-black text-white">{data.sakit}</div>
-              <p className="mt-1 text-[11px] text-slate-400">Surat / wali</p>
+              <div className="tabular-nums text-3xl font-extrabold text-slate-900">{data.sakit}</div>
+              <p className="mt-1 text-xs text-slate-600">Surat / wali</p>
             </div>
           </div>
 
-          <div className="surface-card flex flex-col justify-between rounded-3xl p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
-                Alpa
-              </span>
-              <span className="icon-halo flex h-9 w-9 items-center justify-center rounded-full bg-rose-400/15 text-rose-300">
+          <div className="surface-card flex flex-col justify-between p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-rose-800">Alpa</span>
+              <span className="icon-halo flex h-9 w-9 items-center justify-center bg-rose-50 text-rose-700 ring-1 ring-rose-200">
                 <XCircle aria-hidden="true" className="h-4 w-4" />
               </span>
             </div>
             <div className="mt-4">
-              <div className="tabular-nums text-3xl font-black text-white">{data.alpa}</div>
-              <p className="mt-1 text-[11px] text-slate-400">Tanpa kabar</p>
+              <div className="tabular-nums text-3xl font-extrabold text-slate-900">{data.alpa}</div>
+              <p className="mt-1 text-xs text-slate-600">Tanpa kabar</p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Fluid Quick-Launch Cards */}
+      {/* Quick-Launch Module Cards (R-08: No decorative arrows on every button; varied primary accent) */}
       <section aria-label="Pintasan modul">
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+        <div
+          className={`grid grid-cols-1 gap-3.5 ${
+            isVisitor ? 'md:grid-cols-2' : 'md:grid-cols-12'
+          }`}
+        >
           <button
             type="button"
             onClick={() => onNavigate(isVisitor ? 'rules' : 'presensi')}
-            className="surface-card group flex items-start justify-between gap-4 rounded-3xl p-5 text-left transition hover:border-cyan-400/35 hover:bg-slate-900/95"
+            className={`group flex min-h-[88px] items-start gap-3.5 rounded-[20px] border p-5 text-left transition ${
+              isVisitor
+                ? 'surface-card hover:border-sky-600 hover:bg-sky-50/40 active:bg-sky-100/50'
+                : 'md:col-span-5 border-sky-700 bg-sky-700 text-white shadow-xs hover:bg-sky-800 active:bg-sky-900'
+            }`}
           >
-            <div className="flex items-start gap-3.5">
-              <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
-                {isVisitor ? (
-                  <BookOpen aria-hidden="true" className="h-5 w-5" />
-                ) : (
-                  <ScanFace aria-hidden="true" className="h-5 w-5" />
-                )}
-              </span>
-              <div>
-                <div className="text-sm font-extrabold text-white group-hover:text-cyan-200">
-                  {isVisitor ? 'Panduan & Aturan' : 'Mulai Presensi 3D'}
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  {isVisitor
-                    ? 'Pelajari ketentuan jam masuk WIB dan perhitungan status kehadiran.'
-                    : 'Buka pemindai wajah 3D Face Mesh layar penuh, QR, atau daring.'}
-                </p>
+            <span
+              className={`icon-halo flex h-11 w-11 shrink-0 items-center justify-center ${
+                isVisitor
+                  ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                  : 'bg-white/15 text-white ring-1 ring-white/25'
+              }`}
+            >
+              {isVisitor ? (
+                <BookOpen aria-hidden="true" className="h-5 w-5" />
+              ) : (
+                <ScanFace aria-hidden="true" className="h-5 w-5" />
+              )}
+            </span>
+            <div>
+              <div
+                className={`text-sm font-extrabold ${
+                  isVisitor ? 'text-slate-900' : 'text-white'
+                }`}
+              >
+                {isVisitor ? 'Lihat Panduan & Jam Masuk' : 'Buka Pemindai Presensi 3D'}
               </div>
+              <p
+                className={`mt-1 text-xs leading-relaxed ${
+                  isVisitor ? 'text-slate-600' : 'text-sky-100'
+                }`}
+              >
+                {isVisitor
+                  ? 'Ketentuan jam masuk WIB, batas keterlambatan, dan hari libur sekolah.'
+                  : 'Mulai verifikasi wajah 3D Face Mesh layar penuh, pindai QR, atau input sesi daring.'}
+              </p>
             </div>
-            <ArrowUpRight
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-cyan-300"
-            />
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('rekap')}
-            className="surface-card group flex items-start justify-between gap-4 rounded-3xl p-5 text-left transition hover:border-emerald-400/35 hover:bg-slate-900/95"
+            className={`surface-card group flex min-h-[88px] items-start gap-3.5 p-5 text-left transition hover:border-sky-600 hover:bg-sky-50/40 active:bg-sky-100/50 ${
+              isVisitor ? '' : 'md:col-span-4'
+            }`}
           >
-            <div className="flex items-start gap-3.5">
-              <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-300">
-                <BarChart3 aria-hidden="true" className="h-5 w-5" />
-              </span>
-              <div>
-                <div className="text-sm font-extrabold text-white group-hover:text-emerald-200">
-                  Analitik &amp; Laporan PDF
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  Tinjau persentase kehadiran per periode dan unduh dokumen rekap resmi.
-                </p>
+            <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center bg-slate-100 text-slate-800 ring-1 ring-slate-200 group-hover:bg-sky-100 group-hover:text-sky-800">
+              <BarChart3 aria-hidden="true" className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="text-sm font-extrabold text-slate-900">
+                Analitik &amp; Laporan PDF
               </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                Tinjau persentase kehadiran per periode dan unduh dokumen rekap resmi.
+              </p>
             </div>
-            <ArrowUpRight
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-emerald-300"
-            />
           </button>
 
           {!isVisitor && (
             <button
               type="button"
               onClick={() => onNavigate('siswa')}
-              className="surface-card group flex items-start justify-between gap-4 rounded-3xl p-5 text-left transition hover:border-indigo-400/35 hover:bg-slate-900/95"
+              className="surface-card group flex min-h-[88px] items-start gap-3.5 p-5 text-left transition hover:border-sky-600 hover:bg-sky-50/40 active:bg-sky-100/50 md:col-span-3"
             >
-              <div className="flex items-start gap-3.5">
-                <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-400/15 text-indigo-300">
-                  <Users aria-hidden="true" className="h-5 w-5" />
-                </span>
-                <div>
-                  <div className="text-sm font-extrabold text-white group-hover:text-indigo-200">
-                    Biometrik &amp; Data Siswa
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                    Kelola pendaftaran 3D Face Mesh siswa dan unduh kartu barcode kelas.
-                  </p>
+              <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center bg-slate-100 text-slate-800 ring-1 ring-slate-200 group-hover:bg-sky-100 group-hover:text-sky-800">
+                <Users aria-hidden="true" className="h-5 w-5" />
+              </span>
+              <div>
+                <div className="text-sm font-extrabold text-slate-900">
+                  Data &amp; Biometrik Siswa
                 </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  Rekam jaring wajah 3D dan cetak kartu QR.
+                </p>
               </div>
-              <ArrowUpRight
-                aria-hidden="true"
-                className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-indigo-300"
-              />
             </button>
           )}
         </div>
       </section>
 
       {/* Live Attendance Stream Table */}
-      <section className="surface-card overflow-hidden rounded-3xl">
-        <div className="flex flex-col justify-between gap-3 border-b border-white/[0.08] p-5 sm:flex-row sm:items-center">
+      <section className="surface-card overflow-hidden">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-base font-extrabold text-white">Aliran Kehadiran Hari Ini</h2>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Daftar siswa kelas {DEFAULT_KELAS} yang telah tercatat pada {todayStr}
+            <h2 className="text-base font-extrabold text-slate-900">Daftar Kehadiran Hari Ini</h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Catatan siswa kelas {DEFAULT_KELAS} pada {todayStr}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative w-full sm:w-64">
+              <label htmlFor="dashboardSearchLog" className="sr-only">
+                Cari nama atau nomor QR pada catatan hari ini
+              </label>
               <Search
                 aria-hidden="true"
-                className="absolute top-2.5 left-3 h-4 w-4 text-slate-400"
+                className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-slate-500"
               />
               <input
+                id="dashboardSearchLog"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari nama atau nomor QR..."
-                aria-label="Cari catatan kehadiran hari ini"
-                className="w-full rounded-xl border border-white/10 bg-slate-950/65 py-1.5 pr-3 pl-9 text-xs font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
+                className="control-input min-h-[40px] w-full py-1.5 pr-3 pl-9 text-xs font-medium"
               />
             </div>
-            <span className="tabular-nums rounded-full bg-white/[0.06] px-3 py-1 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/10">
+            <span className="tabular-nums rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800">
               {filteredLog.length} Catatan
             </span>
           </div>
@@ -441,7 +445,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-white/[0.07] bg-slate-950/45 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
                 <th scope="col" className="px-5 py-3.5">
                   Jam
                 </th>
@@ -459,30 +463,52 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.05]">
-              {filteredLog.length === 0 ? (
+            <tbody className="divide-y divide-slate-200">
+              {loading && data.log.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-14 text-center text-sm text-slate-400">
-                    <HelpCircle aria-hidden="true" className="mx-auto mb-2 h-8 w-8 text-slate-600" />
-                    {searchQuery
-                      ? 'Tidak ada catatan siswa yang cocok dengan pencarian.'
-                      : 'Belum ada presensi yang tercatat untuk hari ini.'}
+                  <td colSpan={5} className="py-12 text-center text-sm font-medium text-slate-600">
+                    <Loader2
+                      aria-hidden="true"
+                      className="mx-auto mb-2 h-6 w-6 animate-spin text-sky-700"
+                    />
+                    Memuat catatan kehadiran hari ini...
+                  </td>
+                </tr>
+              ) : filteredLog.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-14 text-center text-sm text-slate-600">
+                    <HelpCircle
+                      aria-hidden="true"
+                      className="mx-auto mb-2 h-8 w-8 text-slate-400"
+                    />
+                    <p className="font-bold text-slate-800">
+                      {searchQuery
+                        ? 'Tidak ada catatan siswa yang cocok dengan kata kunci tersebut.'
+                        : 'Belum ada presensi yang tercatat untuk hari ini.'}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {searchQuery
+                        ? 'Periksa ejaan nama atau kosongkan kolom pencarian.'
+                        : isVisitor
+                          ? 'Data akan muncul otomatis saat presensi kelas dimulai.'
+                          : 'Buka menu Presensi 3D untuk memulai pemindaian wajah atau kartu QR.'}
+                    </p>
                   </td>
                 </tr>
               ) : (
                 filteredLog.map((row, idx) => (
                   <tr
                     key={`${row.nomorQr}-${row.jam}-${idx}`}
-                    className="transition hover:bg-white/[0.03]"
+                    className="transition hover:bg-slate-50"
                   >
-                    <td className="px-5 py-3.5 font-mono text-xs text-slate-300">{row.jam}</td>
-                    <td className="px-5 py-3.5 font-mono text-xs font-semibold text-cyan-300">
+                    <td className="px-5 py-3.5 font-mono text-xs text-slate-700">{row.jam}</td>
+                    <td className="px-5 py-3.5 font-mono text-xs font-bold text-sky-800">
                       {row.nomorQr}
                     </td>
-                    <td className="px-5 py-3.5 font-semibold text-white">{row.nama}</td>
+                    <td className="px-5 py-3.5 font-semibold text-slate-900">{row.nama}</td>
                     <td className="px-5 py-3.5">{getStatusBadge(row.status)}</td>
                     <td className="px-5 py-3.5">
-                      <span className="inline-flex items-center rounded-lg bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/10">
+                      <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                         {row.metode}
                       </span>
                     </td>

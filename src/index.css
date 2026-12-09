@@ -1,33 +1,31 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  color: #f1f5f9;
-  background-color: #050914;
+  color: #0f172a;
+  background-color: #f4f7fb;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  --bg-canvas: #050914;
-  --bg-surface: rgba(13, 21, 38, 0.78);
-  --bg-surface-elevated: rgba(17, 27, 49, 0.88);
-  --bg-surface-subtle: rgba(15, 23, 42, 0.52);
-  --line-hairline: rgba(148, 163, 184, 0.14);
-  --line-highlight: rgba(56, 189, 248, 0.28);
-  --accent-cyan: #22d3ee;
-  --accent-sky: #38bdf8;
-  --accent-indigo: #6366f1;
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --target-size: 24px;
-}
-
-@media (pointer: coarse) {
-  :root {
-    --target-size: 44px;
-  }
+  /* Crisp White + Optical Liquid Glass Tokens (WCAG AA verified) */
+  --bg-canvas: #f4f7fb;
+  --surface-solid: #ffffff;
+  --surface-subtle: #f8fafc;
+  --line-structural: #d8e2ee;
+  --line-control: #64748b; /* 4.76:1 on white (passes 3:1 non-text UI contrast) */
+  --accent-brand: #0369a1; /* 5.93:1 with #ffffff */
+  --accent-brand-strong: #075985; /* 6.59:1 on #e0f2fe */
+  --accent-tint: #e0f2fe;
+  --ink-primary: #0f172a; /* 17.85:1 on white */
+  --ink-body: #334155; /* 10.35:1 on white */
+  --ink-secondary: #475569; /* 7.58:1 on white */
+  --radius-panel: 1.25rem;
+  --radius-chrome: 1.375rem;
+  --radius-control: 0.75rem;
+  --target-size: 44px;
 }
 
 *,
@@ -39,7 +37,7 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 6rem;
-  scroll-padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 body {
@@ -48,10 +46,10 @@ body {
   min-block-size: 100dvh;
   overflow-wrap: break-word;
   background:
-    radial-gradient(ellipse 68% 48% at 12% -6%, rgba(34, 211, 238, 0.14), transparent 62%),
-    radial-gradient(ellipse 58% 46% at 92% 104%, rgba(99, 102, 241, 0.14), transparent 60%),
-    linear-gradient(160deg, #040812 0%, #091020 46%, #0c1426 100%);
-  color: var(--text-primary);
+    radial-gradient(ellipse 75% 42% at 18% -8%, rgba(186, 230, 253, 0.55), transparent 65%),
+    radial-gradient(ellipse 60% 38% at 88% 4%, rgba(224, 242, 254, 0.5), transparent 62%),
+    linear-gradient(180deg, #f7faff 0%, #f3f7fc 55%, #eef3f9 100%);
+  color: var(--ink-primary);
 }
 
 h1,
@@ -59,6 +57,7 @@ h2,
 h3 {
   text-wrap: balance;
   letter-spacing: -0.02em;
+  color: var(--ink-primary);
 }
 
 p,
@@ -82,13 +81,58 @@ textarea {
   font: inherit;
 }
 
-button {
+/* R-39 Pointer cursor base layer */
+a[href],
+button,
+summary,
+select,
+label[for],
+label:has(> input[type="checkbox"], > input[type="radio"]),
+[role="button"],
+[role="link"],
+[role="tab"],
+[role="menuitem"],
+[role="option"],
+[role="switch"],
+input[type="checkbox"],
+input[type="radio"],
+input[type="file"],
+input[type="submit"],
+input[type="button"],
+input[type="reset"],
+input[type="range"],
+input[type="color"] {
   cursor: pointer;
 }
 
-:where(button, select, input:not([type="checkbox"], [type="radio"])):focus-visible {
-  outline: 2px solid var(--accent-cyan);
+:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+/* R-32 Keyboard focus indicator */
+:where(a[href], button, summary, select, textarea, input:not([type="checkbox"], [type="radio"]), [role="button"], [role="tab"]):focus-visible {
+  outline: 2.5px solid var(--accent-brand);
   outline-offset: 2px;
+}
+
+.skip-link {
+  position: fixed;
+  top: -3.5rem;
+  left: 1rem;
+  z-index: 100;
+  border-radius: var(--radius-control);
+  background: var(--ink-primary);
+  color: #ffffff;
+  padding: 0.625rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: top 160ms ease;
+}
+
+.skip-link:focus {
+  top: 0.75rem;
 }
 
 #root {
@@ -101,63 +145,100 @@ button {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(9, 16, 32, 0.6);
+  background: #edf2f7;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.42);
+  background: #94a3b8;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.6);
+  background: #64748b;
 }
 
-/* Architectural App Shell */
+/* Crisp Daylight App Shell (no stock grid, no noise, no purple orbs) */
 .digital-app-shell {
   position: relative;
   min-block-size: 100dvh;
   background:
-    radial-gradient(ellipse 64% 42% at 15% 0%, rgba(34, 211, 238, 0.12), transparent 65%),
-    radial-gradient(ellipse 52% 40% at 88% 96%, rgba(99, 102, 241, 0.11), transparent 62%),
-    linear-gradient(165deg, #040812 0%, #091122 50%, #0b1426 100%);
+    radial-gradient(ellipse 72% 40% at 15% -4%, rgba(186, 230, 253, 0.58), transparent 64%),
+    radial-gradient(ellipse 52% 36% at 86% 6%, rgba(224, 242, 254, 0.52), transparent 60%),
+    linear-gradient(180deg, #f8fbff 0%, #f3f7fc 55%, #eef3fa 100%);
+  color: var(--ink-primary);
 }
 
-.digital-grid {
-  position: fixed;
-  inset: 0;
-  background-image:
-    linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
-  background-size: 36px 36px;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 25%, black 35%, transparent 100%);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.digital-noise {
-  position: fixed;
-  inset: 0;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.055) 0.75px, transparent 0.75px);
-  background-size: 14px 14px;
-  opacity: 0.18;
-  pointer-events: none;
-  z-index: 0;
-}
-
-/* Cohesive Elevated Glass Surfaces */
-.surface-card {
-  background: linear-gradient(180deg, rgba(16, 25, 46, 0.84) 0%, rgba(11, 18, 34, 0.9) 100%);
-  border: 1px solid rgba(148, 163, 184, 0.13);
+/*
+ * Optical Liquid Glass Chrome (R-10 dose cap: reserved ONLY for 1-2 floating chrome bars:
+ * navigation bar + optional secondary mode switcher or camera HUD).
+ */
+.liquid-glass {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.80) 0%,
+    rgba(242, 249, 255, 0.60) 50%,
+    rgba(255, 255, 255, 0.76) 100%
+  );
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 16px 40px -12px rgba(2, 6, 23, 0.65);
-  backdrop-filter: blur(16px);
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 14px 32px -12px rgba(3, 105, 161, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(3, 105, 161, 0.11);
+}
+
+/* Dark Optical Liquid Glass strictly for HUD controls floating above live camera video */
+.liquid-glass-dark {
+  background: linear-gradient(
+    135deg,
+    rgba(15, 23, 42, 0.72) 0%,
+    rgba(12, 30, 53, 0.58) 100%
+  );
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 10px 26px -8px rgba(2, 6, 23, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Solid Crisp Architectural White Surfaces (No backdrop-filter: keeps R-10 hierarchy sharp) */
+.surface-card {
+  background: var(--surface-solid);
+  border: 1px solid var(--line-structural);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .surface-subcard {
-  background: rgba(8, 14, 28, 0.62);
-  border: 1px solid rgba(148, 163, 184, 0.11);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-structural);
+  border-radius: 0.875rem;
+}
+
+/* Accessible Form Controls (3:1+ border contrast on white) */
+.control-input {
+  background: #ffffff;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  color: var(--ink-primary);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.control-input::placeholder {
+  color: #64748b;
+}
+
+.control-input:hover:not(:disabled) {
+  border-color: #334155;
+}
+
+.control-input:focus {
+  border-color: var(--accent-brand);
+  box-shadow: 0 0 0 3px rgba(3, 105, 161, 0.16);
+  outline: none;
 }
 
 /* Organic Non-Rigid Icon Medallions */
@@ -166,15 +247,15 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 1rem;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease;
+  border-radius: 0.875rem;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
 }
 
 .group:hover .icon-halo {
-  transform: translateY(-1px) scale(1.06);
+  transform: translateY(-1px);
 }
 
-/* Horizontal Scrollable Tab Track (No Scrollbar Clutter) */
+/* Horizontal Scrollable Tab Track */
 .tab-scroller {
   display: flex;
   overflow-x: auto;
@@ -205,11 +286,11 @@ button {
   padding-bottom: max(0.55rem, env(safe-area-inset-bottom, 0px));
 }
 
-/* Transitions & Motion */
+/* Transitions & Motion (MOTION 1: crisp feedback, disabled on reduced-motion) */
 @keyframes pageEnter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -218,48 +299,52 @@ button {
 }
 
 .page-enter {
-  animation: pageEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pageEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes scanPopIn {
-  0% { transform: scale(0.45); opacity: 0; }
-  65% { transform: scale(1.05); opacity: 1; }
+  0% { transform: scale(0.88); opacity: 0; }
   100% { transform: scale(1); opacity: 1; }
 }
 
 .animate-scan-pop {
-  animation: scanPopIn 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  animation: scanPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes scanRingPulse {
-  0% { transform: scale(0.82); opacity: 0.72; }
-  100% { transform: scale(1.48); opacity: 0; }
+  0% { transform: scale(0.9); opacity: 0.65; }
+  100% { transform: scale(1.38); opacity: 0; }
 }
 
 .animate-scan-ring {
-  animation: scanRingPulse 0.55s ease-out forwards;
+  animation: scanRingPulse 0.5s ease-out forwards;
 }
 
 @keyframes scanShakeX {
   0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-7px); }
-  40% { transform: translateX(7px); }
-  60% { transform: translateX(-4px); }
-  80% { transform: translateX(4px); }
+  25% { transform: translateX(-6px); }
+  50% { transform: translateX(6px); }
+  75% { transform: translateX(-3px); }
 }
 
 .animate-scan-shake {
-  animation: scanShakeX 0.3s ease-in-out;
+  animation: scanShakeX 0.26s ease-in-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .page-enter,
   .animate-scan-pop,
   .animate-scan-ring,
-  .animate-scan-shake {
-    animation: none;
+  .animate-scan-shake,
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
   }
-  .icon-halo {
-    transition: none;
+  .icon-halo,
+  .control-input {
+    transition: none !important;
   }
 }

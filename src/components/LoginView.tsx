@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  GraduationCap,
-  Lock,
-  User,
   AlertCircle,
-  ArrowRight,
-  Chrome
+  Chrome,
+  Lock,
+  ScanFace,
+  ShieldCheck,
+  User
 } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS, formatTanggal, saveSession } from '../services/api';
 import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
@@ -22,11 +22,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [statsLoading, setStatsLoading] = useState(true);
   const [liveStats, setLiveStats] = useState<{ students: number; present: number } | null>(null);
   const [realtimeState, setRealtimeState] = useState<'connecting' | 'live' | 'setup' | 'offline'>('connecting');
-
-  const visitorLabel = 'Masuk sebagai Pengunjung';
-  const adminLabel = 'Masuk sebagai Admin';
 
   useEffect(() => {
     let mounted = true;
@@ -71,6 +69,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         updateRealtimeState();
       } catch {
         if (mounted) setRealtimeState('offline');
+      } finally {
+        if (mounted) setStatsLoading(false);
       }
     };
 
@@ -124,7 +124,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     setLoading(true);
 
     try {
-      const res = await callAPI("login", {
+      const res = await callAPI('login', {
         username: username.trim(),
         password: password.trim()
       });
@@ -132,19 +132,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       if (res.success && res.token) {
         const user: UserSession = {
           username: res.username || username.trim(),
-          nama: res.nama || "Admin",
-          role: res.role || "Admin",
+          nama: res.nama || 'Admin',
+          role: res.role || 'Admin',
           token: res.token,
-          provider: "local",
+          provider: 'local',
           expiresAt: res.expiresAt
         };
         saveSession(user);
         onLoginSuccess(user);
       } else {
-        setErrorMsg(res.message || "Username atau password salah.");
+        setErrorMsg(res.message || 'Username atau password salah. Periksa kembali akun petugas Anda.');
       }
     } catch {
-      setErrorMsg("Gagal menghubungi server. Periksa koneksi.");
+      setErrorMsg('Gagal menghubungi server presensi. Periksa koneksi internet lalu coba lagi.');
     } finally {
       setLoading(false);
     }
@@ -153,21 +153,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   useEffect(() => {
     const syncAdminUsers = async () => {
       try {
-        const res = await callAPI('getAdminUsers');
-        if (!res.success || !Array.isArray(res.data)) {
-          return;
-        }
+        await callAPI('getAdminUsers');
       } catch {
-        // Ignore sync errors
+        // Abaikan jika sinkronisasi awal gagal
       }
     };
 
-    syncAdminUsers();
+    void syncAdminUsers();
   }, []);
 
   const handleSupabaseGoogleLogin = async () => {
     if (!supabase) {
-      setErrorMsg('Supabase belum dikonfigurasi. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.');
+      setErrorMsg('Login Google belum dikonfigurasi pada lingkungan ini. Masuk menggunakan akun petugas.');
       return;
     }
 
@@ -195,176 +192,223 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     }
   };
 
-  return (
-    <div className="min-h-screen relative overflow-hidden bg-[radial-gradient(circle_at_top,_rgba(34,211,238,0.18),transparent_20%),radial-gradient(circle_at_bottom_right,_rgba(168,85,247,0.25),transparent_30%),linear-gradient(135deg,#020817_0%,#0f172a_30%,#111827_100%)] flex flex-col justify-center items-center p-4 sm:p-6">
-      <div className="absolute inset-0 opacity-70">
-        <div className="absolute left-10 top-16 h-32 w-32 rounded-full bg-cyan-400/15 blur-3xl" />
-        <div className="absolute right-12 bottom-16 h-40 w-40 rounded-full bg-violet-500/15 blur-3xl" />
-        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/70 to-transparent" />
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(148,163,184,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,0.08)_1px,transparent_1px)] bg-[size:36px_36px] mask-[radial-gradient(circle_at_center,black_48%,transparent_100%)]" />
-      </div>
+  const realtimeLabel =
+    realtimeState === 'live'
+      ? 'Aktif'
+      : realtimeState === 'connecting'
+        ? 'Memuat'
+        : realtimeState === 'setup'
+          ? 'Standar'
+          : 'Luring';
 
-      <div className="w-full max-w-5xl relative z-10 grid gap-6 lg:grid-cols-[1.15fr_0.85fr] items-center">
-        <div className="hidden lg:flex flex-col gap-5 rounded-[32px] border border-cyan-300/10 bg-slate-950/35 p-8 backdrop-blur-xl shadow-[0_30px_80px_rgba(15,23,42,0.7)]">
-          <div className="inline-flex w-fit items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-400/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.25em] text-cyan-100">
-            KELAS DIGITAL
+  return (
+    <main className="digital-app-shell flex min-h-[100dvh] flex-col items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-5xl grid gap-6 lg:grid-cols-[1.1fr_0.9fr] items-stretch">
+        {/* Left Institutional Brief (Crisp Solid White Panel) */}
+        <section className="surface-card hidden lg:flex flex-col justify-between p-8">
+          <div className="space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+              <div>
+                <p className="text-sm font-bold text-slate-900">SMP Negeri 18 Padang</p>
+                <p className="text-xs font-medium text-slate-600">Tahun Ajaran 2026/2027 · Zona Waktu WIB</p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-800">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${
+                    realtimeState === 'live' ? 'bg-emerald-600' : 'bg-sky-700'
+                  }`}
+                />
+                Sinkronisasi: {realtimeLabel}
+              </span>
+            </div>
+
+            <div className="space-y-3 pt-1">
+              <h2 className="text-3xl font-extrabold leading-tight tracking-tight text-slate-900">
+                Sistem Presensi Digital Kelas {DEFAULT_KELAS}
+              </h2>
+              <p className="max-w-md text-sm leading-relaxed text-slate-600">
+                Pencatatan kehadiran harian berbasis pemetaan wajah 3D Face Mesh (478 titik), pemindaian kartu QR siswa, serta jurnal mata pelajaran guru dalam satu portal kelas.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
+              <div className="surface-subcard flex items-start gap-3 p-3.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-sky-800">
+                  <ScanFace aria-hidden="true" className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Verifikasi Wajah 3D</p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Diproses lokal di perangkat tanpa mengunggah foto wajah siswa.
+                  </p>
+                </div>
+              </div>
+              <div className="surface-subcard flex items-start gap-3 p-3.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-800">
+                  <ShieldCheck aria-hidden="true" className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Akses Terpilah</p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Mode Pengunjung publik, ruang jadwal Guru, dan kendali Admin.
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="space-y-4">
-            <h2 className="text-4xl font-black leading-tight text-white">
-              PRESENSI DIGITAL<br />
-              <span className="bg-gradient-to-r from-cyan-300 via-blue-400 to-violet-300 bg-clip-text text-transparent">KELAS 8.G</span>
-            </h2>
-            <p className="text-lg font-bold text-white">SMP NEGERI 18 PADANG</p>
-            <p className="text-sm font-semibold text-cyan-100">2026/2027</p>
-            <p className="max-w-md text-sm text-slate-300">
-              Kelola absen, pemanggilan siswa, dan laporan kehadiran dengan tampilan yang lebih modern, cepat, dan intuitif.
+
+          {/* Real Data Summary Only (R-17: no fabricated numbers, honest loading/offline fallback) */}
+          <div className="mt-6 border-t border-slate-200 pt-5">
+            {statsLoading ? (
+              <p role="status" className="text-xs font-medium text-slate-600">
+                Memuat ringkasan kehadiran kelas hari ini...
+              </p>
+            ) : liveStats ? (
+              <div className="grid grid-cols-3 gap-3">
+                <div className="surface-subcard p-3.5">
+                  <div className="tabular-nums text-2xl font-extrabold text-slate-900">
+                    {liveStats.students}
+                  </div>
+                  <div className="mt-0.5 text-xs font-medium text-slate-600">Siswa Terdaftar</div>
+                </div>
+                <div className="surface-subcard p-3.5">
+                  <div className="tabular-nums text-2xl font-extrabold text-emerald-800">
+                    {liveStats.students > 0
+                      ? `${Math.round((liveStats.present / liveStats.students) * 100)}%`
+                      : '0%'}
+                  </div>
+                  <div className="mt-0.5 text-xs font-medium text-slate-600">Hadir Hari Ini</div>
+                </div>
+                <div className="surface-subcard p-3.5">
+                  <div className="text-lg font-extrabold text-sky-800">{realtimeLabel}</div>
+                  <div className="mt-1 text-xs font-medium text-slate-600">Status Server</div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs font-medium text-slate-600">
+                Ringkasan harian akan tampil setelah perangkat terhubung ke server presensi.
+              </p>
+            )}
+          </div>
+        </section>
+
+        {/* Right Authentication Portal (Optical Liquid Glass Chrome - R-10 Element #1) */}
+        <section className="liquid-glass w-full max-w-md justify-self-center rounded-[22px] p-6 sm:p-8 flex flex-col justify-between space-y-6">
+          <div className="text-center space-y-2.5">
+            <div className="flex justify-center">
+              <img
+                src={logoUrl}
+                alt="Logo SMP Negeri 18 Padang dan Kelas 8.G"
+                width={160}
+                height={160}
+                fetchPriority="high"
+                className="h-28 w-28 sm:h-36 sm:w-36 object-contain"
+              />
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+              Presensi Digital Kelas {DEFAULT_KELAS}
+            </h1>
+            <p className="text-xs font-semibold text-slate-600">
+              SMP Negeri 18 Padang · Tahun Ajaran 2026/2027
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 mt-2">
-            {[
-              [liveStats ? String(liveStats.students) : '—', 'Siswa'],
-              [
-                liveStats
-                  ? `${liveStats.students > 0 ? Math.round((liveStats.present / liveStats.students) * 100) : 0}%`
-                  : '—',
-                'Hadir'
-              ],
-              [
-                realtimeState === 'live'
-                  ? 'LIVE'
-                  : realtimeState === 'connecting'
-                    ? '...'
-                    : realtimeState === 'setup'
-                      ? 'SETUP'
-                      : 'OFF',
-                'Realtime'
-              ]
-            ].map(([value, label]) => (
-              <div key={label} className="rounded-2xl border border-white/10 bg-white/5 p-4 text-center backdrop-blur-sm">
-                <div className="text-2xl font-black text-white">{value}</div>
-                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-400 mt-1">{label}</div>
-              </div>
-            ))}
-          </div>
-        </div>
+          {errorMsg && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-semibold text-rose-900"
+            >
+              <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
-        <div className="w-full max-w-md justify-self-center relative z-10">
-          <div className="bg-white/8 backdrop-blur-2xl rounded-[32px] p-6 sm:p-8 shadow-[0_30px_100px_rgba(15,23,42,0.85)] border border-cyan-300/10 space-y-6">
-            <div className="text-center space-y-3">
-              <div className="flex justify-center">
-                <img
-                  src={logoUrl}
-                  alt="Logo sekolah"
-                  className="w-32 h-32 sm:w-40 sm:h-40 lg:w-48 lg:h-48 object-contain"
-                />
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={handleSupabaseGoogleLogin}
+              disabled={loading}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-slate-400 bg-white px-4 py-3 text-sm font-bold text-slate-900 shadow-2xs transition hover:border-slate-600 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50"
+            >
+              <Chrome aria-hidden="true" className="h-4 w-4 text-sky-700" />
+              <span>Masuk sebagai Pengunjung (Google)</span>
+            </button>
+
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-slate-300" />
               </div>
+              <div className="relative flex justify-center">
+                <span className="rounded-md bg-white/90 px-3 py-0.5 text-xs font-semibold text-slate-600">
+                  Atau akun Admin &amp; Guru
+                </span>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-400/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.25em] text-cyan-100">
-                  KELAS DIGITAL
-                </div>
-                <h1 className="mt-3 text-2xl sm:text-3xl font-black text-white tracking-tight">PRESENSI DIGITAL KELAS 8.G</h1>
-              </div>
-              <p className="text-sm text-slate-300 font-medium">
-                SMP NEGERI 18 PADANG
-              </p>
-              <p className="text-sm font-bold text-cyan-100">
-                2026/2027
-              </p>
-            </div>
-
-            {errorMsg && (
-              <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-400/30 text-rose-100 text-xs font-semibold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            <div className="space-y-4">
-              <button
-                type="button"
-                onClick={handleSupabaseGoogleLogin}
-                disabled={loading}
-                className="w-full bg-gradient-to-r from-emerald-400 via-cyan-500 to-sky-600 hover:brightness-110 active:scale-[0.99] disabled:opacity-50 text-white font-bold py-3.5 rounded-2xl text-sm transition shadow-[0_18px_35px_rgba(14,165,233,0.35)] flex items-center justify-center gap-2"
-              >
-                <Chrome className="w-4 h-4 text-white" />
-                <span>{visitorLabel}</span>
-              </button>
-
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-white/10" />
-                </div>
-                <div className="relative flex justify-center">
-                  <span className="bg-slate-900/80 px-3 text-[10px] font-bold uppercase tracking-[0.28em] text-slate-400">Atau</span>
-                </div>
-              </div>
-
-              <form onSubmit={handleSubmit} className="space-y-4 pt-1">
-                <div className="text-left">
-                  <div className="text-[10px] font-bold uppercase tracking-[0.24em] text-cyan-200 mb-2">{adminLabel}</div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-200 uppercase tracking-[0.2em] mb-2">
-                    Username
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="inputLoginUsername"
-                      type="text"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="Masukkan username"
-                      className="w-full bg-slate-950/30 border border-white/10 rounded-2xl px-3.5 py-3 pl-11 text-sm focus:ring-2 focus:ring-cyan-400/50 outline-none font-medium text-white placeholder:text-slate-400"
-                      required
-                    />
-                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-200 uppercase tracking-[0.2em] mb-2">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="inputLoginPassword"
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Masukkan password"
-                      className="w-full bg-slate-950/30 border border-white/10 rounded-2xl px-3.5 py-3 pl-11 text-sm focus:ring-2 focus:ring-cyan-400/50 outline-none font-medium text-white placeholder:text-slate-400"
-                      required
-                    />
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                  </div>
-                </div>
-
-                <button
-                  id="btnLoginSubmit"
-                  type="submit"
-                  disabled={loading}
-                  className="w-full bg-gradient-to-r from-cyan-400 via-blue-500 to-indigo-600 hover:brightness-110 active:scale-[0.99] disabled:opacity-50 text-white font-bold py-3 rounded-2xl text-sm transition shadow-[0_18px_35px_rgba(37,99,235,0.45)] flex items-center justify-center gap-2"
+                <label
+                  htmlFor="inputLoginUsername"
+                  className="mb-1.5 block text-xs font-bold text-slate-800"
                 >
-                  {loading ? (
-                    <span>Memproses Masuk...</span>
-                  ) : (
-                    <>
-                      <span>{adminLabel}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-            </div>
-          </div>
+                  Username Petugas
+                </label>
+                <div className="relative">
+                  <input
+                    id="inputLoginUsername"
+                    type="text"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="Masukkan username"
+                    className="control-input min-h-[44px] w-full py-2.5 pr-3.5 pl-10 text-sm font-medium"
+                    required
+                  />
+                  <User
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-slate-600"
+                  />
+                </div>
+              </div>
 
-          <div className="text-center mt-6 text-xs text-slate-400 font-medium tracking-[0.22em] uppercase">
-            KELAS DIGITAL • PRESENSI DIGITAL KELAS 8.G • SMP NEGERI 18 PADANG • 2026/2027
+              <div>
+                <label
+                  htmlFor="inputLoginPassword"
+                  className="mb-1.5 block text-xs font-bold text-slate-800"
+                >
+                  Kata Sandi
+                </label>
+                <div className="relative">
+                  <input
+                    id="inputLoginPassword"
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Masukkan kata sandi"
+                    className="control-input min-h-[44px] w-full py-2.5 pr-3.5 pl-10 text-sm font-medium"
+                    required
+                  />
+                  <Lock
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-slate-600"
+                  />
+                </div>
+              </div>
+
+              <button
+                id="btnLoginSubmit"
+                type="submit"
+                disabled={loading}
+                className="flex min-h-[46px] w-full items-center justify-center rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-50"
+              >
+                {loading ? 'Memverifikasi Akun...' : 'Masuk ke Portal Petugas'}
+              </button>
+            </form>
           </div>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
 };

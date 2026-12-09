@@ -70,7 +70,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [showMeshOverlay, setShowMeshOverlay] = useState(true);
   const [meshTelemetry, setMeshTelemetry] = useState<FaceMesh3dAnalysis | null>(null);
-  const [status, setStatus] = useState('Aktifkan kamera atau mode Layar Penuh untuk memulai pindai 3D Face Mesh.');
+  const [status, setStatus] = useState(
+    'Aktifkan kamera atau mode Layar Penuh untuk memulai pindai 3D Face Mesh.'
+  );
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   const viewportContainerRef = useRef<HTMLDivElement | null>(null);
@@ -148,7 +150,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         await el.webkitRequestFullscreen();
       }
     } catch {
-      // Tetap menggunakan mode fixed inset-0 100dvh jika browser membatasi Native Fullscreen API (mis. iOS Safari)
+      // Fallback CSS fixed 100dvh tetap berjalan di iOS Safari
     }
     if (!scanningRef.current && !startingRef.current) {
       void startCamera();
@@ -160,7 +162,10 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-      } else if ((document as any).webkitFullscreenElement && (document as any).webkitExitFullscreen) {
+      } else if (
+        (document as any).webkitFullscreenElement &&
+        (document as any).webkitExitFullscreen
+      ) {
         await (document as any).webkitExitFullscreen();
       }
     } catch {
@@ -198,20 +203,26 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     }
   };
 
-  useEffect(() => () => {
-    stopCamera();
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => undefined);
-    }
-    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-    if (audioContextRef.current) void audioContextRef.current.close();
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  }, []);
+  useEffect(
+    () => () => {
+      stopCamera();
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (audioContextRef.current) void audioContextRef.current.close();
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    },
+    []
+  );
 
   const showFeedback = (next: Feedback) => {
     if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
     setFeedback(next);
-    feedbackTimerRef.current = setTimeout(() => setFeedback(null), next.type === 'error' ? 1400 : 1150);
+    feedbackTimerRef.current = setTimeout(
+      () => setFeedback(null),
+      next.type === 'error' ? 1400 : 1150
+    );
   };
 
   const playSuccessFeedback = (nama: string) => {
@@ -320,7 +331,8 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                   samplesRef.current = [];
                   if (
                     attendedFaceSamplesRef.current.some(
-                      (attended) => hybridFace3dDistance(attended, averagedSample) <= MAX_SAMPLE_DISTANCE
+                      (attended) =>
+                        hybridFace3dDistance(attended, averagedSample) <= MAX_SAMPLE_DISTANCE
                     )
                   ) {
                     setStatus('Siswa ini sudah diproses pada sesi kamera 3D ini.');
@@ -383,9 +395,13 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                       setStatus(result?.message || 'Presensi gagal dicatat.');
                     }
                   } catch (error) {
-                    const detail = error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
+                    const detail =
+                      error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
                     lastUnmatchedAtRef.current = Date.now();
-                    showFeedback({ type: 'error', message: `Gagal memproses 3D Face Mesh: ${detail}` });
+                    showFeedback({
+                      type: 'error',
+                      message: `Gagal memproses 3D Face Mesh: ${detail}`
+                    });
                     setStatus(`Gagal memproses 3D Face Mesh: ${detail}`);
                   } finally {
                     matchingRef.current = false;
@@ -414,12 +430,14 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     }
   };
 
-  const startCamera = async (requestedFacingMode: 'user' | 'environment' = facingModeRef.current) => {
+  const startCamera = async (
+    requestedFacingMode: 'user' | 'environment' = facingModeRef.current
+  ) => {
     if (startingRef.current || scanningRef.current) return;
     startingRef.current = true;
     setStarting(true);
     setFeedback(null);
-    setStatus('Menyiapkan kamera dan engine 3D Face Mesh (478 titik)...');
+    setStatus('Menyiapkan kamera dan model 3D Face Mesh (478 titik)...');
     attendedStudentsRef.current.clear();
     attendedFaceSamplesRef.current = [];
     lastUnmatchedAtRef.current = 0;
@@ -452,7 +470,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       setStarting(false);
       setScanning(true);
       setStatus(
-        `Kamera ${requestedFacingMode === 'user' ? 'depan' : 'belakang'} aktif • Pemetaan 3D Face Mesh siap.`
+        `Kamera ${requestedFacingMode === 'user' ? 'depan' : 'belakang'} aktif · Pemetaan 3D Face Mesh siap.`
       );
       void detectFace();
     } catch (error) {
@@ -479,25 +497,21 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   const isBusyMatching = scanning && status.startsWith('Mencocokkan geometri 3D');
 
   return (
-    <section className="surface-card space-y-4 rounded-3xl p-5 sm:p-6">
+    <section className="surface-card space-y-4 p-5 sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-cyan-300">
-            <Box aria-hidden="true" className="h-3.5 w-3.5" />
-            Biometrik Kraniofasial 3D
-          </div>
-          <h2 className="mt-1 text-lg font-extrabold text-white sm:text-xl">
-            Pemindai Wajah 3D Mesh
+          <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+            Pemindai Wajah 3D Face Mesh
           </h2>
-          <p className="mt-0.5 text-xs text-slate-400">
-            Pemetaan 478 titik 3D &amp; kedalaman kontur Z berjalan kontinu tanpa jeda antar siswa.
+          <p className="mt-0.5 text-xs text-slate-600">
+            Pemetaan 478 titik kraniofasial 3D &amp; kedalaman kontur Z berjalan kontinu antar siswa.
           </p>
         </div>
 
         <button
           type="button"
           onClick={toggleFullscreenMode}
-          className="inline-flex items-center gap-2 rounded-full bg-cyan-400/12 px-3.5 py-2 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/30 transition hover:bg-cyan-400/22 hover:text-white"
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-800 transition hover:bg-sky-100 active:bg-sky-200"
         >
           <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Layar Penuh</span>
@@ -510,7 +524,11 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         className={
           isFullscreen
             ? 'fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col justify-between overflow-hidden bg-black'
-            : 'relative min-h-[340px] overflow-hidden rounded-2xl border border-white/[0.08] bg-slate-950 sm:min-h-[380px]'
+            : `relative min-h-[340px] overflow-hidden rounded-2xl border sm:min-h-[380px] ${
+                scanning || starting
+                  ? 'border-slate-800 bg-slate-950'
+                  : 'border-slate-200 bg-slate-50'
+              }`
         }
       >
         <video
@@ -518,10 +536,16 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
           autoPlay
           muted
           playsInline
+          width={1280}
+          height={720}
           aria-label="Pratinjau kamera presensi wajah 3D Mesh harian"
           className={`${
-            isFullscreen ? 'absolute inset-0 h-full w-full' : 'h-full min-h-[340px] w-full sm:min-h-[380px]'
-          } object-cover ${facingMode === 'user' ? '-scale-x-100' : ''} ${scanning ? '' : 'invisible'}`}
+            isFullscreen
+              ? 'absolute inset-0 h-full w-full'
+              : 'h-full min-h-[340px] w-full sm:min-h-[380px]'
+          } object-cover ${facingMode === 'user' ? '-scale-x-100' : ''} ${
+            scanning ? '' : 'invisible'
+          }`}
         />
         <canvas
           ref={meshCanvasRef}
@@ -538,93 +562,122 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
             className="pointer-events-none absolute inset-0 flex items-center justify-center p-6"
           >
             <div
-              className={`relative aspect-[4/5] h-[64%] max-h-[420px] max-w-[340px] transition-all duration-300 ${
+              className={`relative aspect-[4/5] h-[64%] max-h-[420px] max-w-[340px] transition-transform duration-200 ${
                 frameLocked ? 'scale-[1.02]' : 'scale-100'
               }`}
             >
               <span
-                className={`absolute top-0 left-0 h-8 w-8 rounded-tl-3xl border-t-2 border-l-2 transition-colors ${
-                  frameLocked ? 'border-emerald-400' : 'border-cyan-300/55'
+                className={`absolute top-0 left-0 h-8 w-8 rounded-tl-2xl border-t-2 border-l-2 transition-colors ${
+                  frameLocked ? 'border-emerald-400' : 'border-sky-300/75'
                 }`}
               />
               <span
-                className={`absolute top-0 right-0 h-8 w-8 rounded-tr-3xl border-t-2 border-r-2 transition-colors ${
-                  frameLocked ? 'border-emerald-400' : 'border-cyan-300/55'
+                className={`absolute top-0 right-0 h-8 w-8 rounded-tr-2xl border-t-2 border-r-2 transition-colors ${
+                  frameLocked ? 'border-emerald-400' : 'border-sky-300/75'
                 }`}
               />
               <span
-                className={`absolute bottom-0 left-0 h-8 w-8 rounded-bl-3xl border-b-2 border-l-2 transition-colors ${
-                  frameLocked ? 'border-emerald-400' : 'border-cyan-300/55'
+                className={`absolute bottom-0 left-0 h-8 w-8 rounded-bl-2xl border-b-2 border-l-2 transition-colors ${
+                  frameLocked ? 'border-emerald-400' : 'border-sky-300/75'
                 }`}
               />
               <span
-                className={`absolute bottom-0 right-0 h-8 w-8 rounded-br-3xl border-b-2 border-r-2 transition-colors ${
-                  frameLocked ? 'border-emerald-400' : 'border-cyan-300/55'
+                className={`absolute bottom-0 right-0 h-8 w-8 rounded-br-2xl border-b-2 border-r-2 transition-colors ${
+                  frameLocked ? 'border-emerald-400' : 'border-sky-300/75'
                 }`}
               />
             </div>
           </div>
         )}
 
-        {/* Top HUD Bar (muncul baik mode normal maupun Layar Penuh HP/Laptop) */}
-        <div
-          className={`relative z-20 flex items-center justify-between gap-2 ${
-            isFullscreen
-              ? 'safe-top safe-x bg-gradient-to-b from-black/80 via-black/35 to-transparent pb-6'
-              : 'pointer-events-none absolute top-3 right-3 left-3'
-          }`}
-        >
-          <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-white/15 bg-slate-950/75 px-3 py-1.5 text-[11px] font-semibold text-cyan-100 backdrop-blur-md">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                !scanning
-                  ? 'bg-slate-500'
-                  : meshTelemetry?.is3dSurfaceValid
-                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                    : 'bg-cyan-400'
-              }`}
-            />
-            <span>478 Titik 3D</span>
-            {meshTelemetry && scanning && (
-              <span className="font-mono text-slate-300">
-                · Y:{meshTelemetry.pose.yawDeg}° P:{meshTelemetry.pose.pitchDeg}° · Z:{meshTelemetry.depthRelief}
-              </span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={toggleFullscreenMode}
-            aria-label={isFullscreen ? 'Keluar dari layar penuh' : 'Buka mode layar penuh'}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-slate-950/75 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/15"
+        {/* Top HUD Bar saat kamera aktif atau mode Layar Penuh */}
+        {(scanning || isFullscreen) && (
+          <div
+            className={`relative z-20 flex items-center justify-between gap-2 ${
+              isFullscreen
+                ? 'safe-top safe-x bg-gradient-to-b from-black/80 via-black/35 to-transparent pb-6'
+                : 'pointer-events-none absolute top-3 right-3 left-3'
+            }`}
           >
-            {isFullscreen ? (
-              <>
-                <Minimize2 aria-hidden="true" className="h-4 w-4 text-cyan-300" />
-                <span>Tutup Layar Penuh</span>
-              </>
-            ) : (
-              <Maximize2 aria-hidden="true" className="h-3.5 w-3.5 text-cyan-300" />
-            )}
-          </button>
-        </div>
+            <div className="liquid-glass-dark pointer-events-auto inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-[11px] font-semibold text-white">
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full ${
+                  !scanning
+                    ? 'bg-slate-400'
+                    : meshTelemetry?.is3dSurfaceValid
+                      ? 'bg-emerald-400'
+                      : 'bg-sky-400'
+                }`}
+              />
+              <Box aria-hidden="true" className="h-3.5 w-3.5 text-sky-300" />
+              <span>478 Titik 3D</span>
+              {meshTelemetry && scanning && (
+                <span className="font-mono text-slate-200">
+                  · Y:{meshTelemetry.pose.yawDeg}° P:{meshTelemetry.pose.pitchDeg}° · Z:
+                  {meshTelemetry.depthRelief}
+                </span>
+              )}
+            </div>
 
-        {/* Placeholder saat Kamera Belum Aktif */}
+            <button
+              type="button"
+              onClick={toggleFullscreenMode}
+              aria-label={isFullscreen ? 'Keluar dari layar penuh' : 'Buka mode layar penuh'}
+              className="liquid-glass-dark pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white transition hover:bg-slate-900/90"
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 aria-hidden="true" className="h-4 w-4 text-sky-300" />
+                  <span>Tutup Layar Penuh</span>
+                </>
+              ) : (
+                <Maximize2 aria-hidden="true" className="h-3.5 w-3.5 text-sky-300" />
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Placeholder Putih Bersih saat Kamera Belum Aktif (atau gelap di mode Layar Penuh) */}
         {!scanning && (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-950/92 p-6 text-center">
-            <div className="relative mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-tr from-cyan-400/20 via-sky-500/15 to-indigo-500/20 text-cyan-300 ring-1 ring-cyan-300/30">
+          <div
+            className={`absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center ${
+              isFullscreen ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'
+            }`}
+          >
+            <div
+              className={`mb-4 flex h-15 w-15 items-center justify-center rounded-2xl ${
+                isFullscreen
+                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30'
+                  : 'bg-sky-100 text-sky-700 ring-1 ring-sky-200'
+              }`}
+            >
               <ScanFace aria-hidden="true" className="h-8 w-8" />
             </div>
-            <p className="text-base font-bold text-white">Studio Pindai 3D Face Mesh Siap</p>
-            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-400">
-              Gunakan tampilan standar atau mode <strong className="text-cyan-200">Layar Penuh</strong> untuk pengalaman pemindaian optimal di smartphone maupun laptop.
+            <p
+              className={`text-base font-extrabold ${
+                isFullscreen ? 'text-white' : 'text-slate-900'
+              }`}
+            >
+              Pemindai 3D Face Mesh Siap
+            </p>
+            <p
+              className={`mt-1.5 max-w-sm text-xs leading-relaxed ${
+                isFullscreen ? 'text-slate-300' : 'text-slate-600'
+              }`}
+            >
+              Gunakan bingkai standar atau mode{' '}
+              <strong className={isFullscreen ? 'text-sky-300' : 'text-sky-800'}>
+                Layar Penuh
+              </strong>{' '}
+              untuk pemindaian wajah 3D di smartphone maupun laptop.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => void startCamera()}
                 disabled={starting}
-                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_10px_28px_rgba(34,211,238,0.3)] transition hover:brightness-110 disabled:opacity-50 sm:text-sm"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-sky-700 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-50 sm:text-sm"
               >
                 <Camera aria-hidden="true" className="h-4 w-4" />
                 <span>Mulai Pindai 3D</span>
@@ -634,9 +687,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                   type="button"
                   onClick={() => void enterFullscreenMode()}
                   disabled={starting}
-                  className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] px-4 py-2.5 text-xs font-bold text-slate-100 ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.12] sm:text-sm"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-100 active:bg-slate-200 disabled:opacity-50 sm:text-sm"
                 >
-                  <Maximize2 aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                  <Maximize2 aria-hidden="true" className="h-4 w-4 text-sky-700" />
                   <span>Buka Layar Penuh</span>
                 </button>
               )}
@@ -645,9 +698,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         )}
 
         {(starting || isBusyMatching) && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/50 backdrop-blur-[2px]">
-            <span className="flex items-center gap-2.5 rounded-full border border-white/15 bg-slate-950/85 px-4 py-2.5 text-sm font-semibold text-white shadow-xl">
-              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-cyan-300" />
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65">
+            <span className="flex items-center gap-2.5 rounded-xl border border-white/20 bg-slate-950/90 px-4 py-2.5 text-sm font-semibold text-white shadow-lg">
+              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-sky-300" />
               {starting ? 'Menyiapkan 3D Face Mesh...' : 'Mencocokkan 3D Face Mesh...'}
             </span>
           </div>
@@ -656,7 +709,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         {feedback && (
           <div
             role={feedback.type === 'error' ? 'alert' : 'status'}
-            className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-6 text-center backdrop-blur-sm"
+            className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/85 p-6 text-center"
             aria-live="polite"
           >
             <div className="animate-scan-pop flex flex-col items-center">
@@ -667,12 +720,12 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
               ) : (
                 <XCircle aria-hidden="true" className="mb-3 h-16 w-16 text-rose-400" />
               )}
-              <p className="text-xl font-black text-white sm:text-2xl">
+              <p className="text-xl font-extrabold text-white sm:text-2xl">
                 {feedback.type === 'success'
                   ? feedback.nama
                   : feedback.type === 'duplicate'
-                    ? `Hebat, ${feedback.nama}!`
-                    : 'Belum berhasil'}
+                    ? `Hebat, ${feedback.nama}`
+                    : 'Belum Berhasil'}
               </p>
               <p className="mt-1 text-sm font-semibold text-slate-200">{feedback.message}</p>
             </div>
@@ -685,7 +738,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
             <div className="mx-auto flex max-w-2xl flex-col items-center gap-3">
               <p
                 role="status"
-                className="w-full max-w-lg rounded-2xl border border-white/15 bg-slate-950/80 px-4 py-2.5 text-center text-xs font-semibold text-slate-100 backdrop-blur-md sm:text-sm"
+                className="w-full max-w-lg rounded-xl border border-white/20 bg-slate-950/85 px-4 py-2.5 text-center text-xs font-semibold text-white sm:text-sm"
               >
                 {status}
               </p>
@@ -695,10 +748,10 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                   type="button"
                   onClick={() => setShowMeshOverlay((prev) => !prev)}
                   aria-pressed={showMeshOverlay}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/20"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/25 bg-slate-900/85 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800"
                 >
                   {showMeshOverlay ? (
-                    <Eye aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                    <Eye aria-hidden="true" className="h-4 w-4 text-sky-300" />
                   ) : (
                     <EyeOff aria-hidden="true" className="h-4 w-4 text-slate-300" />
                   )}
@@ -709,7 +762,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                   type="button"
                   onClick={toggleCamera}
                   disabled={starting}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/20 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/25 bg-slate-900/85 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
                 >
                   <RefreshCw aria-hidden="true" className="h-4 w-4" />
                   <span>Kamera {facingMode === 'user' ? 'Depan' : 'Belakang'}</span>
@@ -719,10 +772,10 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                   type="button"
                   onClick={() => (scanning ? stopCamera(false) : void startCamera())}
                   disabled={starting}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-xs font-extrabold transition disabled:opacity-50 ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-bold text-white transition disabled:opacity-50 ${
                     scanning
-                      ? 'bg-rose-500 text-white hover:bg-rose-600'
-                      : 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-sky-700 hover:bg-sky-800'
                   }`}
                 >
                   {scanning ? (
@@ -745,9 +798,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
 
       {/* Kontrol Bawah Mode Inline Standar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p role="status" className="text-xs leading-relaxed font-medium text-slate-300">
+        <p role="status" className="text-xs leading-relaxed font-semibold text-slate-800">
           {status}
-          <span className="mt-0.5 block text-[11px] text-slate-500">
+          <span className="mt-0.5 block text-[11px] font-medium text-slate-600">
             Lensa: {facingMode === 'user' ? 'depan (cermin)' : 'belakang'} · Jaring 3D:{' '}
             {showMeshOverlay ? 'aktif' : 'tersembunyi'}
           </span>
@@ -758,12 +811,12 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
             type="button"
             onClick={() => setShowMeshOverlay((prev) => !prev)}
             aria-pressed={showMeshOverlay}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] px-3 py-2 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.1]"
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100"
           >
             {showMeshOverlay ? (
-              <Eye aria-hidden="true" className="h-3.5 w-3.5 text-cyan-300" />
+              <Eye aria-hidden="true" className="h-3.5 w-3.5 text-sky-700" />
             ) : (
-              <EyeOff aria-hidden="true" className="h-3.5 w-3.5 text-slate-400" />
+              <EyeOff aria-hidden="true" className="h-3.5 w-3.5 text-slate-500" />
             )}
             <span>Mesh 3D</span>
           </button>
@@ -772,9 +825,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
             type="button"
             onClick={toggleCamera}
             disabled={starting}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] px-3 py-2 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.1] disabled:opacity-50"
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50"
           >
-            <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+            <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 text-slate-700" />
             <span>Ganti Lensa</span>
           </button>
 
@@ -782,10 +835,10 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
             type="button"
             onClick={() => (scanning ? stopCamera(false) : void startCamera())}
             disabled={starting}
-            className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-50 ${
+            className={`inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-50 ${
               scanning
-                ? 'bg-rose-500/20 text-rose-200 ring-1 ring-inset ring-rose-400/35 hover:bg-rose-500/30'
-                : 'bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 shadow-[0_8px_22px_rgba(34,211,238,0.25)] hover:brightness-110'
+                ? 'border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 active:bg-rose-200'
+                : 'bg-sky-700 text-white shadow-2xs hover:bg-sky-800 active:bg-sky-900'
             }`}
           >
             {starting ? (

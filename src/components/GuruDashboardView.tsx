@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpenCheck, CalendarClock, ClipboardCheck, Loader2, RefreshCw } from 'lucide-react';
+import { CalendarClock, ClipboardCheck, Loader2, RefreshCw } from 'lucide-react';
 import { getTeacherSchedule } from '../services/api';
 import type { TeachingSchedule } from '../types';
 import type { NavTab } from './Sidebar';
@@ -24,6 +24,7 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
   const [demoClock, setDemoClock] = useState<DemoClockValue | null>(getDemoClock());
 
   const loadSchedule = async () => {
+    setLoading(true);
     if (demoClock) {
       setSchedules(getDemoSchedules(guruNama));
       setError('');
@@ -70,22 +71,22 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <header className="relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-slate-900 via-[#0d1b38] to-indigo-950 p-6 text-white shadow-2xl">
+      <header className="surface-card flex flex-wrap items-center justify-between gap-4 p-6">
         <div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-cyan-400/12 px-3 py-1 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
-            <BookOpenCheck aria-hidden="true" className="h-4 w-4 text-cyan-300" /> Ruang Kerja Guru
-          </div>
-          <h1 className="text-2xl font-extrabold sm:text-3xl">Halo, {guruNama}</h1>
-          <p className="mt-1 text-sm text-slate-300">
+          <h1 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">Halo, {guruNama}</h1>
+          <p className="mt-1 text-sm text-slate-600">
             Jadwal mengajar aktif dan akses cepat presensi mata pelajaran Anda.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadSchedule()}
-          className="inline-flex items-center gap-2 rounded-xl bg-white/[0.08] px-4 py-2.5 text-xs font-bold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.15] sm:text-sm"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100 sm:text-sm"
         >
-          <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin text-cyan-300' : ''}`} />
+          <RefreshCw
+            aria-hidden="true"
+            className={`h-4 w-4 ${loading ? 'animate-spin text-sky-700' : 'text-slate-700'}`}
+          />
           <span>Perbarui Jadwal</span>
         </button>
       </header>
@@ -93,30 +94,26 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
       {demoClock && (
         <div
           role="status"
-          className="rounded-2xl border border-amber-400/30 bg-amber-500/12 p-4 text-sm font-semibold text-amber-200"
+          className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-900"
         >
-          Mode demo aktif: jadwal contoh untuk {demoClock.date} pukul {demoClock.time} WIB. Tidak ada data presensi yang tersimpan.
+          Mode simulasi aktif: jadwal contoh untuk {demoClock.date} pukul {demoClock.time} WIB. Tidak ada data presensi nyata yang diubah.
         </div>
       )}
 
       <section className="grid gap-4 sm:grid-cols-2">
-        <div className="surface-card rounded-3xl p-5 sm:p-6">
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">
-            Mapel Terjadwal
-          </p>
-          <p className="tabular-nums mt-2 text-3xl font-black text-white sm:text-4xl">
+        <div className="surface-card p-5 sm:p-6">
+          <p className="text-xs font-bold text-slate-600">Mata Pelajaran Terjadwal</p>
+          <p className="tabular-nums mt-2 text-3xl font-extrabold text-slate-900 sm:text-4xl">
             {subjectCount}
           </p>
-          <p className="mt-1 text-xs text-slate-400">Sesuai penugasan pada jadwal mengajar</p>
+          <p className="mt-1 text-xs text-slate-600">Sesuai penugasan pada jadwal mengajar kelas</p>
         </div>
-        <div className="surface-card rounded-3xl p-5 sm:p-6">
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300">
-            Jadwal Dapat Diabsen Sekarang
-          </p>
-          <p className="tabular-nums mt-2 text-3xl font-black text-emerald-300 sm:text-4xl">
+        <div className="surface-card p-5 sm:p-6">
+          <p className="text-xs font-bold text-emerald-800">Jadwal Dapat Diabsen Sekarang</p>
+          <p className="tabular-nums mt-2 text-3xl font-extrabold text-emerald-800 sm:text-4xl">
             {availableCount}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-slate-600">
             Dibuka 15 menit sebelum pelajaran dimulai hingga jam selesai (WIB).
           </p>
         </div>
@@ -125,53 +122,60 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
       {error && (
         <div
           role="alert"
-          className="rounded-2xl border border-rose-400/30 bg-rose-500/12 p-4 text-sm text-rose-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900"
         >
-          {error}
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadSchedule()}
+            className="min-h-[38px] rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+          >
+            Muat Ulang
+          </button>
         </div>
       )}
 
-      <section className="surface-card overflow-hidden rounded-3xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
+      <section className="surface-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div>
-            <h2 className="font-extrabold text-white">Daftar Jadwal Mengajar</h2>
+            <h2 className="font-extrabold text-slate-900">Daftar Jadwal Mengajar</h2>
             {updatedAt && (
-              <p className="mt-0.5 text-xs text-slate-400">Diperbarui {updatedAt} WIB</p>
+              <p className="mt-0.5 text-xs text-slate-600">Diperbarui {updatedAt} WIB</p>
             )}
           </div>
-          <span className="icon-halo flex h-9 w-9 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+          <span className="icon-halo flex h-9 w-9 items-center justify-center bg-sky-50 text-sky-700 ring-1 ring-sky-200">
             <CalendarClock aria-hidden="true" className="h-5 w-5" />
           </span>
         </div>
         {loading ? (
-          <div className="flex items-center justify-center gap-2 p-12 text-sm text-slate-400">
-            <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-cyan-300" /> Memuat jadwal...
+          <div className="flex items-center justify-center gap-2 p-12 text-sm font-medium text-slate-600">
+            <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-sky-700" /> Memuat jadwal mengajar...
           </div>
         ) : displayedSchedules.length === 0 ? (
           <div className="p-10 text-center">
-            <p className="font-bold text-white">Belum ada jadwal yang ditautkan ke akun ini.</p>
-            <p className="mt-2 text-xs text-slate-400">
-              Minta Admin mengisi nama guru, mapel, kelas, hari, dan jam pada tab Jadwal Mengajar.
+            <p className="font-bold text-slate-900">Belum ada jadwal yang ditautkan ke akun ini.</p>
+            <p className="mt-1.5 text-xs text-slate-600">
+              Hubungi Admin kelas untuk menambahkan nama guru, mata pelajaran, hari, dan jam mengajar pada menu Sistem.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-white/[0.06]">
+          <div className="divide-y divide-slate-200">
             {displayedSchedules.map((schedule, index) => (
               <div
                 key={`${schedule.hari}-${schedule.jamMulai}-${schedule.mapel}-${schedule.kelas}-${index}`}
-                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 transition hover:bg-white/[0.02]"
+                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 transition hover:bg-slate-50"
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="font-bold text-white">{schedule.mapel}</span>
+                    <span className="font-bold text-slate-900">{schedule.mapel}</span>
                     {schedule.activeNow && (
-                      <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+                      <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                         Bisa absen sekarang
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 font-mono text-xs text-slate-400">
-                    {schedule.hari} · {schedule.jamMulai}–{schedule.jamSelesai} · Kelas{' '}
+                  <p className="mt-1 font-mono text-xs text-slate-600">
+                    {schedule.hari} · {schedule.jamMulai} s.d. {schedule.jamSelesai} · Kelas{' '}
                     {schedule.kelas}
                   </p>
                 </div>
@@ -179,10 +183,10 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
                   type="button"
                   onClick={() => schedule.activeNow && onNavigate('presensi-mapel')}
                   disabled={!schedule.activeNow}
-                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition disabled:cursor-not-allowed sm:text-sm ${
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm ${
                     schedule.activeNow
-                      ? 'bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 shadow-[0_6px_18px_rgba(34,211,238,0.25)] hover:brightness-110'
-                      : 'bg-white/[0.05] text-slate-500 ring-1 ring-inset ring-white/10'
+                      ? 'bg-sky-700 text-white shadow-2xs hover:bg-sky-800 active:bg-sky-900'
+                      : 'border border-slate-200 bg-slate-100 text-slate-500'
                   }`}
                 >
                   <ClipboardCheck aria-hidden="true" className="h-4 w-4" />
