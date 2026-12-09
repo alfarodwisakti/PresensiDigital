@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, Camera, Loader2, ScanFace, X } from 'lucide-react';
+import { Box, Camera, Loader2, Maximize2, Minimize2, ScanFace, X } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import {
   appendConsistentFace3dSample,
@@ -31,6 +31,7 @@ interface FaceEnrollmentCameraProps {
 }
 
 export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCapture, onClose }) => {
+  const modalRef = useRef<HTMLElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const meshCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -43,8 +44,43 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
   const [error, setError] = useState('');
   const [loadingModels, setLoadingModels] = useState(true);
   const [frameFits, setFrameFits] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [captureProgress, setCaptureProgress] = useState(0);
   const [meshTelemetry, setMeshTelemetry] = useState<FaceMesh3dAnalysis | null>(null);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      if (!active) setIsFullscreen(false);
+      else if (active === modalRef.current) setIsFullscreen(true);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const toggleFullscreen = async () => {
+    if (isFullscreen) {
+      setIsFullscreen(false);
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+      } catch {
+        // Abaikan
+      }
+    } else {
+      setIsFullscreen(true);
+      const el = modalRef.current as any;
+      try {
+        if (el?.requestFullscreen) await el.requestFullscreen();
+        else if (el?.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+      } catch {
+        // Fallback CSS 100dvh aktif untuk iOS Safari
+      }
+    }
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -55,6 +91,9 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
       streamRef.current = null;
       if (videoRef.current) videoRef.current.srcObject = null;
       clearFaceMesh3dOverlay(meshCanvasRef.current);
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
     };
 
     const scan = async () => {
@@ -81,7 +120,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
                 ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
                 : 'Wajah belum terdeteksi. Hadapkan wajah ke kamera agar jaring 3D terbentuk.'
             );
-            timerRef.current = setTimeout(() => void scan(), 160);
+            timerRef.current = setTimeout(() => void scan(), 150);
             return;
           }
 
@@ -102,15 +141,14 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
             setCaptureProgress(0);
             setFrameFits(false);
             setStatus(frame.status);
-            timerRef.current = setTimeout(() => void scan(), 160);
+            timerRef.current = setTimeout(() => void scan(), 150);
             return;
           }
 
-          // Wajibkan jaring 3D lengkap saat perekaman agar template biometrik memiliki geometri 3D Mesh
           if (!faceBox.normalizedLandmarks || faceBox.normalizedLandmarks.length < 468) {
             setFrameFits(false);
             setStatus('Menunggu pembentukan 478 titik 3D Face Mesh yang utuh...');
-            timerRef.current = setTimeout(() => void scan(), 160);
+            timerRef.current = setTimeout(() => void scan(), 150);
             return;
           }
 
@@ -119,7 +157,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           if (!quality.ok) {
             setFrameFits(false);
             setStatus(quality.status || 'Perbaiki pencahayaan dan tahan posisi wajah.');
-            timerRef.current = setTimeout(() => void scan(), 160);
+            timerRef.current = setTimeout(() => void scan(), 150);
             return;
           }
 
@@ -162,7 +200,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
           return;
         }
       }
-      timerRef.current = setTimeout(() => void scan(), 160);
+      timerRef.current = setTimeout(() => void scan(), 150);
     };
 
     const startCamera = async () => {
@@ -192,7 +230,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
         if (!mountedRef.current) return;
         scanningRef.current = true;
         setLoadingModels(false);
-        setStatus('3D Face Mesh siap. Arahkan wajah ke dalam lingkaran...');
+        setStatus('3D Face Mesh siap. Arahkan wajah ke tengah pemindai...');
         void scan();
       } catch (cameraError) {
         if (!mountedRef.current) return;
@@ -214,126 +252,167 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({ onCa
       streamRef.current = null;
       if (videoRef.current) videoRef.current.srcObject = null;
       clearFaceMesh3dOverlay(meshCanvasRef.current);
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
     };
   }, [onCapture]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
       <section
+        ref={modalRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="face-enrollment-title"
-        className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+        className={
+          isFullscreen
+            ? 'safe-top safe-bottom safe-x fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col justify-between bg-slate-950 text-slate-100'
+            : 'surface-card w-full max-w-lg space-y-4 rounded-3xl p-5 text-slate-100 sm:p-6'
+        }
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 id="face-enrollment-title" className="flex items-center gap-2 text-lg font-bold text-slate-900">
-              <Camera className="h-5 w-5 text-blue-600" /> Rekam 3D Face Mesh
+            <h2 id="face-enrollment-title" className="flex items-center gap-2 text-lg font-extrabold text-white">
+              <Camera aria-hidden="true" className="h-5 w-5 text-cyan-300" /> Rekam 3D Face Mesh
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-400">
               Pemetaan biometrik 478 titik 3D kraniofasial + vektor wajah mendalam
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup kamera"
-            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+              className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400/15 px-3 py-1.5 text-xs font-bold text-cyan-200 ring-1 ring-cyan-300/30 hover:bg-cyan-400/25"
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>Kecilkan</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>Layar Penuh</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup kamera"
+              className="rounded-full bg-white/[0.06] p-2 text-slate-300 hover:bg-white/[0.14]"
+            >
+              <X aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div
-          className={`relative mx-auto aspect-square w-64 overflow-hidden rounded-full bg-slate-950 ring-4 transition-all sm:w-72 ${
-            frameFits
-              ? 'ring-emerald-400 shadow-lg shadow-emerald-500/30'
-              : 'ring-cyan-400/70 shadow-md shadow-cyan-500/15'
-          }`}
+          className={
+            isFullscreen
+              ? `relative mx-auto my-3 aspect-square w-[min(86vw,460px)] overflow-hidden rounded-3xl bg-black ring-4 transition-all ${
+                  frameFits ? 'ring-emerald-400 shadow-lg shadow-emerald-500/30' : 'ring-cyan-400/60'
+                }`
+              : `relative mx-auto aspect-square w-64 overflow-hidden rounded-full bg-slate-950 ring-4 transition-all sm:w-72 ${
+                  frameFits
+                    ? 'ring-emerald-400 shadow-lg shadow-emerald-500/30'
+                    : 'ring-cyan-400/70 shadow-md shadow-cyan-500/15'
+                }`
+          }
         >
           <video
             ref={videoRef}
             autoPlay
             muted
             playsInline
-            className="h-full w-full rounded-full object-cover [transform:scaleX(-1)]"
+            className={`h-full w-full object-cover [transform:scaleX(-1)] ${
+              isFullscreen ? 'rounded-3xl' : 'rounded-full'
+            }`}
           />
           <canvas
             ref={meshCanvasRef}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full rounded-full"
+            className={`pointer-events-none absolute inset-0 h-full w-full ${
+              isFullscreen ? 'rounded-3xl' : 'rounded-full'
+            }`}
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold">
-          <span className="inline-flex items-center gap-1 rounded-full bg-cyan-50 px-2.5 py-1 text-cyan-800 border border-cyan-200">
-            <Box className="h-3.5 w-3.5 text-cyan-600" />
-            3D Mesh • 478 Titik
-          </span>
-          {meshTelemetry && (
-            <>
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 font-mono text-slate-700">
-                Yaw {meshTelemetry.pose.yawDeg}° · Pitch {meshTelemetry.pose.pitchDeg}°
-              </span>
-              <span
-                className={`rounded-full px-2.5 py-1 ${
-                  meshTelemetry.is3dSurfaceValid
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
-                }`}
-              >
-                {meshTelemetry.is3dSurfaceValid
-                  ? `Depth 3D OK (${meshTelemetry.depthRelief})`
-                  : 'Cek Kedalaman 3D'}
-              </span>
-            </>
-          )}
-        </div>
-
-        <p
-          role={error ? 'alert' : 'status'}
-          aria-live="polite"
-          className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold ${
-            error
-              ? 'bg-rose-50 text-rose-700'
-              : frameFits
-                ? 'bg-emerald-50 text-emerald-800'
-                : loadingModels
-                  ? 'bg-blue-50 text-blue-800'
-                  : 'bg-amber-50 text-amber-900'
-          }`}
-        >
-          {loadingModels && !error && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
-          {!loadingModels && !error && <ScanFace className="h-4 w-4 shrink-0" />}
-          <span>{error || status}</span>
-        </p>
-
-        {!error && !loadingModels && (
-          <div
-            aria-label={`Progres perekaman 3D Face Mesh ${captureProgress} dari ${ENROLLMENT_REQUIRED_SAMPLES}`}
-            className="flex gap-2"
-          >
-            {Array.from({ length: ENROLLMENT_REQUIRED_SAMPLES }, (_, index) => index + 1).map((sample) => (
-              <div
-                key={sample}
-                className={`h-2 flex-1 rounded-full transition-colors ${
-                  captureProgress >= sample ? 'bg-emerald-500' : 'bg-slate-200'
-                }`}
-              />
-            ))}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold">
+            <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/25 bg-cyan-950/60 px-2.5 py-1 text-cyan-200">
+              <Box aria-hidden="true" className="h-3.5 w-3.5 text-cyan-400" />
+              3D Mesh • 478 Titik
+            </span>
+            {meshTelemetry && (
+              <>
+                <span className="rounded-full border border-white/10 bg-slate-900 px-2.5 py-1 font-mono text-slate-300">
+                  Yaw {meshTelemetry.pose.yawDeg}° · Pitch {meshTelemetry.pose.pitchDeg}°
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-1 ${
+                    meshTelemetry.is3dSurfaceValid
+                      ? 'border border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
+                      : 'border border-amber-400/30 bg-amber-500/15 text-amber-200'
+                  }`}
+                >
+                  {meshTelemetry.is3dSurfaceValid
+                    ? `Depth 3D OK (${meshTelemetry.depthRelief})`
+                    : 'Cek Kedalaman 3D'}
+                </span>
+              </>
+            )}
           </div>
-        )}
-        <p className="text-xs leading-relaxed text-slate-500">
-          Pemetaan 3D diproses seluruhnya di perangkat ini. Foto wajah tidak pernah disimpan atau dikirim; hanya vektor geometri 3D Face Mesh (64D) dan descriptor wajah (128D) yang disimpan.
-        </p>
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200"
+
+          <p
+            role={error ? 'alert' : 'status'}
+            aria-live="polite"
+            className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-semibold ${
+              error
+                ? 'border-rose-400/30 bg-rose-500/15 text-rose-200'
+                : frameFits
+                  ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
+                  : loadingModels
+                    ? 'border-cyan-400/25 bg-cyan-500/10 text-cyan-100'
+                    : 'border-amber-400/25 bg-amber-500/12 text-amber-100'
+            }`}
           >
-            Tutup
-          </button>
+            {loadingModels && !error && <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />}
+            {!loadingModels && !error && <ScanFace aria-hidden="true" className="h-4 w-4 shrink-0" />}
+            <span>{error || status}</span>
+          </p>
+
+          {!error && !loadingModels && (
+            <div
+              aria-label={`Progres perekaman 3D Face Mesh ${captureProgress} dari ${ENROLLMENT_REQUIRED_SAMPLES}`}
+              className="flex gap-2"
+            >
+              {Array.from({ length: ENROLLMENT_REQUIRED_SAMPLES }, (_, index) => index + 1).map((sample) => (
+                <div
+                  key={sample}
+                  className={`h-2 flex-1 rounded-full transition-colors ${
+                    captureProgress >= sample ? 'bg-emerald-400' : 'bg-white/10'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <p className="text-[11px] leading-relaxed text-slate-400">
+              Diproses lokal di perangkat; foto tidak pernah disimpan atau dikirim.
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="shrink-0 rounded-xl bg-white/[0.07] px-4 py-2 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/[0.14]"
+            >
+              Tutup
+            </button>
+          </div>
         </div>
       </section>
     </div>

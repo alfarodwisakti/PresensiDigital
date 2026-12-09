@@ -1,19 +1,18 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { 
-  Users, 
-  UserPlus, 
-  Search, 
-  Edit3, 
-  Trash2, 
-  Download,
-  RefreshCw, 
-  AlertCircle, 
-  CheckCircle2, 
-  X,
-  Sparkles,
-  QrCode,
+import {
+  AlertCircle,
   Camera,
-  ScanFace
+  CheckCircle2,
+  Dices,
+  Download,
+  Edit3,
+  RefreshCw,
+  ScanFace,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+  X
 } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
 import { Siswa } from '../types';
@@ -24,7 +23,7 @@ export const SiswaView: React.FC = () => {
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  
+
   // Form State
   const [nomorQr, setNomorQr] = useState('');
   const [nama, setNama] = useState('');
@@ -47,7 +46,7 @@ export const SiswaView: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Siswa | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Random Caller
+  // Quick Random Caller
   const [randomPick, setRandomPick] = useState<Siswa | null>(null);
 
   // Toast
@@ -58,19 +57,21 @@ export const SiswaView: React.FC = () => {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const getFaceSaveVerificationError = (students: Siswa[] | null, studentQr: string): string | null => {
+  const getFaceSaveVerificationError = (
+    students: Siswa[] | null,
+    studentQr: string
+  ): string | null => {
     if (!students) {
-      return 'Permintaan simpan berhasil, tetapi daftar siswa gagal dimuat ulang untuk memverifikasi data wajah. Periksa koneksi dan URL Web App di menu Pengaturan, lalu muat ulang daftar siswa.';
+      return 'Permintaan simpan berhasil, tetapi daftar siswa gagal dimuat ulang untuk memverifikasi data wajah.';
     }
-
     const savedStudent = students.find(
-      student => student.nomorQr.toLowerCase() === studentQr.toLowerCase()
+      (student) => student.nomorQr.toLowerCase() === studentQr.toLowerCase()
     );
     if (!savedStudent) {
-      return 'Permintaan simpan berhasil, tetapi siswa tidak ditemukan saat verifikasi ulang. Periksa nomor QR dan daftar siswa di Sheet Siswa.';
+      return 'Permintaan simpan berhasil, tetapi siswa tidak ditemukan saat verifikasi ulang.';
     }
     if (!savedStudent.faceRegistered) {
-      return 'Siswa ditemukan, tetapi Apps Script tidak mengembalikan status data wajah tersimpan. Periksa apakah URL Web App di menu Pengaturan mengarah ke deployment yang diperbarui dan kolom Face Descriptor ada di Sheet Siswa.';
+      return 'Siswa ditemukan, tetapi server belum mengembalikan status data wajah tersimpan. Pastikan deployment Apps Script terbaru aktif.';
     }
     return null;
   };
@@ -78,16 +79,16 @@ export const SiswaView: React.FC = () => {
   const loadSiswa = async (): Promise<Siswa[] | null> => {
     setLoading(true);
     try {
-      const res = await callAPI("getDaftarSiswa", { kelas: DEFAULT_KELAS });
+      const res = await callAPI('getDaftarSiswa', { kelas: DEFAULT_KELAS });
       if (res.success && Array.isArray(res.data)) {
-        const sorted = [...res.data].sort((a, b) => a.nama.localeCompare(b.nama, "id"));
+        const sorted = [...res.data].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
         setSiswaList(sorted);
         return sorted;
       } else {
-        showToast(res.message || "Gagal memuat data siswa", "error");
+        showToast(res.message || 'Gagal memuat data siswa', 'error');
       }
     } catch {
-      showToast("Terjadi kesalahan jaringan", "error");
+      showToast('Terjadi kesalahan jaringan', 'error');
     } finally {
       setLoading(false);
     }
@@ -95,12 +96,9 @@ export const SiswaView: React.FC = () => {
   };
 
   useEffect(() => {
-    loadSiswa();
+    void loadSiswa();
   }, []);
 
-  // Update SVG barcode whenever print modal opens
-
-  // Handle Submit (Tambah / Edit)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -123,11 +121,8 @@ export const SiswaView: React.FC = () => {
       return;
     }
 
-    // Check duplicate if adding
     if (!isEditing) {
-      const exists = siswaList.some(s =>
-        s.nomorQr.toLowerCase() === cleanQr.toLowerCase()
-      );
+      const exists = siswaList.some((s) => s.nomorQr.toLowerCase() === cleanQr.toLowerCase());
       if (exists) {
         setFormError('Nomor QR ini sudah terdaftar untuk siswa lain.');
         return;
@@ -136,7 +131,7 @@ export const SiswaView: React.FC = () => {
 
     setSaving(true);
     try {
-      const action = isEditing ? "editSiswa" : "tambahSiswa";
+      const action = isEditing ? 'editSiswa' : 'tambahSiswa';
       const payload: Record<string, unknown> = {
         nomorQr: cleanQr,
         barcode: cleanQr,
@@ -150,7 +145,7 @@ export const SiswaView: React.FC = () => {
       const res = await callAPI(action, payload);
 
       if (res.success) {
-        if (faceDescriptorChanged) {
+        if (faceDescriptorChanged && faceDescriptor) {
           const refreshedStudents = await loadSiswa();
           const verificationError = getFaceSaveVerificationError(refreshedStudents, cleanQr);
           if (verificationError) {
@@ -160,7 +155,11 @@ export const SiswaView: React.FC = () => {
         } else {
           void loadSiswa();
         }
-        showToast(isEditing ? `Data ${cleanNama} berhasil diperbarui!` : `Siswa ${cleanNama} berhasil ditambahkan!`);
+        showToast(
+          isEditing
+            ? `Data ${cleanNama} berhasil diperbarui!`
+            : `Siswa ${cleanNama} berhasil ditambahkan!`
+        );
         resetForm();
       } else {
         setFormError(res.message || 'Gagal menyimpan data.');
@@ -235,7 +234,7 @@ export const SiswaView: React.FC = () => {
         showToast(verificationError, 'error');
         return;
       }
-      showToast(`Data wajah ${student.nama} berhasil direkam.`);
+      showToast(`3D Face Mesh ${student.nama} berhasil direkam.`);
     } catch {
       showToast(`Terjadi kesalahan saat menyimpan data wajah ${student.nama}.`, 'error');
     } finally {
@@ -265,7 +264,7 @@ export const SiswaView: React.FC = () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const res = await callAPI("hapusSiswa", {
+      const res = await callAPI('hapusSiswa', {
         nomorQr: deleteTarget.nomorQr,
         kelas: DEFAULT_KELAS
       });
@@ -273,12 +272,12 @@ export const SiswaView: React.FC = () => {
       if (res.success) {
         showToast(`Data ${deleteTarget.nama} berhasil dihapus.`);
         setDeleteTarget(null);
-        loadSiswa();
+        void loadSiswa();
       } else {
-        showToast(res.message || "Gagal menghapus siswa.", "error");
+        showToast(res.message || 'Gagal menghapus siswa.', 'error');
       }
     } catch {
-      showToast("Terjadi kesalahan jaringan", "error");
+      showToast('Terjadi kesalahan jaringan', 'error');
     } finally {
       setDeleting(false);
     }
@@ -287,13 +286,19 @@ export const SiswaView: React.FC = () => {
   const handlePanggilAcak = () => {
     if (siswaList.length === 0) {
       setRandomPick(null);
-      showToast("Belum ada data siswa yang bisa dipanggil.", "error");
+      showToast('Belum ada data siswa yang bisa dipanggil.', 'error');
       return;
     }
 
     const nextPick = siswaList[Math.floor(Math.random() * siswaList.length)];
     setRandomPick(nextPick);
-    showToast(`Dipanggil: ${nextPick.nama}`, "success");
+    showToast(`Dipanggil: ${nextPick.nama}`, 'success');
+  };
+
+  const getTemplateImage = (student: Siswa) => {
+    const indexInList = siswaList.findIndex((s) => s.nomorQr === student.nomorQr);
+    const selectedNumber = ((indexInList >= 0 ? indexInList : 0) % 32) + 1;
+    return `/brcode/${selectedNumber}.png`;
   };
 
   const handleDownloadBarcode = async (student: Siswa) => {
@@ -313,19 +318,15 @@ export const SiswaView: React.FC = () => {
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(objectUrl);
-      showToast(`Barcode ${student.nama} berhasil diunduh.`);
+      showToast(`Kartu barcode ${student.nama} berhasil diunduh.`);
     } catch {
       showToast('Gagal mengunduh barcode.', 'error');
     }
   };
 
-  // Pencarian toleran: abaikan besar/kecil huruf, spasi berlebih, dan tanda baca
-  // (mis. "8.G" vs "8 G", "abdul rahman" vs "AbdulRahman") supaya hasil tidak
-  // kosong hanya karena perbedaan format penulisan.
-  const normalizeSearch = (value: string) =>
-    value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normalizeSearch = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  const filtered = siswaList.filter(s => {
+  const filtered = siswaList.filter((s) => {
     const q = normalizeSearch(searchQuery);
     if (!q) return true;
     return (
@@ -335,178 +336,206 @@ export const SiswaView: React.FC = () => {
     );
   });
 
-  const getTemplateImage = (student: Siswa) => {
-    const indexInList = siswaList.findIndex((s) => s.nomorQr === student.nomorQr);
-    const selectedNumber = ((indexInList >= 0 ? indexInList : 0) % 32) + 1;
-    return `/brcode/${selectedNumber}.png`;
-  };
+  const enrolledCount = siswaList.filter((s) => s.faceRegistered).length;
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Toast */}
+    <div className="mx-auto max-w-6xl space-y-6">
       {toast && (
-        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 animate-bounce-short ${
-          toast.type === 'success' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-rose-600 text-white border-rose-500'
-        }`}>
-          {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+        <div
+          role="status"
+          className={`fixed right-4 bottom-20 z-50 flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs font-bold shadow-2xl backdrop-blur-xl sm:text-sm lg:bottom-6 ${
+            toast.type === 'success'
+              ? 'border-emerald-400/35 bg-emerald-950/90 text-emerald-100'
+              : 'border-rose-400/35 bg-rose-950/90 text-rose-100'
+          }`}
+        >
+          {toast.type === 'success' ? (
+            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-400" />
+          ) : (
+            <AlertCircle aria-hidden="true" className="h-4 w-4 text-rose-400" />
+          )}
           <span>{toast.message}</span>
         </div>
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-2xl font-bold text-slate-800">Data Siswa Kelas {DEFAULT_KELAS}</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Manajemen database siswa, kartu barcode, dan nomor QR identitas</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">
+            Registri Biometrik &amp; Identitas
+          </p>
+          <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">
+            Data Siswa Kelas {DEFAULT_KELAS}
+          </h1>
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            {siswaList.length} siswa terdaftar · {enrolledCount} memiliki template biometrik wajah
+          </p>
         </div>
 
         <button
-          onClick={loadSiswa}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition self-start sm:self-auto"
+          type="button"
+          onClick={() => void loadSiswa()}
+          className="inline-flex items-center gap-2 self-start rounded-xl bg-white/[0.06] px-4 py-2.5 text-xs font-bold text-slate-100 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.12] sm:self-auto"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-cyan-300' : ''}`} />
           <span>Muat Ulang</span>
         </button>
       </div>
 
-      {/* Random Caller Card */}
-      <div className="bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 rounded-2xl p-5 text-white shadow-lg shadow-orange-500/20">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Subtle Architectural Quick-Pick Strip */}
+      <div className="surface-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center">
+        <div className="flex items-start gap-3.5">
+          <span className="icon-halo flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-400/15 text-indigo-300">
+            <Dices aria-hidden="true" className="h-5 w-5" />
+          </span>
           <div>
-            <p className="text-[10px] uppercase tracking-[0.24em] font-bold text-orange-100">Pemanggilan acak</p>
-            <h2 className="mt-2 text-2xl font-extrabold leading-tight">
-              {randomPick ? randomPick.nama : 'Belum ada siswa dipilih'}
+            <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-indigo-300">
+              Pemilih Cepat Kelas
+            </p>
+            <h2 className="mt-0.5 text-lg font-extrabold text-white">
+              {randomPick ? randomPick.nama : 'Pilih satu siswa secara acak'}
             </h2>
-            <p className="mt-1 text-sm text-orange-50/90">
+            <p className="mt-0.5 text-xs text-slate-400">
               {randomPick
                 ? `Nomor QR: ${randomPick.nomorQr} • Kelas ${randomPick.kelas}`
-                : 'Tekan tombol untuk memilih satu siswa secara acak.'}
+                : 'Gunakan untuk kuis cepat atau tunjuk siswa tanpa meninggalkan halaman ini.'}
             </p>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={handlePanggilAcak}
+            className="rounded-xl bg-indigo-500/20 px-4 py-2.5 text-xs font-bold text-indigo-100 ring-1 ring-inset ring-indigo-400/35 transition hover:bg-indigo-500/30 sm:text-sm"
+          >
+            {randomPick ? 'Acak Lagi' : 'Pilih Acak'}
+          </button>
+          {randomPick && (
             <button
               type="button"
-              onClick={handlePanggilAcak}
-              className="bg-white text-orange-600 hover:bg-orange-50 font-bold px-4 py-2.5 rounded-xl text-sm shadow-md active:scale-98 transition"
+              onClick={() => setRandomPick(null)}
+              className="rounded-xl bg-white/[0.05] px-3.5 py-2.5 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]"
             >
-              {randomPick ? 'Panggil Lagi' : 'Panggil Siswa'}
+              Reset
             </button>
-            {randomPick && (
-              <button
-                type="button"
-                onClick={() => setRandomPick(null)}
-                className="bg-orange-900/20 hover:bg-orange-900/30 border border-white/30 text-white font-semibold px-3 py-2.5 rounded-xl text-sm transition"
-              >
-                Reset
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
       {/* Form Tambah / Edit Siswa */}
-      <div ref={studentFormRef} className="scroll-mt-4 bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2 font-bold text-sm text-slate-800">
-            {isEditing ? <Edit3 className="w-4 h-4 text-blue-600" /> : <UserPlus className="w-4 h-4 text-blue-600" />}
+      <div ref={studentFormRef} className="surface-card scroll-mt-24 space-y-5 rounded-3xl p-5 sm:p-6">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
+          <div className="flex items-center gap-2.5 text-sm font-extrabold text-white">
+            <span className="icon-halo flex h-8 w-8 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+              {isEditing ? (
+                <Edit3 aria-hidden="true" className="h-4 w-4" />
+              ) : (
+                <UserPlus aria-hidden="true" className="h-4 w-4" />
+              )}
+            </span>
             <span>{isEditing ? `Edit Siswa — ${nama}` : 'Tambah Siswa Baru'}</span>
           </div>
 
           {isEditing && (
             <button
+              type="button"
               onClick={resetForm}
-              className="text-xs text-slate-500 hover:text-slate-800 font-semibold flex items-center gap-1"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400 hover:text-white"
             >
-              <X className="w-3.5 h-3.5" /> Batal Edit
+              <X aria-hidden="true" className="h-3.5 w-3.5" /> Batal Edit
             </button>
           )}
         </div>
 
         {formError && (
-          <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 rounded-2xl border border-rose-400/30 bg-rose-500/12 p-3.5 text-xs font-semibold text-rose-200"
+          >
+            <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0 text-rose-400" />
             <span>{formError}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+            <div className="sm:col-span-4">
+              <label htmlFor="siswaQrInput" className="mb-1.5 block text-xs font-bold text-slate-300">
                 Nomor QR / NISN
               </label>
               <input
+                id="siswaQrInput"
                 type="text"
                 placeholder="Contoh: 2408001"
                 value={nomorQr}
                 disabled={isEditing}
                 onChange={(e) => setNomorQr(e.target.value)}
-                className="w-full bg-slate-50 disabled:bg-slate-100 text-slate-800 disabled:text-slate-400 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono focus:ring-2 focus:ring-blue-500 outline-hidden font-medium"
+                className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 font-mono text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50 disabled:opacity-50"
                 required
               />
-              <span className="text-[11px] text-slate-400 mt-1 block">Kode identitas utama</span>
             </div>
 
-            <div className="sm:col-span-5">
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+            <div className="sm:col-span-6">
+              <label htmlFor="siswaNamaInput" className="mb-1.5 block text-xs font-bold text-slate-300">
                 Nama Lengkap Siswa
               </label>
               <input
+                id="siswaNamaInput"
                 type="text"
-                placeholder="Nama lengkap siswa"
+                placeholder="Nama sesuai rapor sekolah"
                 value={nama}
                 onChange={(e) => setNama(e.target.value)}
-                className="w-full bg-slate-50 text-slate-800 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-hidden font-medium"
+                className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
                 required
               />
-              <span className="text-[11px] text-slate-400 mt-1 block">Sesuai data rapor sekolah</span>
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="siswaKelasInput" className="mb-1.5 block text-xs font-bold text-slate-300">
                 Kelas
               </label>
               <input
+                id="siswaKelasInput"
                 type="text"
                 value={DEFAULT_KELAS}
                 readOnly
-                className="w-full bg-slate-100 text-slate-500 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold cursor-not-allowed"
+                className="w-full cursor-not-allowed rounded-xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-sm font-bold text-slate-400"
               />
-              <span className="text-[11px] text-slate-400 mt-1 block">{DEFAULT_KELAS}</span>
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div className="surface-subcard rounded-2xl p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="flex items-center gap-2 text-sm font-bold text-slate-800">
-                  <ScanFace className="h-4 w-4 text-blue-600" /> Data Wajah 3D Face Mesh
+                <p className="flex items-center gap-2 text-sm font-bold text-white">
+                  <ScanFace aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                  Biometrik 3D Face Mesh
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-300">
                   {faceDescriptorChanged
                     ? faceDescriptor
-                      ? 'Vektor 3D Face Mesh (64D) & descriptor wajah (128D) siap disimpan.'
-                      : 'Data wajah 3D akan dihapus saat disimpan.'
+                      ? 'Template 3D Face Mesh (64D) & descriptor wajah (128D) siap disimpan.'
+                      : 'Data biometrik wajah akan dihapus saat perubahan disimpan.'
                     : faceMeshRegistered
                       ? 'Topologi 3D Face Mesh (478 titik) & vektor wajah sudah terdaftar.'
                       : faceRegistered
                         ? 'Vektor wajah terdaftar (rekam ulang untuk menambahkan topologi 3D Mesh).'
-                        : 'Opsional. Pemetaan 3D diproses di perangkat dan foto tidak disimpan.'}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Jika direkam, tanda tangan geometri 3D Face Mesh (64 angka) dan descriptor wajah (128 angka) disimpan pada Sheet Siswa; foto tidak dikirim atau disimpan.
+                        : 'Opsional. Pemetaan 478 titik 3D diproses di perangkat tanpa menyimpan foto.'}
                 </p>
               </div>
+
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setShowFaceCamera(true)}
                   disabled={!faceConsent || saving}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-400/18 px-3.5 py-2 text-xs font-bold text-cyan-100 ring-1 ring-inset ring-cyan-300/35 transition hover:bg-cyan-400/28 disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <Camera className="h-4 w-4" />
-                  {faceRegistered || faceDescriptor ? 'Rekam ulang 3D Mesh' : 'Rekam 3D Mesh'}
+                  <Camera aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                  <span>
+                    {faceRegistered || faceDescriptor ? 'Rekam Ulang 3D Mesh' : 'Rekam 3D Mesh'}
+                  </span>
                 </button>
                 {(faceRegistered || faceDescriptor) && (
                   <button
@@ -516,34 +545,32 @@ export const SiswaView: React.FC = () => {
                       setFaceMesh3d(null);
                       setFaceDescriptorChanged(true);
                     }}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-white"
+                    className="rounded-xl bg-white/[0.05] px-3 py-2 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]"
                   >
-                    Hapus data wajah
+                    Hapus Data Wajah
                   </button>
                 )}
               </div>
             </div>
-            <label className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-slate-600">
+
+            <label className="mt-3.5 flex items-start gap-2.5 text-xs leading-relaxed text-slate-300">
               <input
                 type="checkbox"
                 checked={faceConsent}
                 onChange={(event) => setFaceConsent(event.target.checked)}
-                className="mt-0.5"
+                className="mt-0.5 h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-400 focus:ring-cyan-400"
               />
-              Saya telah memperoleh persetujuan siswa dan orang tua/wali untuk merekam serta menyimpan data biometrik wajah.
+              <span>
+                Saya telah memperoleh persetujuan siswa dan orang tua/wali untuk merekam serta menyimpan vektor biometrik wajah.
+              </span>
             </label>
-            {!faceConsent && (
-              <p className="text-xs font-medium text-amber-700">
-                Centang persetujuan di atas untuk mengaktifkan tombol rekam wajah.
-              </p>
-            )}
           </div>
 
-          <div className="flex items-center gap-3 pt-2">
+          <div className="flex items-center gap-3 pt-1">
             <button
               type="submit"
               disabled={saving}
-              className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl text-sm transition shadow-md shadow-blue-600/20 active:scale-98"
+              className="rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 px-6 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_10px_24px_rgba(34,211,238,0.25)] transition hover:brightness-110 disabled:opacity-50"
             >
               {saving ? 'Menyimpan...' : isEditing ? 'Simpan Perubahan' : 'Tambah Siswa'}
             </button>
@@ -552,7 +579,7 @@ export const SiswaView: React.FC = () => {
               <button
                 type="button"
                 onClick={resetForm}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-4 py-2.5 rounded-xl text-sm transition"
+                className="rounded-2xl bg-white/[0.06] px-4 py-2.5 text-sm font-semibold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/[0.12]"
               >
                 Batal
               </button>
@@ -562,12 +589,17 @@ export const SiswaView: React.FC = () => {
       </div>
 
       {/* Table Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-blue-600" />
-            <h2 className="font-bold text-sm text-slate-800">Daftar Siswa Terdaftar</h2>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
+      <div className="surface-card overflow-hidden rounded-3xl">
+        <div className="flex flex-col justify-between gap-3 border-b border-white/[0.08] p-5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5">
+            <span className="icon-halo flex h-9 w-9 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+              <Users aria-hidden="true" className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-sm font-extrabold text-white">Daftar Siswa Terdaftar</h2>
+              <p className="text-[11px] text-slate-400">Kelola profil, rekam 3D Mesh, &amp; kartu QR</p>
+            </div>
+            <span className="tabular-nums ml-1 rounded-full bg-cyan-400/12 px-2.5 py-0.5 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
               {filtered.length} Siswa
             </span>
           </div>
@@ -576,108 +608,128 @@ export const SiswaView: React.FC = () => {
             <input
               type="text"
               placeholder="Cari nama atau nomor QR..."
+              aria-label="Cari siswa terdaftar"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-white text-slate-800 border border-slate-200 rounded-xl px-3 py-1.5 pl-8 text-xs focus:ring-2 focus:ring-blue-500 outline-hidden font-medium"
+              className="w-full rounded-xl border border-white/10 bg-slate-950/65 py-2 pr-3 pl-9 text-xs font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
             />
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+            <Search aria-hidden="true" className="absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
           </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200/60 text-xs">
-                <th className="py-3 px-4">Nomor QR</th>
-                <th className="py-3 px-4">Nama Siswa</th>
-                <th className="py-3 px-4">Kelas</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
+              <tr className="border-b border-white/[0.07] bg-slate-950/45 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <th scope="col" className="px-5 py-3.5">
+                  Nomor QR
+                </th>
+                <th scope="col" className="px-5 py-3.5">
+                  Nama Siswa &amp; Status 3D
+                </th>
+                <th scope="col" className="px-5 py-3.5">
+                  Kelas
+                </th>
+                <th scope="col" className="px-5 py-3.5 text-right">
+                  Aksi
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-white/[0.05]">
               {loading ? (
                 <tr>
-                  <td colSpan={4} className="py-10 text-center text-slate-400 text-xs">
-                    <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-blue-600" />
+                  <td colSpan={4} className="py-12 text-center text-xs text-slate-400">
+                    <RefreshCw
+                      aria-hidden="true"
+                      className="mx-auto mb-2 h-6 w-6 animate-spin text-cyan-300"
+                    />
                     Memuat data siswa...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-slate-400 text-xs">
+                  <td colSpan={4} className="py-12 text-center text-xs text-slate-400">
                     Tidak ada data siswa yang sesuai pencarian.
                   </td>
                 </tr>
               ) : (
                 filtered.map((s) => (
-                  <tr key={s.nomorQr} className="hover:bg-slate-50/70 transition">
-                    <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-600">{s.nomorQr}</td>
-                    <td className="py-3 px-4 font-semibold text-slate-800">
-                      {s.nama}
-                      <span className={`mt-1 flex items-center gap-1 text-[10px] font-semibold ${
-                        s.faceMeshRegistered
-                          ? 'text-cyan-700'
-                          : s.faceRegistered
-                            ? 'text-emerald-700'
-                            : 'text-amber-700'
-                      }`}>
-                        <ScanFace className="h-3 w-3" />
+                  <tr key={s.nomorQr} className="transition hover:bg-white/[0.03]">
+                    <td className="px-5 py-3.5 font-mono text-xs font-semibold text-cyan-300">
+                      {s.nomorQr}
+                    </td>
+                    <td className="px-5 py-3.5 font-semibold text-white">
+                      <div>{s.nama}</div>
+                      <span
+                        className={`mt-1 inline-flex items-center gap-1 text-[11px] font-semibold ${
+                          s.faceMeshRegistered
+                            ? 'text-cyan-300'
+                            : s.faceRegistered
+                              ? 'text-emerald-300'
+                              : 'text-amber-300/90'
+                        }`}
+                      >
+                        <ScanFace aria-hidden="true" className="h-3 w-3" />
                         {s.faceMeshRegistered
-                          ? '3D Face Mesh sudah direkam'
+                          ? '3D Face Mesh terdaftar'
                           : s.faceRegistered
-                            ? 'Wajah sudah direkam (2D/3D siap)'
-                            : '3D Face Mesh belum direkam'}
+                            ? 'Wajah terdaftar'
+                            : 'Belum direkam'}
                       </span>
                     </td>
-                    <td className="py-3 px-4">
-                      <span className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium">
+                    <td className="px-5 py-3.5">
+                      <span className="rounded-lg bg-white/[0.06] px-2.5 py-0.5 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10">
                         {s.kelas}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="px-5 py-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
+                          type="button"
                           onClick={() => openQuickEnrollment(s)}
                           disabled={quickEnrollmentSaving}
-                          title={s.faceRegistered ? `Rekam ulang wajah ${s.nama}` : `Rekam wajah ${s.nama}`}
-                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:cursor-wait disabled:opacity-50 ${
+                          aria-label={
                             s.faceRegistered
-                              ? 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700'
-                              : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                              ? `Rekam ulang 3D Mesh ${s.nama}`
+                              : `Rekam 3D Mesh ${s.nama}`
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition disabled:opacity-50 ${
+                            s.faceRegistered
+                              ? 'bg-white/[0.06] text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-cyan-400/15 hover:text-cyan-200'
+                              : 'bg-cyan-400/15 text-cyan-200 ring-1 ring-inset ring-cyan-300/30 hover:bg-cyan-400/25'
                           }`}
                         >
-                          {quickEnrollmentSaving
-                            ? <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                            : <Camera className="h-3.5 w-3.5" />}
-                          <span>
-                            {quickEnrollmentSaving
-                              ? 'Menyimpan...'
-                              : s.faceRegistered
-                                ? 'Rekam ulang'
-                                : 'Rekam wajah'}
-                          </span>
+                          {quickEnrollmentSaving ? (
+                            <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Camera aria-hidden="true" className="h-3.5 w-3.5" />
+                          )}
+                          <span>{s.faceRegistered ? 'Rekam Ulang' : 'Rekam 3D'}</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleEdit(s)}
-                          title="Edit Siswa"
-                          className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-600 transition"
+                          aria-label={`Edit data ${s.nama}`}
+                          className="rounded-xl p-2 text-slate-400 transition hover:bg-white/[0.08] hover:text-cyan-200"
                         >
-                          <Edit3 className="w-4 h-4" />
+                          <Edit3 aria-hidden="true" className="h-4 w-4" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => setDeleteTarget(s)}
-                          title="Hapus Siswa"
-                          className="p-1.5 rounded-lg text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition"
+                          aria-label={`Hapus data ${s.nama}`}
+                          className="rounded-xl p-2 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 aria-hidden="true" className="h-4 w-4" />
                         </button>
                         <button
-                          onClick={() => handleDownloadBarcode(s)}
-                          title="Unduh Kartu Barcode"
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold transition"
+                          type="button"
+                          onClick={() => void handleDownloadBarcode(s)}
+                          aria-label={`Unduh kartu barcode ${s.nama}`}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-400/12 px-2.5 py-1.5 text-xs font-bold text-emerald-200 ring-1 ring-inset ring-emerald-400/25 transition hover:bg-emerald-400/22"
                         >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Unduh</span>
+                          <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                          <span>Kartu</span>
                         </button>
                       </div>
                     </td>
@@ -691,60 +743,79 @@ export const SiswaView: React.FC = () => {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 animate-scale-up">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mb-4">
-              <Trash2 className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-student-title"
+            className="surface-card w-full max-w-sm rounded-3xl p-6"
+          >
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-rose-500/15 text-rose-300">
+              <Trash2 aria-hidden="true" className="h-6 w-6" />
             </div>
-            <h3 className="text-base font-bold text-slate-900 mb-1">Hapus Data Siswa?</h3>
-            <p className="text-xs text-slate-500 leading-relaxed mb-5">
-              Apakah Anda yakin ingin menghapus data siswa <strong className="text-slate-800">{deleteTarget.nama}</strong> (Nomor: {deleteTarget.nomorQr})? Tindakan ini tidak dapat dibatalkan.
+            <h3 id="delete-student-title" className="text-base font-extrabold text-white">
+              Hapus Data Siswa?
+            </h3>
+            <p className="mt-1.5 mb-5 text-xs leading-relaxed text-slate-300">
+              Apakah Anda yakin ingin menghapus data siswa{' '}
+              <strong className="text-white">{deleteTarget.nama}</strong> ({deleteTarget.nomorQr})?
+              Tindakan ini tidak dapat dibatalkan.
             </p>
             <div className="flex items-center justify-end gap-2">
               <button
+                type="button"
                 onClick={() => setDeleteTarget(null)}
                 disabled={deleting}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                className="rounded-xl bg-white/[0.06] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.12]"
               >
                 Batal
               </button>
               <button
-                onClick={handleDeleteConfirm}
+                type="button"
+                onClick={() => void handleDeleteConfirm()}
                 disabled={deleting}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition shadow-md shadow-rose-600/20"
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500"
               >
-                {deleting ? 'Menghapus...' : 'Ya, Hapus Siswa'}
+                {deleting ? 'Menghapus...' : 'Ya, Hapus'}
               </button>
             </div>
-          </div>
+          </section>
         </div>
       )}
 
+      {/* Quick Enrollment Consent Modal */}
       {quickEnrollmentTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <section role="dialog" aria-modal="true" aria-labelledby="quick-face-consent-title" className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quick-face-consent-title"
+            className="surface-card w-full max-w-md space-y-4 rounded-3xl p-6"
+          >
             <div>
-              <h2 id="quick-face-consent-title" className="text-lg font-bold text-slate-900">
+              <h2 id="quick-face-consent-title" className="text-lg font-extrabold text-white">
                 Rekam 3D Face Mesh {quickEnrollmentTarget.nama}
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Kamera memetakan 478 titik topologi 3D wajah secara lokal di perangkat. Foto tidak disimpan; hanya vektor geometri 3D Face Mesh & descriptor wajah yang disimpan pada data siswa.
+              <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                Kamera memetakan 478 titik topologi 3D wajah secara lokal di perangkat (mendukung mode Layar Penuh). Foto tidak disimpan; hanya vektor geometri 3D Face Mesh &amp; descriptor wajah yang disimpan.
               </p>
             </div>
-            <label className="flex items-start gap-2 text-sm leading-relaxed text-slate-700">
+            <label className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-200">
               <input
                 type="checkbox"
                 checked={quickEnrollmentConsent}
                 onChange={(event) => setQuickEnrollmentConsent(event.target.checked)}
-                className="mt-1"
+                className="mt-1 h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-400 focus:ring-cyan-400"
               />
-              Persetujuan siswa dan orang tua/wali sudah diperoleh untuk menyimpan data biometrik wajah.
+              <span>
+                Persetujuan siswa dan orang tua/wali sudah diperoleh untuk menyimpan data biometrik wajah.
+              </span>
             </label>
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={cancelQuickEnrollment}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className="rounded-xl bg-white/[0.06] px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-white/[0.12]"
               >
                 Batal
               </button>
@@ -752,9 +823,9 @@ export const SiswaView: React.FC = () => {
                 type="button"
                 onClick={startQuickEnrollmentCamera}
                 disabled={!quickEnrollmentConsent}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2 text-sm font-extrabold text-slate-950 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Camera className="h-4 w-4" /> Buka kamera
+                <Camera aria-hidden="true" className="h-4 w-4" /> Buka Kamera 3D
               </button>
             </div>
           </section>
@@ -770,7 +841,6 @@ export const SiswaView: React.FC = () => {
           }}
         />
       )}
-
     </div>
   );
 };

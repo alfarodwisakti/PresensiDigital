@@ -38,13 +38,13 @@ class PresensiErrorBoundary extends React.Component<React.PropsWithChildren, Pre
   render() {
     if (this.state.error) {
       return (
-        <div role="alert" className="mx-auto max-w-2xl rounded-lg border border-rose-300 bg-white p-6 text-slate-800">
-          <h1 className="text-lg font-bold">Tampilan presensi mengalami kendala</h1>
-          <p className="mt-2 text-sm text-rose-700">{this.state.error.message}</p>
+        <div role="alert" className="surface-card mx-auto max-w-2xl rounded-2xl border border-rose-400/30 p-6 text-slate-100">
+          <h1 className="text-lg font-bold text-white">Tampilan presensi mengalami kendala</h1>
+          <p className="mt-2 text-sm text-rose-300">{this.state.error.message}</p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+            className="mt-4 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-cyan-400"
           >
             Muat ulang aplikasi
           </button>
@@ -252,7 +252,7 @@ export default function App() {
       <div className="digital-grid" />
       <div className="digital-noise" />
 
-      <div className="relative flex min-h-screen flex-col lg:flex-row">
+      <div className="relative z-10 flex min-h-[100dvh] flex-col">
         <Sidebar
           currentTab={currentTab}
           onSelectTab={handleSelectTab}
@@ -260,23 +260,11 @@ export default function App() {
           onLogout={handleLogout}
           mobileOpen={mobileOpen}
           setMobileOpen={setMobileOpen}
+          onBrandTrigger={import.meta.env.DEV ? handleDevClockTrigger : undefined}
         />
 
-        <main className="relative flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto max-h-screen z-10">
+        <main className="relative flex-1 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 lg:px-6 lg:pb-12">
           <div className="mx-auto max-w-7xl">
-            <div className="digital-topbar">
-              <div
-                className="digital-topbar-badge"
-                onClick={import.meta.env.DEV ? handleDevClockTrigger : undefined}
-              >
-                Digital Class
-              </div>
-              <div className="digital-topbar-info">
-                <span className="digital-topbar-dot" />
-                <span>Kelas 8.G • Sistem Presensi</span>
-              </div>
-            </div>
-
             <div key={currentTab} className="page-enter">
               {currentTab === 'dashboard' && (isTeacher
                 ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />

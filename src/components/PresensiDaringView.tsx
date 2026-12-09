@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Link2, Loader2, XCircle } from 'lucide-react';
+import { Check, Copy, Globe, Link2, Loader2, ShieldCheck, XCircle } from 'lucide-react';
 import {
   closeOnlineAttendanceSession,
   createOnlineAttendanceSession,
@@ -45,24 +45,33 @@ export const PresensiDaringView: React.FC = () => {
   useEffect(() => {
     if (!session) return;
     let active = true;
-    void getOnlineAttendanceSession(session.token).then((result) => {
-      if (!active) return;
-      if (!result.success || !result.attendanceSession?.active) {
-        sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
-        setSession(null);
-        setNotice({ message: result.message || 'Sesi tersimpan sudah tidak aktif.', error: true });
-        return;
-      }
-      const refreshed = {
-        ...session,
-        kelas: result.attendanceSession.kelas,
-        expiresAt: result.attendanceSession.expiresAt
-      };
-      setSession(refreshed);
-      sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(refreshed));
-    }).catch(() => {
-      if (active) setNotice({ message: 'Tidak dapat memeriksa sesi tersimpan. Periksa koneksi.', error: true });
-    });
+    void getOnlineAttendanceSession(session.token)
+      .then((result) => {
+        if (!active) return;
+        if (!result.success || !result.attendanceSession?.active) {
+          sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+          setSession(null);
+          setNotice({
+            message: result.message || 'Sesi tersimpan sudah tidak aktif.',
+            error: true
+          });
+          return;
+        }
+        const refreshed = {
+          ...session,
+          kelas: result.attendanceSession.kelas,
+          expiresAt: result.attendanceSession.expiresAt
+        };
+        setSession(refreshed);
+        sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(refreshed));
+      })
+      .catch(() => {
+        if (active)
+          setNotice({
+            message: 'Tidak dapat memeriksa sesi tersimpan. Periksa koneksi.',
+            error: true
+          });
+      });
     return () => {
       active = false;
     };
@@ -73,7 +82,10 @@ export const PresensiDaringView: React.FC = () => {
     const timer = window.setTimeout(() => {
       sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
       setSession(null);
-      setNotice({ message: 'Sesi sudah kedaluwarsa. Buat sesi baru untuk melanjutkan.', error: true });
+      setNotice({
+        message: 'Sesi sudah kedaluwarsa. Buat sesi baru untuk melanjutkan.',
+        error: true
+      });
     }, Math.max(0, session.expiresAt - Date.now()));
     return () => window.clearTimeout(timer);
   }, [session?.token, session?.expiresAt]);
@@ -99,7 +111,7 @@ export const PresensiDaringView: React.FC = () => {
       };
       setSession(nextSession);
       sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(nextSession));
-      setNotice({ message: 'Tautan sesi berhasil dibuat.', error: false });
+      setNotice({ message: 'Tautan sesi 3D Face Mesh berhasil dibuat.', error: false });
     } catch {
       setNotice({ message: 'Tidak dapat menghubungi server presensi.', error: true });
     } finally {
@@ -131,32 +143,55 @@ export const PresensiDaringView: React.FC = () => {
     try {
       await navigator.clipboard.writeText(sessionUrl);
       setCopied(true);
-      setNotice({ message: 'Tautan berhasil disalin.', error: false });
+      setNotice({ message: 'Tautan berhasil disalin ke papan klip.', error: false });
     } catch {
-      setNotice({ message: 'Browser tidak mengizinkan penyalinan otomatis. Salin tautan dari kotak teks.', error: true });
+      setNotice({
+        message: 'Browser membatasi salin otomatis. Salin tautan secara manual dari kolom teks.',
+        error: true
+      });
     }
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <div className="mx-auto max-w-4xl space-y-6">
       <header>
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-800">
-          <Link2 className="h-6 w-6 text-blue-600" />
+        <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">
+          Verifikasi Jarak Jauh
+        </p>
+        <h1 className="mt-1 flex items-center gap-2.5 text-2xl font-extrabold text-white sm:text-3xl">
+          <Globe aria-hidden="true" className="h-7 w-7 text-cyan-300" />
           Presensi Kelas Daring
         </h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Buat tautan khusus untuk sesi kelas {DEFAULT_KELAS}. Tautan berakhir otomatis setelah 2 jam.
+        <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+          Buat tautan sesi khusus kelas {DEFAULT_KELAS} dengan pemindaian biometrik 3D Face Mesh (berlaku 2 jam).
         </p>
       </header>
 
-      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
-          <h2 className="font-semibold">Pencocokan wajah 3D Face Mesh</h2>
-          <ul className="mt-2 list-inside list-disc space-y-1 text-blue-900">
-            <li>Kamera memetakan <strong>478 titik 3D Face Mesh</strong> beserta relief kedalaman Z dan pose 3D kepala siswa dalam tiga sampel stabil.</li>
-            <li>Server mencocokkan kombinasi geometri kraniofasial 3D Face Mesh (64D) dan vektor wajah (128D) dengan data siswa di kelas sesi tanpa mengirim foto.</li>
-            <li>Setelah topologi 3D cocok dan nama siswa ditampilkan, siswa mengonfirmasi agar presensi dicatat ke database.</li>
-            <li>Validasi relief kedalaman permukaan 3D & blendshape mata/rahang membantu menolak kemiringan ekstrem atau permukaan datar tidak valid.</li>
+      <section className="surface-card space-y-5 rounded-3xl p-6">
+        <div className="surface-subcard rounded-2xl p-4 text-sm text-slate-200">
+          <h2 className="flex items-center gap-2 font-bold text-cyan-200">
+            <ShieldCheck aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+            Alur Verifikasi 3D Face Mesh Daring
+          </h2>
+          <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-300 sm:text-sm">
+            <li className="flex gap-2.5">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300" />
+              <span>
+                Kamera perangkat siswa (tersedia mode <strong className="text-white">Layar Penuh</strong> untuk HP &amp; laptop) memetakan <strong>478 titik 3D Face Mesh</strong> dalam tiga sampel beruntun.
+              </span>
+            </li>
+            <li className="flex gap-2.5">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300" />
+              <span>
+                Server mencocokkan kombinasi geometri kraniofasial 3D (64D) dan vektor wajah (128D) tanpa mengirim foto wajah siswa.
+              </span>
+            </li>
+            <li className="flex gap-2.5">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300" />
+              <span>
+                Setelah identitas cocok, siswa mengonfirmasi nama mereka sebelum kehadiran dicatat resmi.
+              </span>
+            </li>
           </ul>
         </div>
 
@@ -165,52 +200,80 @@ export const PresensiDaringView: React.FC = () => {
             type="button"
             onClick={handleCreate}
             disabled={busy || Boolean(session)}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 px-5 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_10px_26px_rgba(34,211,238,0.28)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {busy && !session ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
-            Buat tautan sesi
+            {busy && !session ? (
+              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+            ) : (
+              <Link2 aria-hidden="true" className="h-4 w-4" />
+            )}
+            <span>Buat Tautan Sesi</span>
           </button>
+
           {session && (
             <button
               type="button"
               onClick={handleClose}
               disabled={busy}
-              className="inline-flex items-center gap-2 rounded-xl border border-rose-200 px-4 py-2.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-2xl bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 ring-1 ring-inset ring-rose-400/30 transition hover:bg-rose-500/25 disabled:opacity-50"
             >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
-              Tutup sesi
+              {busy ? (
+                <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+              ) : (
+                <XCircle aria-hidden="true" className="h-4 w-4" />
+              )}
+              <span>Tutup Sesi</span>
             </button>
           )}
         </div>
 
         {session && (
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="text-sm text-slate-700">
-              Sesi kelas <strong>{session.kelas}</strong> • Dibuat {formatTanggal()} • Berakhir{' '}
-              {new Date(session.expiresAt).toLocaleString('id-ID')}.
+          <div className="surface-subcard space-y-3 rounded-2xl p-4">
+            <div className="text-xs text-slate-300 sm:text-sm">
+              Sesi kelas <strong className="text-white">{session.kelas}</strong> • Dibuat{' '}
+              {formatTanggal()} • Berakhir{' '}
+              <span className="font-mono text-cyan-200">
+                {new Date(session.expiresAt).toLocaleString('id-ID')}
+              </span>
             </div>
-            <label htmlFor="online-attendance-link" className="block text-xs font-semibold text-slate-600">
-              Tautan sesi
-            </label>
-            <input
-              id="online-attendance-link"
-              readOnly
-              value={sessionUrl}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"
-            />
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+            <label
+              htmlFor="online-attendance-link"
+              className="block text-[11px] font-bold uppercase tracking-wider text-slate-400"
             >
-              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-              {copied ? 'Tersalin' : 'Salin tautan'}
-            </button>
+              Tautan Sesi Aktif
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="online-attendance-link"
+                readOnly
+                value={sessionUrl}
+                className="min-w-0 flex-1 rounded-xl border border-white/12 bg-slate-950/80 px-3.5 py-2.5 font-mono text-xs text-cyan-100"
+              />
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-4 py-2.5 text-xs font-bold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.15]"
+              >
+                {copied ? (
+                  <Check aria-hidden="true" className="h-4 w-4 text-emerald-300" />
+                ) : (
+                  <Copy aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                )}
+                <span>{copied ? 'Tersalin' : 'Salin Tautan'}</span>
+              </button>
+            </div>
           </div>
         )}
 
         {notice && (
-          <p role={notice.error ? 'alert' : 'status'} className={`text-sm ${notice.error ? 'text-rose-700' : 'text-emerald-700'}`}>
+          <p
+            role={notice.error ? 'alert' : 'status'}
+            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold sm:text-sm ${
+              notice.error
+                ? 'border-rose-400/30 bg-rose-500/12 text-rose-200'
+                : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200'
+            }`}
+          >
             {notice.message}
           </p>
         )}

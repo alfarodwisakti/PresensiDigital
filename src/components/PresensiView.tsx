@@ -1,29 +1,35 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Camera, 
-  Square, 
-  Search, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Upload, 
-  Sparkles, 
-  History, 
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
   Clock,
-  UserCheck,
-  Video,
-  Volume2,
+  Flashlight,
+  FlashlightOff,
+  History,
   Maximize2,
   Minimize2,
   Monitor,
+  QrCode,
+  ScanFace,
+  Search,
+  Square,
+  Upload,
+  UserCheck,
+  Video,
+  Volume2,
   XCircle,
-  Flashlight,
-  FlashlightOff,
   ZoomIn,
-  ZoomOut,
-  ScanFace
+  ZoomOut
 } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { callAPI, formatTanggal, formatJam, DEFAULT_KELAS, saveDailyFaceAttendance } from '../services/api';
+import {
+  callAPI,
+  formatTanggal,
+  formatJam,
+  DEFAULT_KELAS,
+  saveDailyFaceAttendance
+} from '../services/api';
 import { Siswa, StatusPresensi, MetodePresensi } from '../types';
 import { PresensiWajahHarian } from './PresensiWajahHarian';
 
@@ -51,19 +57,23 @@ interface ScanResultPopup {
 export const PresensiView: React.FC = () => {
   const scanSoundUrl = new URL('../../store-scanner-beep-sound-effect.mp3', import.meta.url).href;
 
-  const [activeTab, setActiveTab] = useState<'scan' | 'manual' | 'face'>('face');
+  const [activeTab, setActiveTab] = useState<'face' | 'scan' | 'manual'>('face');
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
   const [sessionLogs, setSessionLogs] = useState<SessionLogItem[]>([]);
 
-  // Scanner state
+  // QR Scanner state
   const [isScanning, setIsScanning] = useState(false);
-  const [scannerStatus, setScannerStatus] = useState<string>('Tekan "Mulai Kamera" untuk mengaktifkan pemindaian barcode/QR.');
-  const [notif, setNotif] = useState<{ message: string; isError: boolean; time: string } | null>(null);
+  const [scannerStatus, setScannerStatus] = useState<string>(
+    'Tekan "Mulai Kamera QR" untuk memindai kartu siswa.'
+  );
+  const [notif, setNotif] = useState<{ message: string; isError: boolean; time: string } | null>(
+    null
+  );
   const [selectedFacing, setSelectedFacing] = useState<string>('environment');
-  const [availableCameras, setAvailableCameras] = useState<Array<{ id: string; label: string }>>([]);
+  const [availableCameras, setAvailableCameras] = useState<Array<{ id: string; label: string }>>(
+    []
+  );
   const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
   const isCooldownRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const [isFullscreenScan, setIsFullscreenScan] = useState(false);
@@ -86,28 +96,23 @@ export const PresensiView: React.FC = () => {
   const [showAutocomplete, setShowAutocomplete] = useState(false);
   const [submittingManual, setSubmittingManual] = useState(false);
 
-  // Play scan sound effect
   const playBeep = (isSuccess: boolean) => {
     try {
       const audio = new Audio(scanSoundUrl);
       audio.volume = 0.8;
       audio.currentTime = 0;
-      void audio.play().catch(() => {
-        // Ignore autoplay restrictions until user interacts with the page.
-      });
+      void audio.play().catch(() => undefined);
       return;
     } catch {
-      // Fallback to synthesized tone if audio cannot be created.
+      // Fallback ke Web Audio oscillator
     }
 
     try {
       const AudioCtor = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtor) return;
-
       if (!audioContextRef.current) {
         audioContextRef.current = new AudioCtor();
       }
-
       const audioCtx = audioContextRef.current;
       if (audioCtx.state === 'suspended') {
         void audioCtx.resume();
@@ -131,12 +136,10 @@ export const PresensiView: React.FC = () => {
       osc.start(audioCtx.currentTime);
       osc.stop(audioCtx.currentTime + duration);
     } catch {
-      // Audio context might be restricted before user gesture
+      // Abaikan jika dibatasi sebelum interaksi pengguna
     }
   };
 
-  // Ucapkan kata lewat text-to-speech browser (dipakai untuk suara "Hebat"
-  // saat siswa sudah terpresensi, supaya tidak perlu file audio tambahan).
   const speak = (text: string) => {
     try {
       if (!('speechSynthesis' in window)) return;
@@ -148,7 +151,7 @@ export const PresensiView: React.FC = () => {
       utterance.volume = 1;
       window.speechSynthesis.speak(utterance);
     } catch {
-      // Abaikan jika text-to-speech tidak didukung browser.
+      // Abaikan
     }
   };
 
@@ -162,7 +165,6 @@ export const PresensiView: React.FC = () => {
     }, durationMs);
   };
 
-  // Cek dukungan senter (torch) & zoom pada kamera yang sedang aktif.
   const refreshTrackCapabilities = () => {
     try {
       const caps: any = html5QrCodeRef.current?.getRunningTrackCapabilities?.();
@@ -218,33 +220,40 @@ export const PresensiView: React.FC = () => {
     }
   };
 
-  // Load students for cache & manual autocomplete
   useEffect(() => {
     const loadStudents = async () => {
-      const res = await callAPI("getDaftarSiswa", { kelas: DEFAULT_KELAS });
+      const res = await callAPI('getDaftarSiswa', { kelas: DEFAULT_KELAS });
       if (res.success && Array.isArray(res.data)) {
         setSiswaList(res.data);
       }
     };
-    loadStudents();
+    void loadStudents();
 
-    // Check cameras
-    if (navigator.mediaDevices && typeof Html5Qrcode !== "undefined") {
-      Html5Qrcode.getCameras().then(devices => {
-        if (devices && devices.length) {
-          setAvailableCameras(devices);
-        }
-      }).catch(err => {
-        console.warn("Kamera devices check:", err);
-      });
+    if (navigator.mediaDevices && typeof Html5Qrcode !== 'undefined') {
+      Html5Qrcode.getCameras()
+        .then((devices) => {
+          if (devices && devices.length) {
+            setAvailableCameras(devices);
+          }
+        })
+        .catch((err) => {
+          console.warn('Kamera devices check:', err);
+        });
     }
 
     return () => {
       const scanner = html5QrCodeRef.current;
       if (scanner) {
-        void scanner.stop().catch(() => undefined).finally(() => {
-          try { scanner.clear(); } catch { /* scanner may already be cleared */ }
-        });
+        void scanner
+          .stop()
+          .catch(() => undefined)
+          .finally(() => {
+            try {
+              scanner.clear();
+            } catch {
+              // Abaikan
+            }
+          });
       }
       if (feedbackTimeoutRef.current) {
         clearTimeout(feedbackTimeoutRef.current);
@@ -268,7 +277,7 @@ export const PresensiView: React.FC = () => {
     nomorQr: string,
     statusInput: StatusPresensi,
     metode: MetodePresensi,
-    keterangan: string = "",
+    keterangan: string = '',
     options: {
       playSuccessSound?: boolean;
       playErrorSound?: boolean;
@@ -279,14 +288,14 @@ export const PresensiView: React.FC = () => {
     const { playSuccessSound = true, playErrorSound = true } = options;
     const nowJam = formatJam();
     const student = siswaList.find((item) => {
-      const targetQr = String(item.nomorQr ?? "").trim();
-      const targetBarcode = String(item.barcode ?? item.nomorQr ?? "").trim();
+      const targetQr = String(item.nomorQr ?? '').trim();
+      const targetBarcode = String(item.barcode ?? item.nomorQr ?? '').trim();
       return targetQr === String(nomorQr).trim() || targetBarcode === String(nomorQr).trim();
     });
 
-    const payloadNama = student?.nama || "Tidak Diketahui";
+    const payloadNama = student?.nama || 'Tidak Diketahui';
     const payloadKelas = student?.kelas || DEFAULT_KELAS;
-    const payloadNoOrtu = student?.noOrtu || "";
+    const payloadNoOrtu = student?.noOrtu || '';
 
     const attendancePayload = {
       nomorQr,
@@ -299,19 +308,24 @@ export const PresensiView: React.FC = () => {
       jam: nowJam,
       noOrtu: payloadNoOrtu
     };
-    const res = metode === 'Wajah' && Array.isArray(options.faceDescriptor)
-      ? await saveDailyFaceAttendance(payloadKelas, options.faceDescriptor, options.faceMesh3d)
-      : await callAPI("simpanPresensi", attendancePayload);
+    const res =
+      metode === 'Wajah' && Array.isArray(options.faceDescriptor)
+        ? await saveDailyFaceAttendance(payloadKelas, options.faceDescriptor, options.faceMesh3d)
+        : await callAPI('simpanPresensi', attendancePayload);
 
     if (res.success) {
       if (res.duplicate) {
-        showNotification(res.message || "Siswa sudah presensi hari ini. WhatsApp tidak dikirim ulang.", true);
-        if (metode === "Scan") {
+        showNotification(
+          res.message || 'Siswa sudah presensi hari ini. WhatsApp tidak dikirim ulang.',
+          true
+        );
+        if (metode === 'Scan') {
           setScanResult({
             nama: res.nama || payloadNama,
-            attendanceMessage: res.message || "Siswa sudah presensi hari ini.",
-            whatsappStatus: "not-sent",
-            whatsappMessage: "Pesan WhatsApp tidak dikirim ulang untuk presensi yang sudah tercatat."
+            attendanceMessage: res.message || 'Siswa sudah presensi hari ini.',
+            whatsappStatus: 'not-sent',
+            whatsappMessage:
+              'Pesan WhatsApp tidak dikirim ulang untuk presensi yang sudah tercatat.'
           });
         }
         return res;
@@ -320,33 +334,38 @@ export const PresensiView: React.FC = () => {
       if (playSuccessSound) {
         playBeep(true);
       }
-      const studentName = res.nama || "Siswa";
+      const studentName = res.nama || 'Siswa';
       const finalStatus = res.status || statusInput;
       const recordedNomorQr = res.nomorQr || nomorQr;
-      const attendanceMessage = `✅ Presensi Berhasil: ${studentName} (${recordedNomorQr}) — Status: ${finalStatus}`;
+      const attendanceMessage = `Presensi Berhasil: ${studentName} (${recordedNomorQr}) — Status: ${finalStatus}`;
       if (res.whatsapp && !res.whatsapp.success) {
-        showNotification(`${attendanceMessage} · ⚠️ WhatsApp tidak terkirim: ${res.whatsapp.message}`, true);
+        showNotification(
+          `${attendanceMessage} · WhatsApp tidak terkirim: ${res.whatsapp.message}`,
+          true
+        );
       } else if (res.whatsapp?.success) {
         showNotification(`${attendanceMessage} · WhatsApp masuk antrean Fonnte.`, false);
       } else {
         showNotification(attendanceMessage, false);
       }
-      if (metode === "Scan") {
+      if (metode === 'Scan') {
         setScanResult({
           nama: studentName,
           attendanceMessage: `Presensi ${finalStatus} berhasil dicatat.`,
           whatsappStatus: res.whatsapp
-            ? (res.whatsapp.success ? "sent" : "failed")
-            : "unknown",
+            ? res.whatsapp.success
+              ? 'sent'
+              : 'failed'
+            : 'unknown',
           whatsappMessage: res.whatsapp
-            ? (res.whatsapp.success
-              ? "Permintaan pesan diterima Fonnte dan masuk antrean. Status diterima di ponsel wali belum dikonfirmasi."
-              : res.whatsapp.message || "Fonnte menolak permintaan pengiriman.")
-            : "Server tidak mengirim status WhatsApp. Pastikan Apps Script versi terbaru sudah di-deploy."
+            ? res.whatsapp.success
+              ? 'Permintaan pesan diterima Fonnte dan masuk antrean.'
+              : res.whatsapp.message || 'Fonnte menolak permintaan pengiriman.'
+            : 'Server tidak mengirim status WhatsApp. Pastikan Apps Script versi terbaru sudah di-deploy.'
         });
       }
-      
-      setSessionLogs(prev => [
+
+      setSessionLogs((prev) => [
         {
           nomorQr: recordedNomorQr,
           nama: studentName,
@@ -360,13 +379,17 @@ export const PresensiView: React.FC = () => {
       if (playErrorSound) {
         playBeep(false);
       }
-      showNotification(`⚠️ ${res.message || 'Gagal mencatat presensi'} (Nomor: ${nomorQr || 'wajah'})`, true);
-      if (metode === "Scan") {
+      showNotification(
+        `${res.message || 'Gagal mencatat presensi'} (Kode: ${nomorQr || '3D Mesh'})`,
+        true
+      );
+      if (metode === 'Scan') {
         setScanResult({
           nama: payloadNama,
-          attendanceMessage: res.message || "Presensi gagal dicatat.",
-          whatsappStatus: "unknown",
-          whatsappMessage: "Status pengiriman WhatsApp tidak dapat dipastikan karena presensi gagal diproses."
+          attendanceMessage: res.message || 'Presensi gagal dicatat.',
+          whatsappStatus: 'unknown',
+          whatsappMessage:
+            'Status pengiriman WhatsApp tidak dapat dipastikan karena presensi gagal diproses.'
         });
       }
     }
@@ -379,32 +402,33 @@ export const PresensiView: React.FC = () => {
 
     try {
       if (!html5QrCodeRef.current) {
-        html5QrCodeRef.current = new Html5Qrcode("reader");
+        html5QrCodeRef.current = new Html5Qrcode('reader');
       }
 
-      const qrConfig = { 
-        fps: 15, 
-        qrbox: { width: 260, height: 260 },
+      const qrConfig = {
+        fps: 15,
+        qrbox: { width: 250, height: 250 },
         aspectRatio: 1.0
       };
 
-      const cameraMode = selectedFacing.length > 20 
-        ? selectedFacing 
-        : { facingMode: selectedFacing === 'user' ? 'user' : 'environment' };
+      const cameraMode =
+        selectedFacing.length > 20
+          ? selectedFacing
+          : { facingMode: selectedFacing === 'user' ? 'user' : 'environment' };
 
       await html5QrCodeRef.current.start(
         cameraMode,
         qrConfig,
         async (decodedText) => {
           if (isCooldownRef.current) return;
-          const cleaned = String(decodedText || "").trim();
+          const cleaned = String(decodedText || '').trim();
           if (!cleaned) return;
 
           isCooldownRef.current = true;
           setScannerStatus(`Memproses kode: ${cleaned}...`);
 
           try {
-            const result = await handleAttendance(cleaned, "Hadir", "Scan", "", {
+            const result = await handleAttendance(cleaned, 'Hadir', 'Scan', '', {
               playSuccessSound: false,
               playErrorSound: false
             });
@@ -445,16 +469,14 @@ export const PresensiView: React.FC = () => {
             }, cooldownDuration);
           }
         },
-        () => {
-          // Frame error (normal during search)
-        }
+        () => undefined
       );
 
       setIsScanning(true);
-      setScannerStatus('Scanner aktif. Arahkan barcode atau QR Code ke dalam kotak.');
+      setScannerStatus('Scanner aktif. Arahkan barcode atau QR Code ke dalam bingkai.');
       refreshTrackCapabilities();
     } catch (err: any) {
-      console.error("Camera start error:", err);
+      console.error('Camera start error:', err);
       setIsScanning(false);
       const errName = err?.name || '';
       if (errName === 'NotAllowedError') {
@@ -462,7 +484,9 @@ export const PresensiView: React.FC = () => {
       } else if (errName === 'NotFoundError') {
         setScannerStatus('Kamera tidak ditemukan pada perangkat ini.');
       } else {
-        setScannerStatus(`Kamera tidak dapat dibuka (${err?.message || 'Gagal akses'}). Gunakan tombol tes atau input manual.`);
+        setScannerStatus(
+          `Kamera tidak dapat dibuka (${err?.message || 'Gagal akses'}). Gunakan input manual.`
+        );
       }
     }
   };
@@ -473,7 +497,7 @@ export const PresensiView: React.FC = () => {
         await html5QrCodeRef.current.stop();
         await html5QrCodeRef.current.clear();
       } catch (err) {
-        console.warn("Scanner stop error:", err);
+        console.warn('Scanner stop error:', err);
       } finally {
         setIsScanning(false);
         setScannerStatus('Scanner dihentikan.');
@@ -494,15 +518,15 @@ export const PresensiView: React.FC = () => {
     setScannerStatus('Memindai gambar yang diunggah...');
     try {
       if (!html5QrCodeRef.current) {
-        html5QrCodeRef.current = new Html5Qrcode("reader");
+        html5QrCodeRef.current = new Html5Qrcode('reader');
       }
       const decoded = await html5QrCodeRef.current.scanFile(file, true);
-      const cleaned = String(decoded || "").trim();
+      const cleaned = String(decoded || '').trim();
       if (cleaned) {
-        await handleAttendance(cleaned, "Hadir", "Scan", "Upload Barcode");
+        await handleAttendance(cleaned, 'Hadir', 'Scan', 'Upload Barcode');
       }
     } catch {
-      showNotification('⚠️ Barcode/QR tidak terdeteksi pada gambar yang diunggah.', true);
+      showNotification('Barcode/QR tidak terdeteksi pada gambar yang diunggah.', true);
     } finally {
       e.target.value = '';
     }
@@ -511,7 +535,7 @@ export const PresensiView: React.FC = () => {
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualNomorQr) {
-      showNotification('Pilih siswa dari saran pencarian terlebih dahulu.', true);
+      showNotification('Pilih siswa dari daftar pencarian terlebih dahulu.', true);
       return;
     }
 
@@ -521,7 +545,7 @@ export const PresensiView: React.FC = () => {
     }
 
     setSubmittingManual(true);
-    const res = await handleAttendance(manualNomorQr, manualStatus, "Manual", manualKeterangan);
+    const res = await handleAttendance(manualNomorQr, manualStatus, 'Manual', manualKeterangan);
     setSubmittingManual(false);
 
     if (res.success) {
@@ -534,194 +558,151 @@ export const PresensiView: React.FC = () => {
     }
   };
 
-  const filteredAutocomplete = manualQuery.trim() === '' ? [] : siswaList.filter(s => {
-    const q = manualQuery.toLowerCase();
-    return s.nama.toLowerCase().includes(q) || s.nomorQr.toLowerCase().includes(q);
-  }).slice(0, 6);
+  const filteredAutocomplete =
+    manualQuery.trim() === ''
+      ? []
+      : siswaList
+          .filter((s) => {
+            const q = manualQuery.toLowerCase();
+            return s.nama.toLowerCase().includes(q) || s.nomorQr.toLowerCase().includes(q);
+          })
+          .slice(0, 6);
 
   const getStatusBadge = (status: StatusPresensi) => {
     switch (status) {
       case 'Hadir':
-        return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Hadir</span>;
+        return (
+          <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+            Hadir
+          </span>
+        );
       case 'Terlambat':
-        return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">Terlambat</span>;
+        return (
+          <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-inset ring-amber-400/30">
+            Terlambat
+          </span>
+        );
       case 'Izin':
-        return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">Izin</span>;
+        return (
+          <span className="rounded-full bg-sky-400/15 px-2.5 py-0.5 text-xs font-bold text-sky-300 ring-1 ring-inset ring-sky-400/30">
+            Izin
+          </span>
+        );
       case 'Sakit':
-        return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">Sakit</span>;
+        return (
+          <span className="rounded-full bg-violet-400/15 px-2.5 py-0.5 text-xs font-bold text-violet-300 ring-1 ring-inset ring-violet-400/30">
+            Sakit
+          </span>
+        );
       case 'Alpa':
-        return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">Alpa</span>;
+        return (
+          <span className="rounded-full bg-rose-400/15 px-2.5 py-0.5 text-xs font-bold text-rose-300 ring-1 ring-inset ring-rose-400/30">
+            Alpa
+          </span>
+        );
       default:
         return <span>{status}</span>;
     }
   };
 
-  if (activeTab === 'face') {
-    return (
-      <div className="mx-auto max-w-5xl space-y-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-800">Presensi Kelas {DEFAULT_KELAS}</h1>
-            <p className="mt-0.5 text-xs text-slate-500">Presensi wajah harian atau pencatatan manual siswa</p>
-          </div>
-          <div className="flex self-start rounded-xl bg-slate-200/80 p-1">
-            <button
-              type="button"
-              onClick={() => {
-                stopScanner();
-                setActiveTab('face');
-              }}
-              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs sm:text-sm"
-              aria-current="page"
-            >
-              <ScanFace className="h-4 w-4" />
-              Presensi Wajah 3D Mesh
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('scan')}
-              className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
-            >
-              <Camera className="h-4 w-4" />
-              Scan Barcode/QR
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('manual')}
-              className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
-            >
-              <UserCheck className="h-4 w-4" />
-              Input Manual
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-7">
-            <PresensiWajahHarian onAttendance={handleAttendance} />
-            {notif && (
-              <div className={`flex items-start gap-3 rounded-xl border p-4 ${
-                notif.isError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              }`}>
-                {notif.isError
-                  ? <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                  : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />}
-                <div>
-                  <p className="text-sm font-semibold">{notif.message}</p>
-                  <p className="mt-0.5 text-[11px] opacity-75">Waktu: {notif.time}</p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs lg:col-span-5">
-            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/50 p-4">
-              <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-blue-600" />
-                <h2 className="text-sm font-bold text-slate-800">Riwayat Sesi Ini</h2>
-              </div>
-              <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                {sessionLogs.length} Terabsen
-              </span>
-            </div>
-            <div className="max-h-[460px] flex-1 divide-y divide-slate-100 overflow-y-auto p-3">
-              {sessionLogs.length === 0 ? (
-                <div className="py-12 text-center text-xs text-slate-400">
-                  <Clock className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-                  Belum ada presensi yang dilakukan pada sesi ini.
-                </div>
-              ) : sessionLogs.map((log, index) => (
-                <div key={`${log.nomorQr}-${index}`} className="flex items-center justify-between gap-2 py-2.5">
-                  <div>
-                    <div className="text-xs font-semibold text-slate-800 sm:text-sm">{log.nama}</div>
-                    <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
-                      <span>{log.nomorQr}</span><span>•</span><span>{log.metode}</span>
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    {getStatusBadge(log.status)}
-                    <div className="mt-1 font-mono text-[10px] text-slate-400">{log.jam}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const methodTabs = [
+    { id: 'face' as const, label: '3D Face Mesh', icon: ScanFace },
+    { id: 'scan' as const, label: 'QR / Barcode', icon: QrCode },
+    { id: 'manual' as const, label: 'Input Manual', icon: UserCheck }
+  ];
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-6">
+      {/* Studio Header & Sculpted Sub-Method Switcher */}
+      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-slate-800">Presensi Kelas {DEFAULT_KELAS}</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Presensi wajah, scan barcode/QR, atau pencatatan manual</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">
+            Terminal Kehadiran Harian
+          </p>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            Presensi Kelas {DEFAULT_KELAS}
+          </h1>
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            Pilih pemindaian biometrik 3D Face Mesh, kode kartu QR, atau pencatatan manual petugas.
+          </p>
         </div>
 
-        {/* Tab switch */}
-        <div className="flex bg-slate-200/80 p-1 rounded-xl shrink-0 self-start">
-          <button
-            id="tabFaceBtn"
-            onClick={() => {
-              stopScanner();
-              setActiveTab('face');
-            }}
-            className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
-          >
-            <ScanFace className="w-4 h-4" />
-            <span>Presensi Wajah 3D Mesh</span>
-          </button>
-          <button
-            id="tabScanBtn"
-            type="button"
-            onClick={() => setActiveTab('scan')}
-            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
-              activeTab === 'scan'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Camera className="h-4 w-4" />
-            <span>Scan Barcode/QR</span>
-          </button>
-          <button
-            id="tabManualBtn"
-            onClick={() => {
-              setActiveTab('manual');
-              stopScanner();
-            }}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${
-              activeTab === 'manual'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <UserCheck className="w-4 h-4" />
-            <span>Input Manual</span>
-          </button>
+        <div
+          role="tablist"
+          aria-label="Metode presensi harian"
+          className="tab-scroller inline-flex self-start rounded-2xl border border-white/[0.09] bg-slate-950/75 p-1.5 backdrop-blur-xl md:self-auto"
+        >
+          {methodTabs.map((tab) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                id={
+                  tab.id === 'face'
+                    ? 'tabFaceBtn'
+                    : tab.id === 'scan'
+                      ? 'tabScanBtn'
+                      : 'tabManualBtn'
+                }
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => {
+                  if (tab.id !== 'scan') {
+                    void stopScanner();
+                  }
+                  setActiveTab(tab.id);
+                }}
+                className={`group relative flex flex-none items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all sm:text-sm ${
+                  selected
+                    ? 'bg-gradient-to-b from-cyan-400/20 to-blue-500/12 text-white shadow-[0_6px_18px_-4px_rgba(34,211,238,0.3)] ring-1 ring-inset ring-cyan-300/35'
+                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+                }`}
+              >
+                <Icon
+                  aria-hidden="true"
+                  className={`h-4 w-4 transition-transform duration-200 ${
+                    selected
+                      ? 'scale-105 text-cyan-300'
+                      : 'text-slate-400 group-hover:-translate-y-0.5 group-hover:text-cyan-200'
+                  }`}
+                />
+                <span>{tab.label}</span>
+                {selected && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-3.5 bottom-0 border-b-2 border-cyan-300"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Main Card */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Action Area */}
-        <div className="lg:col-span-7 space-y-4">
-          {activeTab === 'scan' ? (
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex-1 min-w-[200px]">
+      {/* Main 12-Column Workspace */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-7">
+          {activeTab === 'face' ? (
+            <PresensiWajahHarian onAttendance={handleAttendance} />
+          ) : activeTab === 'scan' ? (
+            <div className="surface-card space-y-4 rounded-3xl p-5 sm:p-6">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="min-w-[190px] flex-1">
+                  <label htmlFor="cameraSelector" className="sr-only">
+                    Pilih lensa kamera QR
+                  </label>
                   <select
                     id="cameraSelector"
                     value={selectedFacing}
                     onChange={(e) => setSelectedFacing(e.target.value)}
                     disabled={isScanning}
-                    className="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-700 font-medium focus:ring-2 focus:ring-blue-500 outline-hidden"
+                    className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2 text-xs font-semibold text-slate-100 outline-hidden focus:ring-2 focus:ring-cyan-400/50 sm:text-sm"
                   >
-                    <option value="environment">📷 Kamera Belakang (Utama)</option>
-                    <option value="user">🤳 Kamera Depan (Selfie)</option>
-                    {availableCameras.map(cam => (
+                    <option value="environment">Kamera Belakang (Utama)</option>
+                    <option value="user">Kamera Depan (Selfie)</option>
+                    {availableCameras.map((cam) => (
                       <option key={cam.id} value={cam.id}>
                         {cam.label || `Kamera ${cam.id.slice(0, 8)}`}
                       </option>
@@ -732,26 +713,28 @@ export const PresensiView: React.FC = () => {
                 {!isScanning ? (
                   <button
                     id="btnStartScanner"
+                    type="button"
                     onClick={startScanner}
-                    className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-xl text-xs sm:text-sm transition shadow-xs active:scale-95"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-[0_8px_20px_rgba(34,211,238,0.25)] transition hover:brightness-110 sm:text-sm"
                   >
-                    <Video className="w-4 h-4" />
+                    <Video aria-hidden="true" className="h-4 w-4" />
                     <span>Mulai Kamera QR</span>
                   </button>
                 ) : (
                   <button
                     id="btnStopScanner"
+                    type="button"
                     onClick={stopScanner}
-                    className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2 rounded-xl text-xs sm:text-sm transition shadow-xs active:scale-95"
+                    className="inline-flex items-center gap-2 rounded-xl bg-rose-500/20 px-4 py-2 text-xs font-bold text-rose-200 ring-1 ring-inset ring-rose-400/35 transition hover:bg-rose-500/30 sm:text-sm"
                   >
-                    <Square className="w-4 h-4" />
-                    <span>Hentikan Kamera</span>
+                    <Square aria-hidden="true" className="h-4 w-4" />
+                    <span>Hentikan</span>
                   </button>
                 )}
 
-                <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer transition">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload Foto QR</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.1]">
+                  <Upload aria-hidden="true" className="h-3.5 w-3.5 text-cyan-300" />
+                  <span>Unggah QR</span>
                   <input type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
                 </label>
 
@@ -760,13 +743,13 @@ export const PresensiView: React.FC = () => {
                   id="btnFullscreenScan"
                   onClick={() => {
                     if (!isScanning) {
-                      startScanner();
+                      void startScanner();
                     }
                     setIsFullscreenScan(true);
                   }}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400/12 px-3.5 py-2 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/30 transition hover:bg-cyan-400/20"
                 >
-                  <Maximize2 className="w-3.5 h-3.5" />
+                  <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
                   <span>Layar Penuh</span>
                 </button>
               </div>
@@ -774,8 +757,8 @@ export const PresensiView: React.FC = () => {
               <div
                 className={
                   isFullscreenScan
-                    ? 'fixed inset-0 z-[999] bg-black flex flex-col items-center justify-center'
-                    : 'relative rounded-2xl overflow-hidden bg-slate-950 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center min-h-[300px]'
+                    ? 'fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col items-center justify-center bg-black'
+                    : 'relative flex min-h-[340px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/[0.08] bg-slate-950'
                 }
               >
                 {isFullscreenScan && (
@@ -783,80 +766,89 @@ export const PresensiView: React.FC = () => {
                     type="button"
                     onClick={() => setIsFullscreenScan(false)}
                     aria-label="Tutup layar penuh"
-                    className="absolute top-4 right-4 z-40 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center transition backdrop-blur-sm"
+                    className="safe-top absolute top-4 right-4 z-40 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-slate-950/75 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/20"
                   >
-                    <Minimize2 className="w-5 h-5" />
+                    <Minimize2 aria-hidden="true" className="h-4 w-4 text-cyan-300" />
+                    <span>Tutup Layar Penuh</span>
                   </button>
                 )}
 
-                <div id="reader" className={isFullscreenScan ? 'w-full h-full max-w-none' : 'w-full h-full max-w-[420px]'} />
+                <div
+                  id="reader"
+                  className={isFullscreenScan ? 'h-full w-full max-w-none' : 'h-full w-full max-w-[420px]'}
+                />
 
-                {/* Bingkai/border patokan target scan — hanya dekoratif, tidak menghalangi kamera */}
                 {isFullscreenScan && isScanning && !scanFeedback && (
-                  <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
-                    <div className="relative w-64 h-64 sm:w-80 sm:h-80">
-                      <span className="absolute top-0 left-0 w-9 h-9 border-t-4 border-l-4 border-blue-400 rounded-tl-2xl" />
-                      <span className="absolute top-0 right-0 w-9 h-9 border-t-4 border-r-4 border-blue-400 rounded-tr-2xl" />
-                      <span className="absolute bottom-0 left-0 w-9 h-9 border-b-4 border-l-4 border-blue-400 rounded-bl-2xl" />
-                      <span className="absolute bottom-0 right-0 w-9 h-9 border-b-4 border-r-4 border-blue-400 rounded-br-2xl" />
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                    <div className="relative h-64 w-64 sm:h-80 sm:w-80">
+                      <span className="absolute top-0 left-0 h-9 w-9 rounded-tl-3xl border-t-3 border-l-3 border-cyan-400" />
+                      <span className="absolute top-0 right-0 h-9 w-9 rounded-tr-3xl border-t-3 border-r-3 border-cyan-400" />
+                      <span className="absolute bottom-0 left-0 h-9 w-9 rounded-bl-3xl border-b-3 border-l-3 border-cyan-400" />
+                      <span className="absolute bottom-0 right-0 h-9 w-9 rounded-br-3xl border-b-3 border-r-3 border-cyan-400" />
                     </div>
                   </div>
                 )}
 
                 {!isScanning && (
-                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center bg-slate-900/90 text-slate-200">
-                    <div className="w-14 h-14 rounded-2xl bg-blue-600/20 border border-blue-500/30 text-blue-400 flex items-center justify-center mb-3">
-                      <Camera className="w-7 h-7" />
+                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-950/92 p-6 text-center">
+                    <div className="mb-4 flex h-15 w-15 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300 ring-1 ring-cyan-300/30">
+                      <Camera aria-hidden="true" className="h-7 w-7" />
                     </div>
-                    <p className="text-sm font-semibold text-slate-100 mb-1">Scanner QR siap</p>
-                    <p className="text-xs text-slate-400 max-w-xs mb-4">
-                      Arahkan barcode atau QR untuk presensi cepat dan akurat.
+                    <p className="text-base font-bold text-white">Pemindai QR &amp; Barcode Siap</p>
+                    <p className="mt-1 mb-5 max-w-xs text-xs text-slate-400">
+                      Arahkan kartu identitas siswa ke tengah bingkai kamera.
                     </p>
                     <button
+                      type="button"
                       onClick={startScanner}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-600/20"
+                      className="rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_8px_22px_rgba(34,211,238,0.28)] transition hover:brightness-110"
                     >
-                      Buka Scanner QR
+                      Aktifkan Kamera QR
                     </button>
                   </div>
                 )}
 
-                {/* Kontrol senter & zoom — hanya muncul kalau kamera perangkat mendukung */}
                 {isFullscreenScan && isScanning && (torchSupported || zoomSupported) && (
-                  <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2">
+                  <div className="absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
                     {torchSupported && (
                       <button
                         type="button"
                         onClick={toggleTorch}
                         aria-label="Senter"
-                        className={`w-11 h-11 rounded-full flex items-center justify-center border backdrop-blur-sm transition ${
+                        className={`flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-sm transition ${
                           torchOn
-                            ? 'bg-amber-400 border-amber-300 text-slate-900'
-                            : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
+                            ? 'border-amber-300 bg-amber-400 text-slate-900'
+                            : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
                         }`}
                       >
-                        {torchOn ? <Flashlight className="w-5 h-5" /> : <FlashlightOff className="w-5 h-5" />}
+                        {torchOn ? (
+                          <Flashlight className="h-5 w-5" />
+                        ) : (
+                          <FlashlightOff className="h-5 w-5" />
+                        )}
                       </button>
                     )}
 
                     {zoomSupported && zoomCaps && (
-                      <div className="flex items-center gap-1 bg-white/10 border border-white/20 rounded-full px-1 py-1 backdrop-blur-sm">
+                      <div className="flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-1 py-1 backdrop-blur-sm">
                         <button
                           type="button"
                           aria-label="Perkecil zoom"
                           onClick={() => handleZoomChange(zoomValue - zoomCaps.step)}
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/20 transition"
+                          className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/20"
                         >
-                          <ZoomOut className="w-4 h-4" />
+                          <ZoomOut className="h-4 w-4" />
                         </button>
-                        <span className="text-[11px] font-bold text-white w-8 text-center select-none">{zoomValue.toFixed(1)}x</span>
+                        <span className="w-9 select-none text-center font-mono text-[11px] font-bold text-white">
+                          {zoomValue.toFixed(1)}x
+                        </span>
                         <button
                           type="button"
                           aria-label="Perbesar zoom"
                           onClick={() => handleZoomChange(zoomValue + zoomCaps.step)}
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/20 transition"
+                          className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/20"
                         >
-                          <ZoomIn className="w-4 h-4" />
+                          <ZoomIn className="h-4 w-4" />
                         </button>
                       </div>
                     )}
@@ -864,87 +856,103 @@ export const PresensiView: React.FC = () => {
                 )}
 
                 {isFullscreenScan && (
-                  <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-black/50 border border-white/10 text-white text-xs font-medium backdrop-blur-sm max-w-[90%] text-center">
+                  <div className="safe-bottom absolute bottom-5 left-1/2 z-20 max-w-[90%] -translate-x-1/2 rounded-full border border-white/15 bg-slate-950/75 px-4 py-2 text-center text-xs font-medium text-white backdrop-blur-md">
                     {scannerStatus}
                   </div>
                 )}
 
-                {/* Overlay animasi hasil scan (nama siswa, centang biru, gagal merah, "Hebat") — khusus mode Layar Penuh */}
                 {isFullscreenScan && scanFeedback && (
-                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 backdrop-blur-sm">
+                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm">
                     {scanFeedback.type === 'success' && (
-                      <div className="flex flex-col items-center text-center px-6 animate-scan-pop">
-                        <div className="relative flex items-center justify-center mb-4">
-                          <span className="absolute w-24 h-24 rounded-full border-4 border-blue-400 animate-scan-ring" />
-                          <div className="w-24 h-24 rounded-full bg-blue-600 flex items-center justify-center shadow-lg shadow-blue-600/40">
-                            <CheckCircle2 className="w-14 h-14 text-white" />
+                      <div className="animate-scan-pop flex flex-col items-center px-6 text-center">
+                        <div className="relative mb-4 flex items-center justify-center">
+                          <span className="animate-scan-ring absolute h-24 w-24 rounded-full border-4 border-emerald-400" />
+                          <div className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-500 shadow-lg shadow-emerald-500/40">
+                            <CheckCircle2 className="h-14 w-14 text-slate-950" />
                           </div>
                         </div>
-                        <p className="text-2xl font-black text-white mb-1">{scanFeedback.nama || 'Presensi Berhasil'}</p>
-                        <p className="text-sm font-semibold text-blue-300">{scanFeedback.message}</p>
+                        <p className="mb-1 text-2xl font-black text-white">
+                          {scanFeedback.nama || 'Presensi Berhasil'}
+                        </p>
+                        <p className="text-sm font-semibold text-emerald-300">
+                          {scanFeedback.message}
+                        </p>
                       </div>
                     )}
 
                     {scanFeedback.type === 'duplicate' && (
-                      <div className="flex flex-col items-center text-center px-6 animate-scan-pop">
-                        <div className="w-24 h-24 rounded-full bg-amber-500 flex items-center justify-center shadow-lg shadow-amber-500/40 mb-4">
-                          <Monitor className="w-14 h-14 text-white" />
+                      <div className="animate-scan-pop flex flex-col items-center px-6 text-center">
+                        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full bg-amber-500 shadow-lg shadow-amber-500/40">
+                          <Monitor className="h-14 w-14 text-slate-950" />
                         </div>
-                        <p className="text-2xl font-black text-white mb-1">Hebat, {scanFeedback.nama || 'Siswa'}!</p>
-                        <p className="text-sm font-semibold text-amber-300">{scanFeedback.message}</p>
+                        <p className="mb-1 text-2xl font-black text-white">
+                          Hebat, {scanFeedback.nama || 'Siswa'}!
+                        </p>
+                        <p className="text-sm font-semibold text-amber-300">
+                          {scanFeedback.message}
+                        </p>
                       </div>
                     )}
 
                     {scanFeedback.type === 'error' && (
-                      <div className="flex flex-col items-center text-center px-6 animate-scan-shake">
-                        <div className="w-24 h-24 rounded-full bg-rose-600 flex items-center justify-center shadow-lg shadow-rose-600/40 mb-4">
-                          <XCircle className="w-14 h-14 text-white" />
+                      <div className="animate-scan-shake flex flex-col items-center px-6 text-center">
+                        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full bg-rose-600 shadow-lg shadow-rose-600/40">
+                          <XCircle className="h-14 w-14 text-white" />
                         </div>
-                        <p className="text-xl font-black text-white mb-1">Gagal</p>
-                        <p className="text-sm font-semibold text-rose-300 max-w-xs">{scanFeedback.message}</p>
+                        <p className="mb-1 text-xl font-black text-white">Gagal</p>
+                        <p className="max-w-xs text-sm font-semibold text-rose-300">
+                          {scanFeedback.message}
+                        </p>
                       </div>
                     )}
                   </div>
                 )}
               </div>
 
-              <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-                <span className="font-medium truncate">{scannerStatus}</span>
-                <span className="flex items-center gap-1 text-[11px] text-slate-400 shrink-0 ml-2">
-                  <Volume2 className="w-3.5 h-3.5" /> Audio Suara Aktif
+              <div className="flex items-center justify-between px-1 text-xs text-slate-400">
+                <span className="truncate font-medium">{scannerStatus}</span>
+                <span className="ml-2 flex shrink-0 items-center gap-1 text-[11px] text-slate-500">
+                  <Volume2 aria-hidden="true" className="h-3.5 w-3.5 text-cyan-400" /> Audio Aktif
                 </span>
               </div>
 
-              <div className="pt-3 border-t border-slate-100">
-                <div className="text-xs font-bold text-slate-700 mb-2 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Tes Cepat Barcode Siswa:</span>
+              {siswaList.length > 0 && (
+                <div className="border-t border-white/[0.08] pt-3.5">
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Uji Cepat Kode Siswa
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {siswaList.slice(0, 6).map((s) => (
+                      <button
+                        key={s.nomorQr}
+                        type="button"
+                        onClick={() => handleAttendance(s.nomorQr, 'Hadir', 'Scan', 'Simulasi Scan')}
+                        className="rounded-lg bg-white/[0.04] px-2.5 py-1 font-mono text-xs text-slate-300 ring-1 ring-inset ring-white/10 transition hover:bg-cyan-400/15 hover:text-cyan-200 hover:ring-cyan-300/30"
+                      >
+                        {s.nomorQr} · {s.nama.split(' ')[0]}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {siswaList.slice(0, 6).map(s => (
-                    <button
-                      key={s.nomorQr}
-                      onClick={() => handleAttendance(s.nomorQr, "Hadir", "Scan", "Simulasi Scan")}
-                      className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 border border-slate-200 transition font-mono"
-                    >
-                      {s.nomorQr} - {s.nama.split(' ')[0]}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              )}
             </div>
           ) : (
-            /* Manual Input Form */
-            <form onSubmit={handleManualSubmit} className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+            <form
+              onSubmit={handleManualSubmit}
+              className="surface-card space-y-5 rounded-3xl p-5 sm:p-6"
+            >
               <div className="relative">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label
+                  htmlFor="manualSearchInput"
+                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300"
+                >
                   Cari Nama Siswa atau Nomor QR
                 </label>
                 <div className="relative">
                   <input
                     id="manualSearchInput"
                     type="text"
-                    placeholder="Ketik nama (misal: Ahmad) atau nomor QR (misal: 2408001)..."
+                    placeholder="Ketik nama atau nomor QR (contoh: 2408001)..."
                     value={manualQuery}
                     onChange={(e) => {
                       setManualQuery(e.target.value);
@@ -956,16 +964,18 @@ export const PresensiView: React.FC = () => {
                       }
                     }}
                     onFocus={() => setShowAutocomplete(true)}
-                    className="w-full bg-slate-50 text-slate-800 border border-slate-300 rounded-xl px-4 py-2.5 pl-10 text-sm focus:ring-2 focus:ring-blue-500 outline-hidden font-medium"
+                    className="w-full rounded-xl border border-white/12 bg-slate-950/70 py-2.5 pr-4 pl-10 text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
                     required
                   />
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <Search
+                    aria-hidden="true"
+                    className="absolute top-3 left-3.5 h-4 w-4 text-slate-400"
+                  />
                 </div>
 
-                {/* Autocomplete Dropdown */}
                 {showAutocomplete && filteredAutocomplete.length > 0 && (
-                  <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-xl border border-slate-200 shadow-lg z-20 overflow-hidden divide-y divide-slate-100">
-                    {filteredAutocomplete.map(s => (
+                  <div className="absolute top-full right-0 left-0 z-20 mt-1.5 divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/15 bg-slate-900/98 shadow-2xl backdrop-blur-xl">
+                    {filteredAutocomplete.map((s) => (
                       <button
                         key={s.nomorQr}
                         type="button"
@@ -976,10 +986,10 @@ export const PresensiView: React.FC = () => {
                           setManualConfirmChecked(false);
                           setShowAutocomplete(false);
                         }}
-                        className="w-full px-4 py-2.5 text-left text-sm hover:bg-blue-50 flex items-center justify-between transition"
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-left text-sm transition hover:bg-cyan-400/12"
                       >
-                        <span className="font-semibold text-slate-800">{s.nama}</span>
-                        <span className="text-xs font-mono font-bold text-blue-600 bg-blue-100/60 px-2 py-0.5 rounded">
+                        <span className="font-semibold text-slate-100">{s.nama}</span>
+                        <span className="rounded-md bg-cyan-400/15 px-2 py-0.5 font-mono text-xs font-bold text-cyan-300">
                           {s.nomorQr}
                         </span>
                       </button>
@@ -988,12 +998,11 @@ export const PresensiView: React.FC = () => {
                 )}
               </div>
 
-              {/* Status Kehadiran Selector */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300">
                   Status Kehadiran
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                </span>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {(['Hadir', 'Izin', 'Sakit', 'Alpa'] as StatusPresensi[]).map((st) => (
                     <button
                       key={st}
@@ -1002,10 +1011,10 @@ export const PresensiView: React.FC = () => {
                         setManualStatus(st);
                         setManualConfirmChecked(false);
                       }}
-                      className={`py-2 px-3 rounded-xl text-xs sm:text-sm font-bold border transition text-center ${
+                      className={`rounded-xl py-2.5 px-3 text-center text-xs font-bold transition sm:text-sm ${
                         manualStatus === st
-                          ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_18px_rgba(34,211,238,0.28)]'
+                          : 'bg-white/[0.04] text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.09]'
                       }`}
                     >
                       {st}
@@ -1014,25 +1023,31 @@ export const PresensiView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-2">Konfirmasi Data</p>
-                <div className="flex items-start gap-3 text-sm text-slate-700">
+              <div className="surface-subcard rounded-2xl p-3.5">
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                  Validasi Petugas
+                </p>
+                <label className="flex items-start gap-3 text-sm text-slate-300">
                   <input
                     id="manualConfirmCheckbox"
                     type="checkbox"
                     checked={manualConfirmChecked}
                     onChange={(e) => setManualConfirmChecked(e.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    className="mt-1 h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-400 focus:ring-cyan-400"
                   />
-                  <label htmlFor="manualConfirmCheckbox" className="leading-relaxed">
-                    Saya sudah mengecek data siswa <span className="font-semibold">{manualNama || 'belum dipilih'}</span> dengan status <span className="font-semibold">{manualStatus}</span> dan siap konfirmasi presensi.
-                  </label>
-                </div>
+                  <span className="leading-relaxed">
+                    Saya memverifikasi data siswa{' '}
+                    <strong className="text-white">{manualNama || 'belum dipilih'}</strong> dengan
+                    status <strong className="text-cyan-300">{manualStatus}</strong>.
+                  </span>
+                </label>
               </div>
 
-              {/* Keterangan */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label
+                  htmlFor="manualKetInput"
+                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300"
+                >
                   Keterangan (Opsional)
                 </label>
                 <textarea
@@ -1040,125 +1055,137 @@ export const PresensiView: React.FC = () => {
                   rows={2}
                   value={manualKeterangan}
                   onChange={(e) => setManualKeterangan(e.target.value)}
-                  placeholder="Contoh: Sakit flu demam, ada acara keluarga, dsb."
-                  className="w-full bg-slate-50 text-slate-800 border border-slate-300 rounded-xl px-3.5 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-hidden font-medium"
+                  placeholder="Contoh: Surat izin dokter, kegiatan lomba sekolah, dsb."
+                  className="w-full rounded-xl border border-white/12 bg-slate-950/70 px-3.5 py-2.5 text-sm font-medium text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
                 />
               </div>
 
-              {/* Submit Button */}
               <button
                 id="btnSubmitManual"
                 type="submit"
                 disabled={submittingManual || !manualNomorQr || !manualConfirmChecked}
-                className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl text-sm transition shadow-md shadow-blue-600/20 active:scale-98"
+                className="w-full rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 py-3 text-sm font-extrabold text-slate-950 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition hover:brightness-110 disabled:opacity-45"
               >
                 {submittingManual ? 'Menyimpan Presensi...' : 'Konfirmasi & Simpan Presensi'}
               </button>
             </form>
           )}
 
-          {/* Result Notification Banner */}
           {notif && (
-            <div className={`p-4 rounded-xl border flex items-start gap-3 transition-all ${
-              notif.isError 
-                ? 'bg-rose-50 border-rose-200 text-rose-800' 
-                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-            }`}>
+            <div
+              role={notif.isError ? 'alert' : 'status'}
+              className={`flex items-start gap-3 rounded-2xl border p-4 ${
+                notif.isError
+                  ? 'border-rose-400/30 bg-rose-500/12 text-rose-200'
+                  : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200'
+              }`}
+            >
               {notif.isError ? (
-                <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
               ) : (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                <CheckCircle2
+                  aria-hidden="true"
+                  className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400"
+                />
               )}
               <div className="flex-1">
-                <div className="font-semibold text-sm">{notif.message}</div>
-                <div className="text-[11px] opacity-75 mt-0.5">Waktu: {notif.time}</div>
+                <p className="text-sm font-semibold">{notif.message}</p>
+                <p className="mt-0.5 font-mono text-[11px] opacity-75">Waktu: {notif.time}</p>
               </div>
             </div>
           )}
 
-          {scanResult && (
-            <section className={`rounded-xl border p-4 ${
-              scanResult.whatsappStatus === 'sent'
-                ? 'border-emerald-200 bg-emerald-50'
-                : scanResult.whatsappStatus === 'failed' || scanResult.whatsappStatus === 'not-sent'
-                  ? 'border-rose-200 bg-rose-50'
-                  : 'border-amber-200 bg-amber-50'
-            }`} aria-live="polite">
+          {scanResult && activeTab === 'scan' && (
+            <section
+              className={`rounded-2xl border p-4 ${
+                scanResult.whatsappStatus === 'sent'
+                  ? 'border-emerald-400/30 bg-emerald-500/10'
+                  : scanResult.whatsappStatus === 'failed' ||
+                      scanResult.whatsappStatus === 'not-sent'
+                    ? 'border-rose-400/30 bg-rose-500/10'
+                    : 'border-amber-400/30 bg-amber-500/10'
+              }`}
+              aria-live="polite"
+            >
               <div className="flex items-start gap-3">
-                {scanResult.whatsappStatus === 'sent'
-                  ? <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-                  : scanResult.whatsappStatus === 'failed' || scanResult.whatsappStatus === 'not-sent'
-                    ? <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                    : <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />}
+                {scanResult.whatsappStatus === 'sent' ? (
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                ) : scanResult.whatsappStatus === 'failed' ||
+                  scanResult.whatsappStatus === 'not-sent' ? (
+                  <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+                ) : (
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+                )}
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-bold text-slate-900">Hasil Presensi & WhatsApp</h3>
-                  <p className="mt-1 text-xs font-semibold text-slate-700">{scanResult.nama}</p>
-                  <p className="mt-2 text-sm text-slate-700">{scanResult.attendanceMessage}</p>
-                  <p className={`mt-2 text-sm font-bold ${
-                    scanResult.whatsappStatus === 'sent'
-                      ? 'text-emerald-800'
-                      : scanResult.whatsappStatus === 'failed' || scanResult.whatsappStatus === 'not-sent'
-                        ? 'text-rose-800'
-                        : 'text-amber-800'
-                  }`}>
-                    WhatsApp: {
-                      scanResult.whatsappStatus === 'sent'
-                        ? 'Diterima Fonnte'
-                        : scanResult.whatsappStatus === 'failed'
-                          ? 'Gagal dikirim'
-                          : scanResult.whatsappStatus === 'not-sent'
-                            ? 'Tidak dikirim ulang'
-                            : 'Belum dapat dipastikan'
-                    }
+                  <h3 className="text-sm font-bold text-white">Hasil Presensi &amp; WhatsApp</h3>
+                  <p className="mt-1 text-xs font-semibold text-cyan-200">{scanResult.nama}</p>
+                  <p className="mt-1.5 text-sm text-slate-200">{scanResult.attendanceMessage}</p>
+                  <p className="mt-1.5 text-xs font-bold text-slate-100">
+                    WhatsApp:{' '}
+                    {scanResult.whatsappStatus === 'sent'
+                      ? 'Diterima Fonnte'
+                      : scanResult.whatsappStatus === 'failed'
+                        ? 'Gagal dikirim'
+                        : scanResult.whatsappStatus === 'not-sent'
+                          ? 'Tidak dikirim ulang'
+                          : 'Belum dapat dipastikan'}
                   </p>
-                  <p className="mt-1 break-words text-xs leading-relaxed text-slate-600">{scanResult.whatsappMessage}</p>
+                  <p className="mt-1 break-words text-xs leading-relaxed text-slate-400">
+                    {scanResult.whatsappMessage}
+                  </p>
                 </div>
               </div>
             </section>
           )}
         </div>
 
-        {/* Right Area: Session Logs */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-            <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-blue-600" />
-              <h2 className="font-bold text-sm text-slate-800">Riwayat Sesi Ini</h2>
+        {/* Right Stream: Session Logs */}
+        <aside className="surface-card flex flex-col overflow-hidden rounded-3xl lg:col-span-5">
+          <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+            <div className="flex items-center gap-2.5">
+              <span className="icon-halo flex h-8 w-8 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+                <History aria-hidden="true" className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-white">Log Aktivitas Sesi</h2>
+                <p className="text-[11px] text-slate-400">Rekaman langsung perangkat ini</p>
+              </div>
             </div>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">
-              {sessionLogs.length} Terabsen
+            <span className="tabular-nums rounded-full bg-cyan-400/12 px-2.5 py-1 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
+              {sessionLogs.length} Tercatat
             </span>
           </div>
 
-          <div className="p-3 flex-1 overflow-y-auto max-h-[460px] divide-y divide-slate-100">
+          <div className="max-h-[480px] flex-1 divide-y divide-white/[0.06] overflow-y-auto px-5 py-2">
             {sessionLogs.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-xs">
-                <Clock className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                Belum ada presensi yang dilakukan pada sesi ini.
+              <div className="py-16 text-center text-xs text-slate-400">
+                <Clock aria-hidden="true" className="mx-auto mb-2.5 h-8 w-8 text-slate-600" />
+                Belum ada presensi tercatat pada sesi aktif ini.
               </div>
             ) : (
-              sessionLogs.map((log, idx) => (
-                <div key={idx} className="py-2.5 flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-xs sm:text-sm text-slate-800">{log.nama}</div>
-                    <div className="text-[11px] text-slate-400 font-mono flex items-center gap-2">
-                      <span>{log.nomorQr}</span>
+              sessionLogs.map((log, index) => (
+                <div
+                  key={`${log.nomorQr}-${index}`}
+                  className="flex items-center justify-between gap-3 py-3"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold text-slate-100">{log.nama}</div>
+                    <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-slate-400">
+                      <span className="text-cyan-300">{log.nomorQr}</span>
                       <span>•</span>
                       <span>{log.metode}</span>
                     </div>
                   </div>
-
-                  <div className="text-right shrink-0">
-                    <div>{getStatusBadge(log.status)}</div>
-                    <div className="text-[10px] font-mono text-slate-400 mt-1">{log.jam}</div>
+                  <div className="shrink-0 text-right">
+                    {getStatusBadge(log.status)}
+                    <div className="mt-1 font-mono text-[10px] text-slate-500">{log.jam}</div>
                   </div>
                 </div>
               ))
             )}
           </div>
-        </div>
+        </aside>
       </div>
-
     </div>
   );
 };

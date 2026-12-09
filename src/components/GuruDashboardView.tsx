@@ -36,11 +36,13 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
     if (response.success && Array.isArray(response.data)) {
       setSchedules(response.data);
       setError('');
-      setUpdatedAt(new Intl.DateTimeFormat('id-ID', {
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: 'Asia/Jakarta'
-      }).format(new Date()));
+      setUpdatedAt(
+        new Intl.DateTimeFormat('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Asia/Jakarta'
+        }).format(new Date())
+      );
     } else {
       setSchedules([]);
       setError(response.message || 'Jadwal mengajar tidak dapat dimuat.');
@@ -63,101 +65,128 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
     activeNow: isScheduleActiveAt(schedule, demoClock)
   }));
   const availableCount = displayedSchedules.filter((schedule) => schedule.activeNow).length;
-  const subjectCount = new Set(displayedSchedules.map((schedule) => schedule.mapel.toLowerCase())).size;
+  const subjectCount = new Set(displayedSchedules.map((schedule) => schedule.mapel.toLowerCase()))
+    .size;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-gradient-to-r from-blue-700 to-indigo-800 p-6 text-white shadow-lg">
+      <header className="relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-slate-900 via-[#0d1b38] to-indigo-950 p-6 text-white shadow-2xl">
         <div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold">
-            <BookOpenCheck className="h-4 w-4" /> Ruang Kerja Guru
+          <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-cyan-400/12 px-3 py-1 text-xs font-bold text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
+            <BookOpenCheck aria-hidden="true" className="h-4 w-4 text-cyan-300" /> Ruang Kerja Guru
           </div>
           <h1 className="text-2xl font-extrabold sm:text-3xl">Halo, {guruNama}</h1>
-          <p className="mt-1 text-sm text-blue-100">Jadwal mengajar dan akses presensi mapel Anda.</p>
+          <p className="mt-1 text-sm text-slate-300">
+            Jadwal mengajar aktif dan akses cepat presensi mata pelajaran Anda.
+          </p>
         </div>
         <button
           type="button"
           onClick={() => void loadSchedule()}
-          className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-sm font-semibold hover:bg-white/20"
+          className="inline-flex items-center gap-2 rounded-xl bg-white/[0.08] px-4 py-2.5 text-xs font-bold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.15] sm:text-sm"
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Perbarui jadwal
+          <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin text-cyan-300' : ''}`} />
+          <span>Perbarui Jadwal</span>
         </button>
       </header>
 
       {demoClock && (
-        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-400/30 bg-amber-500/12 p-4 text-sm font-semibold text-amber-200"
+        >
           Mode demo aktif: jadwal contoh untuk {demoClock.date} pukul {demoClock.time} WIB. Tidak ada data presensi yang tersimpan.
         </div>
       )}
 
       <section className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Mapel terjadwal</p>
-          <p className="mt-2 text-3xl font-black text-slate-900">{subjectCount}</p>
-          <p className="mt-1 text-sm text-slate-500">Sesuai penugasan pada jadwal mengajar</p>
+        <div className="surface-card rounded-3xl p-5 sm:p-6">
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">
+            Mapel Terjadwal
+          </p>
+          <p className="tabular-nums mt-2 text-3xl font-black text-white sm:text-4xl">
+            {subjectCount}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">Sesuai penugasan pada jadwal mengajar</p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Jadwal dapat diabsen sekarang</p>
-          <p className="mt-2 text-3xl font-black text-emerald-700">{availableCount}</p>
-          <p className="mt-1 text-sm text-slate-500">
-            Jendela absensi dibuka 15 menit sebelum pelajaran sampai jam selesai (WIB).
+        <div className="surface-card rounded-3xl p-5 sm:p-6">
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300">
+            Jadwal Dapat Diabsen Sekarang
+          </p>
+          <p className="tabular-nums mt-2 text-3xl font-black text-emerald-300 sm:text-4xl">
+            {availableCount}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Dibuka 15 menit sebelum pelajaran dimulai hingga jam selesai (WIB).
           </p>
         </div>
       </section>
 
       {error && (
-        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-400/30 bg-rose-500/12 p-4 text-sm text-rose-200"
+        >
           {error}
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+      <section className="surface-card overflow-hidden rounded-3xl">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
           <div>
-            <h2 className="font-bold text-slate-900">Jadwal mengajar</h2>
-            {updatedAt && <p className="mt-0.5 text-xs text-slate-500">Diperbarui {updatedAt} WIB</p>}
+            <h2 className="font-extrabold text-white">Daftar Jadwal Mengajar</h2>
+            {updatedAt && (
+              <p className="mt-0.5 text-xs text-slate-400">Diperbarui {updatedAt} WIB</p>
+            )}
           </div>
-          <CalendarClock className="h-5 w-5 text-indigo-600" />
+          <span className="icon-halo flex h-9 w-9 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+            <CalendarClock aria-hidden="true" className="h-5 w-5" />
+          </span>
         </div>
         {loading ? (
-          <div className="flex items-center justify-center gap-2 p-10 text-sm text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Memuat jadwal...
+          <div className="flex items-center justify-center gap-2 p-12 text-sm text-slate-400">
+            <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-cyan-300" /> Memuat jadwal...
           </div>
         ) : displayedSchedules.length === 0 ? (
-          <div className="p-8 text-center">
-            <p className="font-semibold text-slate-800">Belum ada jadwal yang ditautkan ke akun ini.</p>
-            <p className="mt-2 text-sm text-slate-500">
-              Minta Admin mengisi nama akun/nama guru, mapel, kelas, hari, dan jam pada tab Jadwal Mengajar.
+          <div className="p-10 text-center">
+            <p className="font-bold text-white">Belum ada jadwal yang ditautkan ke akun ini.</p>
+            <p className="mt-2 text-xs text-slate-400">
+              Minta Admin mengisi nama guru, mapel, kelas, hari, dan jam pada tab Jadwal Mengajar.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-white/[0.06]">
             {displayedSchedules.map((schedule, index) => (
-              <div key={`${schedule.hari}-${schedule.jamMulai}-${schedule.mapel}-${schedule.kelas}-${index}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+              <div
+                key={`${schedule.hari}-${schedule.jamMulai}-${schedule.mapel}-${schedule.kelas}-${index}`}
+                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 transition hover:bg-white/[0.02]"
+              >
                 <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-slate-900">{schedule.mapel}</span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-bold text-white">{schedule.mapel}</span>
                     {schedule.activeNow && (
-                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                      <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
                         Bisa absen sekarang
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-sm text-slate-600">
-                    {schedule.hari} · {schedule.jamMulai}–{schedule.jamSelesai} · Kelas {schedule.kelas}
+                  <p className="mt-1 font-mono text-xs text-slate-400">
+                    {schedule.hari} · {schedule.jamMulai}–{schedule.jamSelesai} · Kelas{' '}
+                    {schedule.kelas}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => schedule.activeNow && onNavigate('presensi-mapel')}
                   disabled={!schedule.activeNow}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed ${
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition disabled:cursor-not-allowed sm:text-sm ${
                     schedule.activeNow
-                      ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                      : 'bg-slate-100 text-slate-400'
+                      ? 'bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 shadow-[0_6px_18px_rgba(34,211,238,0.25)] hover:brightness-110'
+                      : 'bg-white/[0.05] text-slate-500 ring-1 ring-inset ring-white/10'
                   }`}
                 >
-                  <ClipboardCheck className="h-4 w-4" /> {schedule.activeNow ? 'Buka presensi mapel' : 'Belum waktunya'}
+                  <ClipboardCheck aria-hidden="true" className="h-4 w-4" />
+                  <span>{schedule.activeNow ? 'Buka Presensi Mapel' : 'Belum Waktunya'}</span>
                 </button>
               </div>
             ))}

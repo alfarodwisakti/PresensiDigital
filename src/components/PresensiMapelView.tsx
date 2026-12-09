@@ -40,10 +40,10 @@ interface Notice {
 }
 
 const STATUS_OPTIONS: { value: StatusPresensi; label: string; activeClass: string }[] = [
-  { value: 'Hadir', label: 'Hadir', activeClass: 'bg-emerald-600 border-emerald-600 text-white' },
-  { value: 'Izin', label: 'Izin', activeClass: 'bg-blue-600 border-blue-600 text-white' },
-  { value: 'Sakit', label: 'Sakit', activeClass: 'bg-purple-600 border-purple-600 text-white' },
-  { value: 'Alpa', label: 'Alpa', activeClass: 'bg-rose-600 border-rose-600 text-white' }
+  { value: 'Hadir', label: 'Hadir', activeClass: 'bg-emerald-500 border-emerald-400 text-slate-950' },
+  { value: 'Izin', label: 'Izin', activeClass: 'bg-sky-400 border-sky-300 text-slate-950' },
+  { value: 'Sakit', label: 'Sakit', activeClass: 'bg-violet-400 border-violet-300 text-slate-950' },
+  { value: 'Alpa', label: 'Alpa', activeClass: 'bg-rose-500 border-rose-400 text-white' }
 ];
 
 function scheduleKey(schedule: TeachingSchedule): string {
@@ -409,22 +409,25 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <header>
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-800">
-          <ClipboardCheck className="h-6 w-6 text-blue-600" />
+        <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">
+          Jurnal Mengajar
+        </p>
+        <h1 className="mt-1 flex items-center gap-2.5 text-2xl font-extrabold text-white sm:text-3xl">
+          <ClipboardCheck className="h-7 w-7 text-cyan-300" />
           Presensi Per Mata Pelajaran
         </h1>
-        <p className="mt-1 text-xs text-slate-500">
+        <p className="mt-1 text-xs text-slate-400 sm:text-sm">
           Guru hanya dapat membuka mapel pada jadwal yang ditugaskan. Absensi dibuka 15 menit sebelum pelajaran sampai jam selesai (WIB).
         </p>
       </header>
 
-      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <label htmlFor="teachingSchedule" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+      <section className="surface-card space-y-3.5 rounded-3xl p-5 sm:p-6">
+        <label htmlFor="teachingSchedule" className="block text-xs font-bold uppercase tracking-wider text-slate-300">
           Jadwal mengajar {isAdmin ? '(pilih guru dan mapel)' : ''}
         </label>
         {loadingSchedule ? (
-          <p className="flex items-center gap-2 text-sm text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Memuat jadwal guru...
+          <p className="flex items-center gap-2 text-sm text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin text-cyan-300" /> Memuat jadwal guru...
           </p>
         ) : scheduleList.length > 0 ? (
           <select
@@ -434,7 +437,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
               if (scannerActive) void stopScanner();
               setSelectedScheduleKey(event.target.value);
             }}
-            className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-hidden focus:ring-2 focus:ring-blue-500"
+            className="w-full rounded-xl border border-white/12 bg-slate-950/75 px-3.5 py-2.5 text-sm font-medium text-white outline-hidden focus:ring-2 focus:ring-cyan-400/50"
           >
             {scheduleList.map((schedule) => (
               <option key={scheduleKey(schedule)} value={scheduleKey(schedule)}>
@@ -444,34 +447,34 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
             ))}
           </select>
         ) : (
-          <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="rounded-2xl border border-amber-400/25 bg-amber-500/12 p-3.5 text-sm text-amber-200">
             {scheduleError || 'Belum ada jadwal yang ditugaskan. Minta Admin mengisi tab Jadwal Mengajar.'}
           </p>
         )}
         {scheduleError && scheduleList.length > 0 && (
-          <p role="alert" className="text-sm text-rose-700">{scheduleError}</p>
+          <p role="alert" className="text-sm text-rose-300">{scheduleError}</p>
         )}
         {selectedSchedule && (
-          <p className="text-xs text-slate-500">
-            Guru: <span className="font-semibold text-slate-700">{selectedSchedule.guru}</span>
+          <p className="text-xs text-slate-400">
+            Guru: <span className="font-semibold text-white">{selectedSchedule.guru}</span>
             {' · '}Kelas {selectedSchedule.kelas}
             {' · '}Tanggal {demoClock ? demoClock.date : formatTanggal()}
           </p>
         )}
         {demoClock && (
-          <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+          <p role="status" className="rounded-2xl border border-amber-400/30 bg-amber-500/12 p-3.5 text-sm font-semibold text-amber-200">
             MODE DEMO · {demoClock.date} {demoClock.time} WIB · Data jadwal/siswa contoh; penyimpanan presensi dinonaktifkan.
           </p>
         )}
         {!loadingSchedule && selectedSchedule && !scheduleIsOpen && (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="rounded-2xl border border-amber-400/25 bg-amber-500/10 p-3.5 text-sm text-amber-200">
             Absensi belum dibuka. Jadwal ini hanya aktif mulai 15 menit sebelum jam pelajaran hingga jam selesai.
           </p>
         )}
       </section>
 
       {selectedSchedule && scheduleIsOpen && (
-        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <section className="surface-card space-y-4 rounded-3xl p-5 sm:p-6">
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -480,8 +483,10 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
                 if (scannerActive) void stopScanner();
                 setMode('onscreen');
               }}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50 ${
-                mode === 'onscreen' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                mode === 'onscreen'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_18px_rgba(34,211,238,0.28)]'
+                  : 'bg-white/[0.05] text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]'
               }`}
             >
               <ClipboardCheck className="h-4 w-4" /> Absen di layar
@@ -492,8 +497,10 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
                 if (scannerActive) void stopScanner();
                 setMode('barcode');
               }}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold ${
-                mode === 'barcode' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                mode === 'barcode'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_18px_rgba(34,211,238,0.28)]'
+                  : 'bg-white/[0.05] text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]'
               }`}
             >
               <QrCode className="h-4 w-4" /> Absen barcode
@@ -502,19 +509,19 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
 
           {mode === 'barcode' ? (
             <div className="space-y-4">
-              <p className="text-sm text-slate-600">
+              <p className="text-sm text-slate-300">
                 Scan kartu siswa untuk mencatat Hadir langsung pada mapel {selectedSchedule.mapel}. Scan ulang tidak membuat catatan duplikat.
               </p>
               {demoClock && (
-                <p className="text-xs text-amber-800">Untuk simulasi scan gunakan kode DEMO-001, DEMO-002, atau DEMO-003.</p>
+                <p className="text-xs text-amber-300">Untuk simulasi scan gunakan kode DEMO-001, DEMO-002, atau DEMO-003.</p>
               )}
-              <div id="mapel-barcode-reader" className="mx-auto min-h-0 w-full max-w-md overflow-hidden rounded-xl bg-slate-950" />
+              <div id="mapel-barcode-reader" className="mx-auto min-h-0 w-full max-w-md overflow-hidden rounded-2xl border border-white/10 bg-slate-950" />
               <div className="flex flex-wrap items-center gap-2">
                 {!scannerActive ? (
                   <button
                     type="button"
                     onClick={() => void startScanner()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 hover:brightness-110"
                   >
                     <Barcode className="h-4 w-4" /> Mulai scan barcode
                   </button>
@@ -522,18 +529,18 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
                   <button
                     type="button"
                     onClick={() => void stopScanner()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-700"
+                    className="inline-flex items-center gap-2 rounded-xl bg-rose-500/20 px-4 py-2.5 text-sm font-bold text-rose-200 ring-1 ring-inset ring-rose-400/35 hover:bg-rose-500/30"
                   >
                     <Square className="h-4 w-4" /> Hentikan kamera
                   </button>
                 )}
-                {scannerBusy && <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />}
+                {scannerBusy && <Loader2 className="h-4 w-4 animate-spin text-cyan-300" />}
               </div>
               {barcodeLog.length > 0 && (
-                <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">
+                <div className="rounded-2xl border border-emerald-400/30 bg-emerald-500/12 p-4 text-sm text-emerald-200">
                   <p className="font-bold">Scan berhasil pada sesi ini</p>
-                  <p className="mt-1 text-xs">Presensi barcode tersimpan langsung. Metode layar dinonaktifkan agar catatan pertemuan ini tidak tergandakan.</p>
-                  <ul className="mt-1 list-inside list-disc">
+                  <p className="mt-1 text-xs text-emerald-200/80">Presensi barcode tersimpan langsung. Metode layar dinonaktifkan agar catatan pertemuan ini tidak tergandakan.</p>
+                  <ul className="mt-1.5 list-inside list-disc">
                     {barcodeLog.map((name, index) => <li key={`${name}-${index}`}>{name}</li>)}
                   </ul>
                 </div>
@@ -542,18 +549,18 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-600">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-300">
                   <span>{rows.length} Siswa</span>
-                  <span className="text-emerald-600">Hadir {rekapCepat.Hadir}</span>
-                  <span className="text-blue-600">Izin {rekapCepat.Izin}</span>
-                  <span className="text-purple-600">Sakit {rekapCepat.Sakit}</span>
-                  <span className="text-rose-600">Alpa {rekapCepat.Alpa}</span>
+                  <span className="text-emerald-300">Hadir {rekapCepat.Hadir}</span>
+                  <span className="text-sky-300">Izin {rekapCepat.Izin}</span>
+                  <span className="text-violet-300">Sakit {rekapCepat.Sakit}</span>
+                  <span className="text-rose-300">Alpa {rekapCepat.Alpa}</span>
                 </div>
                 <button
                   type="button"
                   onClick={tandaiSemuaHadir}
                   disabled={loadingSiswa || rows.length === 0}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 transition hover:text-blue-600 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300 transition hover:text-cyan-200 disabled:opacity-40"
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> Tandai Semua Hadir
                 </button>
@@ -561,27 +568,27 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
 
               {loadingSiswa ? (
                 <div className="flex items-center justify-center gap-2 p-10 text-sm text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin" /> Memuat data siswa...
+                  <Loader2 className="h-4 w-4 animate-spin text-cyan-300" /> Memuat data siswa...
                 </div>
               ) : rows.length === 0 ? (
-                <p className="p-8 text-center text-sm text-slate-500">Belum ada data siswa di kelas {selectedSchedule.kelas}.</p>
+                <p className="p-8 text-center text-sm text-slate-400">Belum ada data siswa di kelas {selectedSchedule.kelas}.</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
-                        <th className="w-10 px-4 py-2.5">No</th>
-                        <th className="px-4 py-2.5">Nama Siswa</th>
-                        <th className="px-4 py-2.5">Status Kehadiran</th>
-                        <th className="px-4 py-2.5">Keterangan</th>
+                      <tr className="border-b border-white/[0.08] bg-slate-950/45 text-left text-[11px] uppercase tracking-wider text-slate-400">
+                        <th className="w-10 px-4 py-3">No</th>
+                        <th className="px-4 py-3">Nama Siswa</th>
+                        <th className="px-4 py-3">Status Kehadiran</th>
+                        <th className="px-4 py-3">Keterangan</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-white/[0.05]">
                       {rows.map((row, index) => (
                         <tr key={row.nomorQr}>
-                          <td className="px-4 py-2.5 font-mono text-xs text-slate-400">{index + 1}</td>
-                          <td className="px-4 py-2.5 font-semibold text-slate-800">{row.nama}</td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-4 py-3 font-mono text-xs text-slate-400">{index + 1}</td>
+                          <td className="px-4 py-3 font-semibold text-white">{row.nama}</td>
+                          <td className="px-4 py-3">
                             <div className="flex flex-wrap gap-1.5">
                               {STATUS_OPTIONS.map((option) => (
                                 <button
@@ -591,7 +598,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
                                   className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
                                     row.status === option.value
                                       ? option.activeClass
-                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                      : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.1]'
                                   }`}
                                 >
                                   {option.label}
@@ -599,13 +606,13 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
                               ))}
                             </div>
                           </td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-4 py-3">
                             <input
                               type="text"
                               value={row.keterangan}
                               onChange={(event) => setKeteranganRow(row.nomorQr, event.target.value)}
                               placeholder={row.status === 'Hadir' ? '-' : 'Keterangan (opsional)'}
-                              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 outline-hidden focus:ring-2 focus:ring-blue-500"
+                              className="w-full rounded-lg border border-white/10 bg-slate-950/65 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-hidden focus:ring-2 focus:ring-cyan-400/50"
                             />
                           </td>
                         </tr>
@@ -615,25 +622,25 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
                 </div>
               )}
 
-              <div className="space-y-4 border-t border-slate-100 pt-4">
-                <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-700">
+              <div className="space-y-4 border-t border-white/[0.08] pt-4">
+                <div className="surface-subcard flex items-start gap-3 rounded-2xl p-3.5 text-sm text-slate-200">
                   <input
                     id="mapelConfirmCheckbox"
                     type="checkbox"
                     checked={confirmChecked}
                     onChange={(event) => setConfirmChecked(event.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    className="mt-1 h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-400 focus:ring-cyan-400"
                   />
                   <label htmlFor="mapelConfirmCheckbox" className="leading-relaxed">
-                    Saya, <span className="font-semibold">{selectedSchedule.guru || guruNama}</span>, mengonfirmasi data kehadiran
-                    {' '}<span className="font-semibold">{selectedSchedule.mapel}</span> kelas {selectedSchedule.kelas}.
+                    Saya, <span className="font-semibold text-white">{selectedSchedule.guru || guruNama}</span>, mengonfirmasi data kehadiran
+                    {' '}<span className="font-semibold text-cyan-200">{selectedSchedule.mapel}</span> kelas {selectedSchedule.kelas}.
                   </label>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleSubmit()}
                   disabled={submitting || loadingSiswa || rows.length === 0}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 py-3 text-sm font-bold text-white shadow-md shadow-blue-600/20 transition hover:brightness-110 disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 py-3 text-sm font-extrabold text-slate-950 shadow-[0_10px_26px_rgba(34,211,238,0.28)] transition hover:brightness-110 disabled:opacity-45"
                 >
                   {submitting
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Menyimpan Presensi...</>
@@ -646,14 +653,14 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
       )}
 
       {notice && (
-        <div role={notice.isError ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs font-semibold ${
+        <div role={notice.isError ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-2xl border p-4 text-xs font-semibold ${
           notice.isError
-            ? 'border-rose-200 bg-rose-50 text-rose-800'
-            : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            ? 'border-rose-400/30 bg-rose-500/12 text-rose-200'
+            : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200'
         }`}>
           {notice.isError
-            ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
+            ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />}
           <span>{notice.message}</span>
         </div>
       )}

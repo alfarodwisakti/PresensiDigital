@@ -109,7 +109,7 @@ export function CookieConsent() {
           type="button"
           onClick={() => setIsOpen(true)}
           aria-label={`Ubah pilihan cookie saat ini: ${choice === 'all' ? 'setujui semua' : 'hanya yang esensial'}`}
-          className="fixed bottom-3 right-3 z-[100] inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-950/95 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-xl transition hover:border-cyan-300 hover:text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 sm:bottom-5 sm:right-5"
+          className="fixed bottom-20 right-3 z-30 inline-flex items-center gap-2 rounded-full border border-white/10 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-xl transition hover:border-cyan-300/40 hover:text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 lg:bottom-5 lg:right-5"
         >
           <Cookie aria-hidden="true" className="h-4 w-4" />
           Preferensi cookie
