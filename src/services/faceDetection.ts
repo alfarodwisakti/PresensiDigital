@@ -3,8 +3,17 @@ import {
   analyzeFaceMesh3d,
   type FaceMesh3dAnalysis
 } from './faceMesh3d';
-import { detectFallbackFaceKeypoints } from './faceRecognition';
-import { detectFaceBoxes, type YoloFaceBox } from './yoloFaceDetection';
+import {
+  detectFallbackFaceKeypoints,
+  releaseFaceRecognitionScratchBuffers
+} from './faceRecognition';
+import { recordInferenceLatency } from './faceWebMlRuntime';
+import { releaseFaceWorkerBuffers } from './faceWorkerClient';
+import {
+  detectFaceBoxes,
+  releaseYoloScratchBuffers,
+  type YoloFaceBox
+} from './yoloFaceDetection';
 
 export interface Point2D {
   x: number;
@@ -42,31 +51,74 @@ export interface FaceFrameCheckResult {
   status: string;
 }
 
-// Indeks kontur MediaPipe FaceMesh yang berkorespondensi langsung dengan 68-landmark dlib:
-// Mata kanan subjek (kiri gambar kamera mentah): dlib 36..41
 const MP_LEFT_IMAGE_EYE_INDICES = [33, 160, 158, 133, 153, 144] as const;
-// Mata kiri subjek (kanan gambar kamera mentah): dlib 42..47
 const MP_RIGHT_IMAGE_EYE_INDICES = [362, 385, 387, 263, 373, 380] as const;
-// Kontur bibir luar & dalam simetris kiri-kanan: dlib 48..67
 const MP_MOUTH_INDICES = [
   61, 185, 40, 37, 0, 267, 270, 409,
   291, 375, 321, 314, 17, 84, 91, 146,
   78, 81, 13, 311, 308, 402, 14, 178
 ] as const;
 
-// Konstanta alignment dlib (selaras dengan dlib get_face_chip 150x150 padding=0.25 & face-api.js alignDlib)
 const DLIB_CHIP_SIZE = 150;
 const DLIB_REL_X = 0.5;
 const DLIB_REL_Y = 0.43;
 const DLIB_REL_SCALE = 0.43;
 
+/**
+ * Dimensi sisi terpanjang frame khusus inferensi deteksi wajah (misal 1280x720 -> 416x234, 640x480 -> 416x312).
+ * Mengurangi beban unggah tekstur GPU ~9.5x tanpa mengurangi kualitas tampilan preview `<video>` HD.
+ */
+const MAX_DETECTION_INFERENCE_DIM = 416;
+
+/**
+ * Throttling jalur cadangan YOLO11: jangan pernah memicu YOLO di setiap frame ruangan kosong!
+ * Hanya jalankan maksimal sekali tiap 2200 ms setelah beberapa frame berturut-turut tanpa deteksi MediaPipe.
+ */
+const YOLO_FALLBACK_COOLDOWN_MS = 2200;
+const YOLO_FALLBACK_MIN_EMPTY_STREAK = 14;
+
 const lastTimestamps = new WeakMap<FaceLandmarker, number>();
-let fallbackEnhancedCanvas: HTMLCanvasElement | null = null;
+let pooledInferenceCanvas: HTMLCanvasElement | null = null;
+let pooledCropCanvas: HTMLCanvasElement | null = null;
+let pooledLuminanceBuffer: Float32Array | null = null;
+let consecutiveEmptyFrames = 0;
+let lastYoloFallbackAttemptAt = 0;
 
 function nextTimestamp(landmarker: FaceLandmarker): number {
-  const timestamp = Math.max(performance.now(), (lastTimestamps.get(landmarker) ?? 0) + 1);
+  const timestamp = Math.max(performance.now(), (lastTimestamps.get(landmarker) ?? 1) + 1);
   lastTimestamps.set(landmarker, timestamp);
   return timestamp;
+}
+
+/**
+ * Menurunkan resolusi frame video khusus untuk inferensi deteksi wajah (maks 416px dengan rasio aspek asli)
+ * menggunakan satu `<canvas>` terpakai-ulang (zero per-frame DOM allocation).
+ */
+function prepareDownscaledInferenceFrame(video: HTMLVideoElement): HTMLCanvasElement {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const maxSide = Math.max(vw, vh);
+  const scale = maxSide > MAX_DETECTION_INFERENCE_DIM ? MAX_DETECTION_INFERENCE_DIM / maxSide : 1;
+  // Pastikan kelipatan genap agar ramah terhadap tekstur GPU / sub-sampling
+  const targetW = Math.max(160, Math.round((vw * scale) / 2) * 2);
+  const targetH = Math.max(120, Math.round((vh * scale) / 2) * 2);
+
+  if (!pooledInferenceCanvas) {
+    pooledInferenceCanvas = document.createElement('canvas');
+  }
+  if (pooledInferenceCanvas.width !== targetW || pooledInferenceCanvas.height !== targetH) {
+    pooledInferenceCanvas.width = targetW;
+    pooledInferenceCanvas.height = targetH;
+  }
+
+  const ctx = pooledInferenceCanvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    throw new Error('Gagal menyiapkan buffer inferensi kamera.');
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'low';
+  ctx.drawImage(video, 0, 0, targetW, targetH);
+  return pooledInferenceCanvas;
 }
 
 function averagePoints(landmarks: FaceMeshPoint[], indices: readonly number[]): Point2D {
@@ -101,14 +153,17 @@ function extractMediaPipeKeypoints(landmarks: FaceMeshPoint[]): FaceAlignmentKey
   };
 }
 
-function filterSignificantFaces(faces: DetectedFaceBox[], frameWidth: number, frameHeight: number): DetectedFaceBox[] {
+function filterSignificantFaces(
+  faces: DetectedFaceBox[],
+  frameWidth: number,
+  frameHeight: number
+): DetectedFaceBox[] {
   const minValidWidth = frameWidth * 0.06;
   const minValidHeight = frameHeight * 0.06;
   const valid = faces.filter((box) => box.width >= minValidWidth && box.height >= minValidHeight);
   if (valid.length <= 1) return valid;
 
   const largestArea = Math.max(...valid.map((box) => box.width * box.height));
-  // Abaikan artefak latar belakang yang sangat kecil (<18% luas wajah utama) agar tidak memicu false multi-face.
   return valid.filter((box) => box.width * box.height >= largestArea * 0.18);
 }
 
@@ -116,69 +171,69 @@ function getLandmarkBoxes(
   landmarker: FaceLandmarker,
   video: HTMLVideoElement
 ): DetectedFaceBox[] {
-  const width = video.videoWidth;
-  const height = video.videoHeight;
-  if (width <= 0 || height <= 0) return [];
+  const fullWidth = video.videoWidth;
+  const fullHeight = video.videoHeight;
+  if (fullWidth <= 0 || fullHeight <= 0) return [];
 
-  const result = landmarker.detectForVideo(video, nextTimestamp(landmarker));
-  const boxes = result.faceLandmarks.map((points, faceIdx) => {
-    const normalizedLandmarks = points.map((point) => ({
-      x: point.x,
-      y: point.y,
-      z: point.z,
-      visibility: point.visibility ?? 1
-    }));
-    const landmarks = points.map((point) => ({
-      x: point.x * width,
-      y: point.y * height,
-      z: point.z * width
-    }));
-    const xs = landmarks.map((point) => point.x);
-    const ys = landmarks.map((point) => point.y);
-    const left = Math.max(0, Math.min(...xs));
-    const top = Math.max(0, Math.min(...ys));
-    const right = Math.min(width, Math.max(...xs));
-    const bottom = Math.min(height, Math.max(...ys));
-    const keypoints = extractMediaPipeKeypoints(landmarks);
-    const mesh3d = analyzeFaceMesh3d(
-      normalizedLandmarks,
-      width,
-      height,
-      result.faceBlendshapes?.[faceIdx],
-      result.facialTransformationMatrixes?.[faceIdx]
-    );
-    return {
-      x: left,
-      y: top,
-      width: right - left,
-      height: bottom - top,
-      landmarks,
-      normalizedLandmarks,
-      mesh3d,
-      keypoints
-    };
-  }).filter((box) => box.width > 0 && box.height > 0);
+  const t0 = performance.now();
+  const inferenceSurface = prepareDownscaledInferenceFrame(video);
+  const result = landmarker.detectForVideo(inferenceSurface, nextTimestamp(landmarker));
+  recordInferenceLatency('detect3d', performance.now() - t0);
 
-  return filterSignificantFaces(boxes, width, height);
-}
+  // Petakan kembali seluruh koordinat ternormalisasi [0..1] ke ruang piksel asli video HD (1280x720)
+  const boxes = result.faceLandmarks
+    .map((points, faceIdx) => {
+      const normalizedLandmarks = points.map((point) => ({
+        x: point.x,
+        y: point.y,
+        z: point.z,
+        visibility: point.visibility ?? 1
+      }));
 
-function getEnhancedCanvas(video: HTMLVideoElement): HTMLCanvasElement {
-  if (!fallbackEnhancedCanvas) {
-    fallbackEnhancedCanvas = document.createElement('canvas');
-  }
-  if (
-    fallbackEnhancedCanvas.width !== video.videoWidth ||
-    fallbackEnhancedCanvas.height !== video.videoHeight
-  ) {
-    fallbackEnhancedCanvas.width = video.videoWidth;
-    fallbackEnhancedCanvas.height = video.videoHeight;
-  }
-  const context = fallbackEnhancedCanvas.getContext('2d');
-  if (!context) throw new Error('Gagal menyiapkan gambar untuk deteksi wajah.');
-  context.filter = 'contrast(1.18) brightness(1.08)';
-  context.drawImage(video, 0, 0, fallbackEnhancedCanvas.width, fallbackEnhancedCanvas.height);
-  context.filter = 'none';
-  return fallbackEnhancedCanvas;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      const landmarks: FaceMeshPoint[] = new Array(points.length);
+
+      for (let i = 0; i < points.length; i += 1) {
+        const pt = points[i];
+        const px = pt.x * fullWidth;
+        const py = pt.y * fullHeight;
+        const pz = pt.z * fullWidth;
+        landmarks[i] = { x: px, y: py, z: pz };
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+        if (px > maxX) maxX = px;
+        if (py > maxY) maxY = py;
+      }
+
+      const left = Math.max(0, minX);
+      const top = Math.max(0, minY);
+      const right = Math.min(fullWidth, maxX);
+      const bottom = Math.min(fullHeight, maxY);
+      const keypoints = extractMediaPipeKeypoints(landmarks);
+      const mesh3d = analyzeFaceMesh3d(
+        normalizedLandmarks,
+        fullWidth,
+        fullHeight,
+        result.faceBlendshapes?.[faceIdx],
+        result.facialTransformationMatrixes?.[faceIdx]
+      );
+      return {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+        landmarks,
+        normalizedLandmarks,
+        mesh3d,
+        keypoints
+      };
+    })
+    .filter((box) => box.width > 0 && box.height > 0);
+
+  return filterSignificantFaces(boxes, fullWidth, fullHeight);
 }
 
 function toDetectedBox(box: YoloFaceBox): DetectedFaceBox {
@@ -240,10 +295,12 @@ export function evaluateFaceFrame(
 
   const keypoints = face.keypoints;
   if (!keypoints) {
-    return { fits: false, status: 'Pastikan seluruh wajah terlihat jelas agar jaring 3D terbentuk.' };
+    return {
+      fits: false,
+      status: 'Pastikan seluruh wajah terlihat jelas agar jaring 3D terbentuk.'
+    };
   }
 
-  // Pastikan mata & mulut tidak terpotong tepi sensor kamera
   const edgePadX = vw * 0.02;
   const edgePadY = vh * 0.02;
   const criticalPoints = [keypoints.leftEye, keypoints.rightEye, keypoints.mouth];
@@ -254,7 +311,6 @@ export function evaluateFaceFrame(
     return { fits: false, status: 'Arahkan seluruh wajah agar masuk utuh ke area kamera.' };
   }
 
-  // Jalur utama: evaluasi presisi berbasis Geometri 3D Face Mesh (478 titik)
   if (face.mesh3d) {
     const { pose, interOcular3dPx, is3dSurfaceValid, blendshapes } = face.mesh3d;
     const maxYaw = options.maxYawDeg ?? 20;
@@ -286,9 +342,10 @@ export function evaluateFaceFrame(
     if (Math.abs(pose.pitchDeg) > maxPitch) {
       return {
         fits: false,
-        status: pose.pitchDeg > 0
-          ? 'Turunkan dagu sedikit agar wajah lurus ke kamera.'
-          : 'Angkat wajah sedikit agar menghadap lurus ke kamera.'
+        status:
+          pose.pitchDeg > 0
+            ? 'Turunkan dagu sedikit agar wajah lurus ke kamera.'
+            : 'Angkat wajah sedikit agar menghadap lurus ke kamera.'
       };
     }
 
@@ -304,7 +361,6 @@ export function evaluateFaceFrame(
     return { fits: true, status: 'Jaring 3D wajah terkunci. Tahan posisi sebentar...' };
   }
 
-  // Fallback 2D apabila jaring 3D tidak tersedia (mis. saat jalur cadangan YOLO aktif)
   const dx = keypoints.rightEye.x - keypoints.leftEye.x;
   const dy = keypoints.rightEye.y - keypoints.leftEye.y;
   const eyeDist = Math.hypot(dx, dy);
@@ -319,10 +375,8 @@ export function evaluateFaceFrame(
 
   const eyeMidX = (keypoints.leftEye.x + keypoints.rightEye.x) / 2;
   const eyeMidY = (keypoints.leftEye.y + keypoints.rightEye.y) / 2;
-  const eyeToMouthProj = (
-    (keypoints.mouth.x - eyeMidX) * (-dy) +
-    (keypoints.mouth.y - eyeMidY) * dx
-  ) / eyeDist;
+  const eyeToMouthProj =
+    ((keypoints.mouth.x - eyeMidX) * -dy + (keypoints.mouth.y - eyeMidY) * dx) / eyeDist;
 
   if (eyeToMouthProj / eyeDist < 0.68 || eyeToMouthProj / eyeDist > 1.62) {
     return { fits: false, status: 'Hadapkan wajah lurus ke kamera.' };
@@ -332,26 +386,32 @@ export function evaluateFaceFrame(
 }
 
 /**
- * Menyelaraskan wajah ke chip kanonik 150x150 dengan kompensasi rotasi 2D roll + koreksi perspektif
- * pitch/yaw ringan berbasis 3D Face Mesh sehingga selaras dengan ruang metrik dlib ResNet-34.
+ * Menyelaraskan wajah ke chip kanonik 150x150 dari video HD menggunakan `<canvas>` terpakai-ulang
+ * (dipakai oleh jalur fallback main-thread; jalur utama menggunakan OffscreenCanvas di Web Worker).
  */
 export function createFaceRecognitionCrop(
   video: HTMLVideoElement,
   face: DetectedFaceBox
 ): HTMLCanvasElement {
-  const crop = document.createElement('canvas');
-  crop.width = DLIB_CHIP_SIZE;
-  crop.height = DLIB_CHIP_SIZE;
+  if (!pooledCropCanvas) {
+    pooledCropCanvas = document.createElement('canvas');
+    pooledCropCanvas.width = DLIB_CHIP_SIZE;
+    pooledCropCanvas.height = DLIB_CHIP_SIZE;
+  }
+  const crop = pooledCropCanvas;
   const context = crop.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Gagal menyiapkan area wajah untuk pengenalan.');
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, DLIB_CHIP_SIZE, DLIB_CHIP_SIZE);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = 'high';
 
   const keypoints = face.keypoints;
   if (keypoints) {
-    const [leftEye, rightEye] = keypoints.leftEye.x <= keypoints.rightEye.x
-      ? [keypoints.leftEye, keypoints.rightEye]
-      : [keypoints.rightEye, keypoints.leftEye];
+    const [leftEye, rightEye] =
+      keypoints.leftEye.x <= keypoints.rightEye.x
+        ? [keypoints.leftEye, keypoints.rightEye]
+        : [keypoints.rightEye, keypoints.leftEye];
     const { mouth } = keypoints;
     const deltaX = rightEye.x - leftEye.x;
     const deltaY = rightEye.y - leftEye.y;
@@ -362,13 +422,11 @@ export function createFaceRecognitionCrop(
 
     if (eyeDist2d > 8 && eyeToMouthDist > 10) {
       const angle = Math.atan2(deltaY, deltaX);
-      // Kompensasi foreshortening perspektif 3D lembut (dibatasi maks 10% agar tidak mendistorsi tekstur)
       const yawRad = ((face.mesh3d?.pose.yawDeg ?? 0) * Math.PI) / 180;
       const pitchRad = ((face.mesh3d?.pose.pitchDeg ?? 0) * Math.PI) / 180;
-      const unforeshortenX = Math.min(1.10, 1 / Math.max(0.88, Math.cos(yawRad)));
-      const unforeshortenY = Math.min(1.10, 1 / Math.max(0.88, Math.cos(pitchRad)));
+      const unforeshortenX = Math.min(1.1, 1 / Math.max(0.88, Math.cos(yawRad)));
+      const unforeshortenY = Math.min(1.1, 1 / Math.max(0.88, Math.cos(pitchRad)));
 
-      // Gunakan jarak mata-ke-mulut terkompensasi pitch agar skala chip konsisten saat kamera agak tinggi/rendah
       const trueEyeToMouth = eyeToMouthDist * unforeshortenY;
       const baseScale = (DLIB_CHIP_SIZE * DLIB_REL_SCALE) / trueEyeToMouth;
       const sx = baseScale * unforeshortenX;
@@ -376,7 +434,6 @@ export function createFaceRecognitionCrop(
 
       const cosine = Math.cos(angle);
       const sine = Math.sin(angle);
-      // Matriks komposisi: T(target) * Scale(sx, sy) * Rotate(-angle) * T(-ref)
       const a = sx * cosine;
       const b = -sy * sine;
       const c = sx * sine;
@@ -394,22 +451,28 @@ export function createFaceRecognitionCrop(
 
   const size = Math.max(face.width, face.height) * 1.18;
   const sourceSize = Math.min(size, video.videoWidth, video.videoHeight);
-  const sourceX = Math.max(0, Math.min(
-    face.x + face.width / 2 - sourceSize / 2,
-    video.videoWidth - sourceSize
-  ));
-  const sourceY = Math.max(0, Math.min(
-    face.y + face.height * 0.53 - sourceSize / 2,
-    video.videoHeight - sourceSize
-  ));
-  context.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, crop.width, crop.height);
+  const sourceX = Math.max(
+    0,
+    Math.min(face.x + face.width / 2 - sourceSize / 2, video.videoWidth - sourceSize)
+  );
+  const sourceY = Math.max(
+    0,
+    Math.min(face.y + face.height * 0.53 - sourceSize / 2, video.videoHeight - sourceSize)
+  );
+  context.drawImage(
+    video,
+    sourceX,
+    sourceY,
+    sourceSize,
+    sourceSize,
+    0,
+    0,
+    crop.width,
+    crop.height
+  );
   return crop;
 }
 
-/**
- * Memeriksa pencahayaan, kontras, dan ketajaman minimum pada chip wajah 150x150
- * agar vektor tidak dibuat dari frame yang gelap (backlit), silau, atau blur parah.
- */
 export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; status?: string } {
   const context = crop.getContext('2d', { willReadFrequently: true });
   if (!context) return { ok: true };
@@ -422,7 +485,10 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
 
   const { data } = context.getImageData(x0, y0, roiW, roiH);
   const pixelCount = roiW * roiH;
-  const lum = new Float32Array(pixelCount);
+  if (!pooledLuminanceBuffer || pooledLuminanceBuffer.length < pixelCount) {
+    pooledLuminanceBuffer = new Float32Array(pixelCount);
+  }
+  const lum = pooledLuminanceBuffer;
   let sum = 0;
 
   for (let i = 0; i < pixelCount; i += 1) {
@@ -434,10 +500,16 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
 
   const meanY = sum / pixelCount;
   if (meanY < 42) {
-    return { ok: false, status: 'Pencahayaan wajah terlalu gelap. Hadapkan wajah ke arah cahaya.' };
+    return {
+      ok: false,
+      status: 'Pencahayaan wajah terlalu gelap. Hadapkan wajah ke arah cahaya.'
+    };
   }
   if (meanY > 235) {
-    return { ok: false, status: 'Cahaya pada wajah terlalu silau. Kurangi cahaya berlebih.' };
+    return {
+      ok: false,
+      status: 'Cahaya pada wajah terlalu silau. Kurangi cahaya berlebih.'
+    };
   }
 
   let varianceSum = 0;
@@ -447,7 +519,10 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
   }
   const stdY = Math.sqrt(varianceSum / pixelCount);
   if (stdY < 14) {
-    return { ok: false, status: 'Wajah kurang terlihat jelas. Pastikan kamera bersih dan pencahayaan cukup.' };
+    return {
+      ok: false,
+      status: 'Wajah kurang terlihat jelas. Pastikan kamera bersih dan pencahayaan cukup.'
+    };
   }
 
   let laplacianAbsSum = 0;
@@ -477,42 +552,75 @@ export async function detectFacesWithFallback(
     return [];
   }
 
-  // 1. Jalur utama: MediaPipe 3D FaceLandmarker (478 landmark 3D + pose 3D + blendshapes) pada stream video asli
+  let mediaPipeFailed = false;
+  // 1. Jalur utama cepat: MediaPipe 3D FaceLandmarker pada frame inferensi 416px (dipetakan kembali ke video HD)
   try {
     const mediaPipeFaces = getLandmarkBoxes(landmarker, video);
     if (mediaPipeFaces.length > 0) {
+      consecutiveEmptyFrames = 0;
       return mediaPipeFaces;
     }
   } catch (error) {
-    console.warn('Deteksi 3D Face Mesh MediaPipe gagal pada frame video ini.', error);
+    mediaPipeFailed = true;
+    console.warn('[WebML] Deteksi 3D Face Mesh gagal pada frame ini:', error);
   }
 
-  // 2. Fallback YOLO secara lazy hanya jika MediaPipe tidak menemukan wajah.
-  let yoloBoxes: YoloFaceBox[] = [];
-  let lastYoloError: unknown;
+  consecutiveEmptyFrames += 1;
+  const now = performance.now();
+  const shouldAttemptYoloFallback =
+    mediaPipeFailed ||
+    (consecutiveEmptyFrames >= YOLO_FALLBACK_MIN_EMPTY_STREAK &&
+      now - lastYoloFallbackAttemptAt >= YOLO_FALLBACK_COOLDOWN_MS);
+
+  if (!shouldAttemptYoloFallback) {
+    return [];
+  }
+
+  lastYoloFallbackAttemptAt = now;
+
+  // 2. Jalur cadangan YOLO11 ONNX (WebGPU -> WebGL2 -> WASM) dengan throttling hemat sumber daya
   try {
-    yoloBoxes = await detectFaceBoxes(video);
-    if (yoloBoxes.length === 0) {
-      const enhanced = getEnhancedCanvas(video);
-      yoloBoxes = await detectFaceBoxes(enhanced);
+    const yoloBoxes = await detectFaceBoxes(video);
+    if (yoloBoxes.length > 0) {
+      const filtered = filterSignificantFaces(
+        yoloBoxes.map(toDetectedBox),
+        video.videoWidth,
+        video.videoHeight
+      );
+      if (filtered.length === 1) {
+        filtered[0].keypoints = await detectFallbackFaceKeypoints(video, filtered[0]);
+      }
+      consecutiveEmptyFrames = 0;
+      return filtered;
     }
   } catch (error) {
-    lastYoloError = error;
-    console.warn('Fallback deteksi wajah YOLO tidak tersedia.', error);
-  }
-
-  if (yoloBoxes.length > 0) {
-    const filtered = filterSignificantFaces(
-      yoloBoxes.map(toDetectedBox),
-      video.videoWidth,
-      video.videoHeight
-    );
-    if (filtered.length === 1) {
-      filtered[0].keypoints = await detectFallbackFaceKeypoints(video, filtered[0]);
+    if (mediaPipeFailed) {
+      throw error;
     }
-    return filtered;
+    console.warn('[WebML] Fallback deteksi wajah YOLO11 tidak tersedia:', error);
   }
 
-  if (lastYoloError) throw lastYoloError;
   return [];
+}
+
+/**
+ * Membersihkan seluruh scratch buffer kanvas, memori sementara Web Worker, dan buffer YOLO
+ * saat kamera dimatikan agar penggunaan RAM/VRAM selalu stabil pada pemakaian jangka panjang.
+ */
+export function releaseFaceDetectionBuffers(): void {
+  consecutiveEmptyFrames = 0;
+  if (pooledInferenceCanvas) {
+    pooledInferenceCanvas.width = 0;
+    pooledInferenceCanvas.height = 0;
+    pooledInferenceCanvas = null;
+  }
+  if (pooledCropCanvas) {
+    pooledCropCanvas.width = 0;
+    pooledCropCanvas.height = 0;
+    pooledCropCanvas = null;
+  }
+  pooledLuminanceBuffer = null;
+  releaseFaceWorkerBuffers();
+  releaseFaceRecognitionScratchBuffers();
+  releaseYoloScratchBuffers();
 }

@@ -6,6 +6,13 @@ import {
   FACE_MESH_3D_DESCRIPTOR_LENGTH,
   faceMesh3dDistance
 } from './faceMesh3d';
+import {
+  probeHardwareBackends,
+  recordEngineBackend,
+  recordInferenceLatency,
+  registerMemorySnapshotProvider
+} from './faceWebMlRuntime';
+import { processAlignedFaceFrame } from './faceWorkerClient';
 
 export interface FallbackFaceKeypoints {
   leftEye: { x: number; y: number };
@@ -26,28 +33,170 @@ export interface Face3dBiometricSample {
 
 let faceApiPromise: Promise<typeof FaceApi> | null = null;
 let landmarkModelLoaded = false;
+let pooledFallbackPatchCanvas: HTMLCanvasElement | null = null;
+
+function safeSetTfFlag(tf: any, flagName: string, value: boolean | number): void {
+  try {
+    const env = tf.ENV || (typeof tf.env === 'function' ? tf.env() : null);
+    if (!env) return;
+    if (env.registry && !(flagName in env.registry) && env.features && !(flagName in env.features)) {
+      return;
+    }
+    env.set(flagName, value);
+  } catch {
+    // Abaikan jika flag tidak terdaftar pada versi tfjs-core ini
+  }
+}
+
+/**
+ * Menegosiasikan backend TensorFlow.js dengan prioritas ketat: WebGPU -> WebGL2 -> WASM -> CPU.
+ */
+async function negotiateTfBackend(faceapi: typeof FaceApi): Promise<string> {
+  const capabilities = await probeHardwareBackends();
+  const tf: any = faceapi.tf;
+  const registry: Record<string, unknown> = tf.engine?.()?.registryFactory ?? {};
+
+  const candidates: string[] = [];
+  if (capabilities.webgpuAvailable && 'webgpu' in registry) {
+    candidates.push('webgpu');
+  }
+  if ('webgl' in registry) {
+    candidates.push('webgl');
+  }
+  if ('wasm' in registry) {
+    candidates.push('wasm');
+  }
+  candidates.push('cpu');
+
+  // Optimasi shader WebGL2 sebelum backend diinisialisasi
+  safeSetTfFlag(tf, 'WEBGL_PACK', true);
+  safeSetTfFlag(tf, 'WEBGL_CONV_IM2COL', true);
+  safeSetTfFlag(tf, 'WEBGL_LAZILY_UNPACK', true);
+  // Jaga presisi FP32 agar jarak Euclidean embedding 128D tetap konsisten di semua perangkat
+  safeSetTfFlag(tf, 'WEBGL_FORCE_F16_TEXTURES', false);
+
+  for (const backendName of candidates) {
+    try {
+      const ok = await tf.setBackend(backendName);
+      if (!ok) continue;
+      await tf.ready();
+      const active = String(tf.getBackend?.() || backendName);
+      if (active === 'webgl') {
+        const glVersion = Number(tf.ENV?.getNumber?.('WEBGL_VERSION') ?? 1);
+        return glVersion >= 2 ? 'WebGL2 (TFJS)' : 'WebGL1 (TFJS)';
+      }
+      if (active === 'webgpu') return 'WebGPU (TFJS)';
+      if (active === 'wasm') return 'WASM (TFJS)';
+      return `${active.toUpperCase()} (TFJS)`;
+    } catch (err) {
+      console.warn(`[WebML] Gagal mengaktifkan backend TFJS '${backendName}', mencoba fallback.`, err);
+    }
+  }
+
+  await tf.ready();
+  return `${String(tf.getBackend?.() || 'cpu').toUpperCase()} (TFJS)`;
+}
+
+/**
+ * Warmup dummy tensor pada ResNet-34 (150x150x3) dan Landmark68Tiny (112x112x3)
+ * dengan pembersihan tensor deterministik (0 tensor bocor).
+ */
+async function warmupFaceRecognitionNets(faceapi: typeof FaceApi): Promise<number> {
+  const t0 = performance.now();
+  const tf: any = faceapi.tf;
+
+  let dummyRecInput: FaceApi.tf.Tensor3D | null = null;
+  let dummyRecOutput: FaceApi.tf.Tensor2D | null = null;
+  try {
+    dummyRecInput = tf.zeros([150, 150, 3], 'int32');
+    const netInput = new faceapi.NetInput([dummyRecInput as any]);
+    dummyRecOutput = tf.tidy(() => faceapi.nets.faceRecognitionNet.forwardInput(netInput));
+    await dummyRecOutput!.data();
+  } catch (warmupErr) {
+    console.warn('[WebML] Warmup FaceRecognitionNet dilewati:', warmupErr);
+  } finally {
+    dummyRecInput?.dispose();
+    dummyRecOutput?.dispose();
+  }
+
+  if (landmarkModelLoaded) {
+    let dummyLmInput: FaceApi.tf.Tensor3D | null = null;
+    try {
+      dummyLmInput = tf.zeros([112, 112, 3], 'int32');
+      const lmNet: any = faceapi.nets.faceLandmark68TinyNet;
+      if (typeof lmNet.forwardInput === 'function') {
+        const lmOut = tf.tidy(() =>
+          lmNet.forwardInput(new faceapi.NetInput([dummyLmInput as any]))
+        );
+        if (lmOut && typeof lmOut.data === 'function') {
+          await lmOut.data();
+          lmOut.dispose();
+        }
+      }
+    } catch {
+      // Abaikan kegagalan warmup landmark cadangan
+    } finally {
+      dummyLmInput?.dispose();
+    }
+  }
+
+  return performance.now() - t0;
+}
 
 export function loadFaceRecognitionModel(): Promise<typeof FaceApi> {
   if (!faceApiPromise) {
-    faceApiPromise = import('face-api.js').then(async (faceapi) => {
-      await faceapi.tf.ready();
-      const modelsUri = `${import.meta.env.BASE_URL}face-models`;
-      await faceapi.nets.faceRecognitionNet.loadFromUri(modelsUri);
-      try {
-        await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelsUri);
-        landmarkModelLoaded = true;
-      } catch (landmarkError) {
+    faceApiPromise = import('face-api.js')
+      .then(async (faceapi) => {
+        const backendLabel = await negotiateTfBackend(faceapi);
+
+        registerMemorySnapshotProvider(() => {
+          try {
+            const mem: any = faceapi.tf.memory();
+            return {
+              numTensors: mem.numTensors ?? 0,
+              numBytes: mem.numBytes ?? 0,
+              numBytesInGPU: mem.numBytesInGPU
+            };
+          } catch {
+            return null;
+          }
+        });
+
+        const modelsUri = `${import.meta.env.BASE_URL}face-models`;
+        await faceapi.nets.faceRecognitionNet.loadFromUri(modelsUri);
+        try {
+          await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelsUri);
+          landmarkModelLoaded = true;
+        } catch (landmarkError) {
+          landmarkModelLoaded = false;
+          console.warn(
+            '[WebML] Model landmark 68 tiny gagal dimuat; fallback alignment memakai kotak deteksi.',
+            landmarkError
+          );
+        }
+
+        const warmupMs = await warmupFaceRecognitionNets(faceapi);
+        recordEngineBackend('faceRecognition128d', backendLabel, warmupMs);
+        return faceapi;
+      })
+      .catch((error: unknown) => {
+        faceApiPromise = null;
         landmarkModelLoaded = false;
-        console.warn('Model landmark 68 tiny gagal dimuat; fallback alignment memakai kotak deteksi.', landmarkError);
-      }
-      return faceapi;
-    }).catch((error: unknown) => {
-      faceApiPromise = null;
-      landmarkModelLoaded = false;
-      throw error;
-    });
+        throw error;
+      });
   }
   return faceApiPromise;
+}
+
+function getPooledFallbackPatchCanvas(width: number, height: number): HTMLCanvasElement {
+  if (!pooledFallbackPatchCanvas) {
+    pooledFallbackPatchCanvas = document.createElement('canvas');
+  }
+  if (pooledFallbackPatchCanvas.width !== width || pooledFallbackPatchCanvas.height !== height) {
+    pooledFallbackPatchCanvas.width = width;
+    pooledFallbackPatchCanvas.height = height;
+  }
+  return pooledFallbackPatchCanvas;
 }
 
 export async function detectFallbackFaceKeypoints(
@@ -67,24 +216,35 @@ export async function detectFallbackFaceKeypoints(
   const sh = Math.min(video.videoHeight - sy, Math.ceil(box.height + padY * 2));
   if (sw < 32 || sh < 32) return undefined;
 
-  const patch = document.createElement('canvas');
-  patch.width = sw;
-  patch.height = sh;
+  const patch = getPooledFallbackPatchCanvas(sw, sh);
   const context = patch.getContext('2d');
   if (!context) return undefined;
   context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
 
-  let landmarksResult: FaceApi.FaceLandmarks68;
+  const tf: any = faceapi.tf;
+  let inputTensor: FaceApi.tf.Tensor3D | null = null;
+  let landmarksResult: FaceApi.FaceLandmarks68 | undefined;
+
   try {
-    const detected = await faceapi.nets.faceLandmark68TinyNet.detectLandmarks(patch);
+    inputTensor = tf.browser.fromPixels(patch);
+    const detected = await faceapi.nets.faceLandmark68TinyNet.detectLandmarks(inputTensor as any);
     landmarksResult = Array.isArray(detected) ? detected[0] : detected;
   } catch (gpuError) {
-    console.warn('Backend GPU gagal saat mendeteksi landmark fallback; mencoba backend CPU.', gpuError);
+    console.warn(
+      '[WebML] Backend GPU gagal saat mendeteksi landmark fallback; beralih ke backend CPU.',
+      gpuError
+    );
+    inputTensor?.dispose();
+    inputTensor = null;
     const cpuReady = await faceapi.tf.setBackend('cpu');
     if (!cpuReady) return undefined;
     await faceapi.tf.ready();
-    const detected = await faceapi.nets.faceLandmark68TinyNet.detectLandmarks(patch);
+    recordEngineBackend('faceRecognition128d', 'CPU-Fallback (TFJS)');
+    inputTensor = tf.browser.fromPixels(patch);
+    const detected = await faceapi.nets.faceLandmark68TinyNet.detectLandmarks(inputTensor as any);
     landmarksResult = Array.isArray(detected) ? detected[0] : detected;
+  } finally {
+    inputTensor?.dispose();
   }
 
   if (!landmarksResult || landmarksResult.positions.length < 68) {
@@ -126,28 +286,117 @@ export async function detectFallbackFaceKeypoints(
   };
 }
 
-export async function computeFaceDescriptor(canvas: HTMLCanvasElement): Promise<number[]> {
-  const faceapi = await loadFaceRecognitionModel();
-  let result: Float32Array | Float32Array[];
+/**
+ * Mengeksekusi forward pass ResNet-34 128D dengan pembersihan tensor deterministik (`tf.tidy` + `finally .dispose()`)
+ * sehingga tidak ada kebocoran tekstur VRAM meskipun terjadi eksepsi asinkron.
+ */
+async function runFaceRecognitionTensorPass(
+  faceapi: typeof FaceApi,
+  makeInputTensor: () => FaceApi.tf.Tensor3D
+): Promise<number[]> {
+  const t0 = performance.now();
+  const tf: any = faceapi.tf;
+
+  const executeOnce = async (): Promise<Float32Array> => {
+    let inputTensor: FaceApi.tf.Tensor3D | null = null;
+    let outputTensor: FaceApi.tf.Tensor2D | null = null;
+    try {
+      inputTensor = makeInputTensor();
+      const netInput = new faceapi.NetInput([inputTensor as any]);
+      outputTensor = tf.tidy(() => faceapi.nets.faceRecognitionNet.forwardInput(netInput));
+      const raw = await outputTensor!.data();
+      return raw instanceof Float32Array ? raw : Float32Array.from(raw);
+    } finally {
+      inputTensor?.dispose();
+      outputTensor?.dispose();
+    }
+  };
+
+  let descriptor: Float32Array;
   try {
-    result = await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(canvas);
+    descriptor = await executeOnce();
   } catch (gpuError) {
-    console.warn('Backend GPU gagal saat membuat vektor wajah; mencoba backend CPU.', gpuError);
+    console.warn(
+      '[WebML] Backend GPU gagal saat mengekstrak vektor wajah 128D; beralih ke backend CPU.',
+      gpuError
+    );
     const cpuReady = await faceapi.tf.setBackend('cpu');
     if (!cpuReady) throw gpuError;
     await faceapi.tf.ready();
-    result = await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(canvas);
+    recordEngineBackend('faceRecognition128d', 'CPU-Fallback (TFJS)');
+    descriptor = await executeOnce();
+  } finally {
+    recordInferenceLatency('embed128d', performance.now() - t0);
   }
 
-  const descriptor = Array.isArray(result) ? result[0] : result;
-  if (!descriptor || descriptor.length !== 128 || Array.from(descriptor).some(value => !Number.isFinite(value))) {
-    throw new Error('Vektor wajah tidak berhasil dibuat. Coba tambah pencahayaan dan hadapkan wajah ke kamera.');
+  if (
+    !descriptor ||
+    descriptor.length !== 128 ||
+    Array.from(descriptor).some((value) => !Number.isFinite(value))
+  ) {
+    throw new Error(
+      'Vektor wajah tidak berhasil dibuat. Coba tambah pencahayaan dan hadapkan wajah ke kamera.'
+    );
   }
   return Array.from(descriptor);
 }
 
+export async function computeFaceDescriptor(canvas: HTMLCanvasElement): Promise<number[]> {
+  const faceapi = await loadFaceRecognitionModel();
+  const tf: any = faceapi.tf;
+  return runFaceRecognitionTensorPass(faceapi, () => tf.browser.fromPixels(canvas));
+}
+
+export async function computeFaceDescriptorFromRgbBuffer(
+  rgbBuffer: Int32Array,
+  width: number = 150,
+  height: number = 150
+): Promise<number[]> {
+  const faceapi = await loadFaceRecognitionModel();
+  const tf: any = faceapi.tf;
+  return runFaceRecognitionTensorPass(faceapi, () =>
+    tf.tensor3d(rgbBuffer, [height, width, 3], 'int32')
+  );
+}
+
 /**
- * Mengekstrak sampel biometrik hibrida 3D (embedding 128D terfrontalisasi + geometri 3D Face Mesh 64D).
+ * Jalur terpadu berkecepatan tinggi berbasis Web Worker + OffscreenCanvas:
+ * - Mengirim potongan ROI video ke Worker untuk alignment perspektif 3D (150x150),
+ *   uji ketajaman Laplacian & pencahayaan, serta ekstraksi vektor geometri 3D Face Mesh (64D) di luar main thread.
+ * - Mengeksekusi tensor ResNet-34 (128D) di GPU dengan pembersihan VRAM deterministik.
+ */
+export async function extractAlignedFace3dSampleOptimized(
+  video: HTMLVideoElement,
+  face: DetectedFaceBox
+): Promise<
+  | { ok: true; sample: Face3dBiometricSample }
+  | { ok: false; status: string }
+> {
+  const workerResult = await processAlignedFaceFrame(video, face);
+  if (!workerResult.ok) {
+    return {
+      ok: false,
+      status: workerResult.status || 'Perbaiki pencahayaan dan tahan posisi wajah.'
+    };
+  }
+
+  const descriptor = await computeFaceDescriptorFromRgbBuffer(
+    workerResult.rgbInt32,
+    workerResult.chipSize,
+    workerResult.chipSize
+  );
+
+  return {
+    ok: true,
+    sample: {
+      descriptor,
+      mesh3d: workerResult.mesh3d
+    }
+  };
+}
+
+/**
+ * Mengekstrak sampel biometrik hibrida 3D dari canvas crop yang sudah diselaraskan (kompatibilitas API lama).
  */
 export async function computeFace3dBiometricSample(
   crop: HTMLCanvasElement,
@@ -172,6 +421,14 @@ export async function computeFace3dBiometricSample(
   return { descriptor, mesh3d };
 }
 
+export function releaseFaceRecognitionScratchBuffers(): void {
+  if (pooledFallbackPatchCanvas) {
+    pooledFallbackPatchCanvas.width = 0;
+    pooledFallbackPatchCanvas.height = 0;
+    pooledFallbackPatchCanvas = null;
+  }
+}
+
 export function faceDescriptorDistance(left: number[], right: number[]): number {
   if (left.length !== 128 || right.length !== 128) return Infinity;
   let sumSquares = 0;
@@ -182,10 +439,6 @@ export function faceDescriptorDistance(left: number[], right: number[]): number 
   return Math.sqrt(sumSquares);
 }
 
-/**
- * Menghitung jarak biometrik hibrida yang menggabungkan embedding penampilan (128D)
- * dengan geometri kraniofasial 3D Face Mesh (64D) pada skala metrik yang terkalibrasi.
- */
 export function hybridFace3dDistance(
   left: Face3dBiometricSample,
   right: Face3dBiometricSample
@@ -208,11 +461,6 @@ export function hybridFace3dDistance(
   return appearanceDist;
 }
 
-/**
- * Menambahkan sampel descriptor hanya jika konsisten dengan sampel sebelumnya.
- * Jika wajah sempat bergerak/blur/berkedip sehingga jarak antar-frame melonjak,
- * buffer dimulai ulang dari sampel terbaru agar template tidak tercemar outlier.
- */
 export function appendConsistentFaceSample(
   existingSamples: number[][],
   nextSample: number[],
@@ -241,10 +489,6 @@ export function appendConsistentFaceSample(
   return { samples: [...existingSamples, nextSample], stable: true };
 }
 
-/**
- * Menambahkan sampel biometrik 3D hibrida (128D + 64D 3D Mesh) dengan pemeriksaan konsistensi ganda:
- * baik tekstur wajah maupun topologi 3D Face Mesh harus konsisten antar-frame.
- */
 export function appendConsistentFace3dSample(
   existingSamples: Face3dBiometricSample[],
   nextSample: Face3dBiometricSample,
@@ -288,10 +532,8 @@ export function appendConsistentFace3dSample(
 }
 
 /**
- * Merata-ratakan sampel descriptor wajah TANPA normalisasi L2 ke panjang 1.0.
- * PENTING: faceRecognitionNet (dlib ResNet-34) menghasilkan vektor dengan norm ~1.25–1.55
- * dan metrik Euclidean face-api.js dikalibrasi pada skala mentah tersebut. Membagi dengan
- * norm akan menyusutkan seluruh jarak antarwajah ~30–35% dan memicu salah cocok (false positive).
+ * Merata-ratakan sampel descriptor wajah TANPA normalisasi L2 ke panjang 1.0
+ * agar skala metrik Euclidean ResNet-34 tetap terkalibrasi.
  */
 export function averageFaceDescriptors(samples: number[][]): number[] {
   if (samples.length === 0 || samples.some((sample) => sample.length !== 128)) {
@@ -316,8 +558,9 @@ export function averageFaceDescriptors(samples: number[][]): number[] {
     }
   }
 
-  const average = selectedSamples[0].map((_, index) =>
-    selectedSamples.reduce((sum, sample) => sum + sample[index], 0) / selectedSamples.length
+  const average = selectedSamples[0].map(
+    (_, index) =>
+      selectedSamples.reduce((sum, sample) => sum + sample[index], 0) / selectedSamples.length
   );
   const norm = Math.hypot(...average);
   if (!Number.isFinite(norm) || norm === 0) {
@@ -326,9 +569,6 @@ export function averageFaceDescriptors(samples: number[][]): number[] {
   return average;
 }
 
-/**
- * Merata-ratakan kumpulan sampel biometrik 3D menjadi satu template gabungan (128D + 64D 3D Face Mesh).
- */
 export function averageFace3dBiometricSamples(
   samples: Face3dBiometricSample[]
 ): Face3dBiometricSample {

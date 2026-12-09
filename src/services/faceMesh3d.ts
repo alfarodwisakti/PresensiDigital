@@ -6,6 +6,10 @@ import type {
 } from '@mediapipe/tasks-vision';
 import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
+import {
+  probeHardwareBackends,
+  recordEngineBackend
+} from './faceWebMlRuntime';
 
 export const FACE_MESH_3D_DESCRIPTOR_LENGTH = 64;
 
@@ -82,40 +86,38 @@ const RIGID_3D_ANCHOR_INDICES = [
  * jarak antar-mata 3D (S). Total: 36 + 28 = 64 fitur biometrik 3D Face Mesh.
  */
 const RIGID_3D_PAIR_INDICES: ReadonlyArray<readonly [number, number]> = [
-  [33, 133],  // Lebar celah mata kanan 3D
-  [362, 263], // Lebar celah mata kiri 3D
-  [133, 362], // Jarak inter-canthal dalam 3D
-  [33, 263],  // Rentang bi-okular luar 3D
-  [127, 356], // Lebar bi-temporal pelipis atas 3D
-  [234, 454], // Lebar bizigomatik tulang pipi 3D
-  [93, 323],  // Lebar pipi tengah 3D
-  [58, 288],  // Lebar korpus mandibula 3D
-  [172, 397], // Lebar bigonial sudut rahang 3D
-  [98, 327],  // Lebar dasar cuping hidung 3D
-  [48, 278],  // Lebar sayap hidung luar 3D
-  [10, 168],  // Panjang dahi atas ke nasion 3D
-  [151, 168], // Panjang dahi tengah ke nasion 3D
-  [168, 4],   // Panjang punggung hidung 3D
-  [168, 2],   // Tinggi hidung 3D (nasion ke subnasale)
-  [4, 2],     // Proyeksi kedalaman ujung hidung ke subnasale 3D
-  [2, 152],   // Tinggi wajah bawah 3D (subnasale ke dagu/menton)
-  [168, 152], // Tinggi wajah morfologis 3D (nasion ke menton)
-  [33, 4],    // Sudut mata luar kanan ke ujung hidung 3D
-  [263, 4],   // Sudut mata luar kiri ke ujung hidung 3D
-  [133, 4],   // Sudut mata dalam kanan ke ujung hidung 3D
-  [362, 4],   // Sudut mata dalam kiri ke ujung hidung 3D
-  [33, 98],   // Sudut mata luar kanan ke alar kanan 3D
-  [263, 327], // Sudut mata luar kiri ke alar kiri 3D
-  [234, 4],   // Rentang kedalaman zigomatik kanan ke ujung hidung 3D
-  [454, 4],   // Rentang kedalaman zigomatik kiri ke ujung hidung 3D
-  [172, 152], // Panjang rahang bawah kanan (gonion ke menton) 3D
-  [397, 152]  // Panjang rahang bawah kiri (gonion ke menton) 3D
+  [33, 133],
+  [362, 263],
+  [133, 362],
+  [33, 263],
+  [127, 356],
+  [234, 454],
+  [93, 323],
+  [58, 288],
+  [172, 397],
+  [98, 327],
+  [48, 278],
+  [10, 168],
+  [151, 168],
+  [168, 4],
+  [168, 2],
+  [4, 2],
+  [2, 152],
+  [168, 152],
+  [33, 4],
+  [263, 4],
+  [133, 4],
+  [362, 4],
+  [33, 98],
+  [263, 327],
+  [234, 4],
+  [454, 4],
+  [172, 152],
+  [397, 152]
 ];
 
 /**
- * Baseline rata-rata kanonik 64D yang diekstrak langsung secara eksak dari model prototipe
- * `canonical_mesh` resmi MediaPipe (`geometry_pipeline_metadata_landmarks.binarypb`).
- * Mengurangi baseline ini menghasilkan vektor deviasi kraniofasial unik tiap individu.
+ * Baseline rata-rata kanonik 64D yang diekstrak dari model prototipe `canonical_mesh` resmi MediaPipe.
  */
 const CANONICAL_MESH3D_BASELINE: readonly number[] = [
   0.0, -0.04324, -0.2353,
@@ -139,6 +141,11 @@ const CANONICAL_MESH3D_BASELINE: readonly number[] = [
 let sharedLandmarkerPromise: Promise<FaceLandmarker> | null = null;
 let cachedConnections: CachedConnections | null = null;
 
+// Buffer proyeksi terpakai-ulang untuk overlay 2D/3D (mencegah alokasi Float32Array di tiap frame render)
+let pooledProjectedX = new Float32Array(478);
+let pooledProjectedY = new Float32Array(478);
+let pooledProjectedDepth = new Float32Array(478);
+
 function cacheStaticConnections(FaceLandmarkerClass: typeof FaceLandmarker): void {
   if (cachedConnections) return;
   cachedConnections = {
@@ -151,46 +158,102 @@ function cacheStaticConnections(FaceLandmarkerClass: typeof FaceLandmarker): voi
 }
 
 /**
- * Memuat instance bersama MediaPipe FaceLandmarker 3D dengan dukungan penuh
- * 478 landmark 3D (x, y, z), matriks transformasi 3D 4x4, dan 52 blendshape ekspresi.
+ * Menjalankan warmup dummy frame pada FaceLandmarker agar kompilasi shader WebGL2
+ * dan inisialisasi arena memori TFLite selesai sebelum frame kamera pertama masuk.
+ */
+function warmupFaceLandmarker(landmarker: FaceLandmarker): number {
+  const t0 = performance.now();
+  let dummyCanvas: HTMLCanvasElement | null = null;
+  try {
+    if (typeof document !== 'undefined') {
+      dummyCanvas = document.createElement('canvas');
+      dummyCanvas.width = 160;
+      dummyCanvas.height = 120;
+      const ctx = dummyCanvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#808080';
+        ctx.fillRect(0, 0, 160, 120);
+      }
+      // Gunakan timestamp = 1 ms agar selalu lebih kecil dari performance.now() saat stream video nyata dimulai
+      landmarker.detectForVideo(dummyCanvas, 1);
+    }
+  } catch (warmupErr) {
+    console.warn('[WebML] Warmup FaceLandmarker dilewati:', warmupErr);
+  } finally {
+    if (dummyCanvas) {
+      dummyCanvas.width = 0;
+      dummyCanvas.height = 0;
+    }
+  }
+  return performance.now() - t0;
+}
+
+/**
+ * Memuat instance bersama MediaPipe FaceLandmarker 3D (478 landmark 3D, matriks 4x4, 52 blendshape)
+ * dengan negosiasi akselerasi GPU (WebGL2 shader delegate) -> fallback WASM SIMD, disertai model warmup.
  */
 export function loadFaceMesh3dLandmarker(): Promise<FaceLandmarker> {
   if (!sharedLandmarkerPromise) {
-    sharedLandmarkerPromise = import('@mediapipe/tasks-vision')
-      .then(async (vision) => {
-        cacheStaticConnections(vision.FaceLandmarker);
-        const wasmFiles = {
-          wasmLoaderPath: visionWasmLoaderPath,
-          wasmBinaryPath: visionWasmBinaryPath
-        };
-        const modelAssetPath = `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task`;
-        const commonOptions = {
-          runningMode: 'VIDEO' as const,
-          numFaces: 2,
-          minFaceDetectionConfidence: 0.5,
-          minFacePresenceConfidence: 0.5,
-          minTrackingConfidence: 0.5,
-          outputFacialTransformationMatrixes: true,
-          outputFaceBlendshapes: true
-        };
+    sharedLandmarkerPromise = (async () => {
+      const [capabilities, vision] = await Promise.all([
+        probeHardwareBackends(),
+        import('@mediapipe/tasks-vision')
+      ]);
 
+      cacheStaticConnections(vision.FaceLandmarker);
+      const wasmFiles = {
+        wasmLoaderPath: visionWasmLoaderPath,
+        wasmBinaryPath: visionWasmBinaryPath
+      };
+      const modelAssetPath = `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task`;
+      const commonOptions = {
+        runningMode: 'VIDEO' as const,
+        numFaces: 2,
+        minFaceDetectionConfidence: 0.5,
+        minFacePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+        outputFacialTransformationMatrixes: true,
+        outputFaceBlendshapes: true
+      };
+
+      let landmarker: FaceLandmarker;
+      let activeDelegateLabel: string;
+
+      if (capabilities.webgpuAvailable || capabilities.webgl2Available) {
         try {
-          return await vision.FaceLandmarker.createFromOptions(wasmFiles, {
+          landmarker = await vision.FaceLandmarker.createFromOptions(wasmFiles, {
             ...commonOptions,
             baseOptions: { modelAssetPath, delegate: 'GPU' }
           });
+          activeDelegateLabel = capabilities.webgl2Available
+            ? 'WebGL2-GPU'
+            : 'WebGL-GPU';
         } catch (gpuError) {
-          console.warn('Delegate GPU untuk 3D Face Mesh tidak tersedia, beralih ke CPU.', gpuError);
-          return await vision.FaceLandmarker.createFromOptions(wasmFiles, {
+          console.warn(
+            '[WebML] Delegate GPU untuk 3D Face Mesh gagal diinisialisasi, beralih ke WASM.',
+            gpuError
+          );
+          landmarker = await vision.FaceLandmarker.createFromOptions(wasmFiles, {
             ...commonOptions,
             baseOptions: { modelAssetPath, delegate: 'CPU' }
           });
+          activeDelegateLabel = capabilities.wasmSimdAvailable ? 'WASM-SIMD' : 'WASM';
         }
-      })
-      .catch((error: unknown) => {
-        sharedLandmarkerPromise = null;
-        throw error;
-      });
+      } else {
+        landmarker = await vision.FaceLandmarker.createFromOptions(wasmFiles, {
+          ...commonOptions,
+          baseOptions: { modelAssetPath, delegate: 'CPU' }
+        });
+        activeDelegateLabel = capabilities.wasmSimdAvailable ? 'WASM-SIMD' : 'WASM';
+      }
+
+      const warmupMs = warmupFaceLandmarker(landmarker);
+      recordEngineBackend('faceLandmarker3d', activeDelegateLabel, warmupMs);
+      return landmarker;
+    })().catch((error: unknown) => {
+      sharedLandmarkerPromise = null;
+      throw error;
+    });
   }
   return sharedLandmarkerPromise;
 }
@@ -240,7 +303,6 @@ function toMetricImagePoints(
   return normalizedLandmarks.map((pt) => ({
     x: pt.x * frameWidth,
     y: pt.y * frameHeight,
-    // MediaPipe menormalisasi skala kedalaman z proporsional terhadap lebar gambar
     z: pt.z * frameWidth
   }));
 }
@@ -273,7 +335,6 @@ function buildCranialFrame3d(points: readonly Point3D[]): CranialFrame3D | null 
   if (!Number.isFinite(vyNorm) || vyNorm < 1e-3) return null;
   const ey = scale3(vyOrtho, 1 / vyNorm);
 
-  // Basis tangan-kanan (X kanan, Y bawah, Z masuk menjauhi kamera)
   const ez = cross3(ex, ey);
   return { origin, ex, ey, ez, scale };
 }
@@ -318,7 +379,6 @@ export function analyzeFaceMesh3d(
   const { origin, ex, ey, ez, scale } = frame;
   const radToDeg = 180 / Math.PI;
 
-  // Normal wajah menghadap kamera pada pose frontal netral memiliki ez ≈ (0, 0, +1)
   const clampedEzX = Math.max(-1, Math.min(1, ez.x));
   const yawDeg = Math.asin(clampedEzX) * radToDeg;
   const pitchDeg = Math.atan2(-ez.y, Math.max(1e-5, ez.z)) * radToDeg;
@@ -329,7 +389,6 @@ export function analyzeFaceMesh3d(
   const cheekMeanZ = (projectZ(metricPoints[234]) + projectZ(metricPoints[454])) / 2;
   const eyeOuterMeanZ = (projectZ(metricPoints[33]) + projectZ(metricPoints[263])) / 2;
 
-  // Relief kedalaman 3D: selisih kedalaman tulang pipi/telinga depan ke puncak hidung dibagi skala mata 3D
   const depthRelief = cheekMeanZ - noseTipZ;
   const noseToEyeRelief = eyeOuterMeanZ - noseTipZ;
   const is3dSurfaceValid =
@@ -356,9 +415,10 @@ export function analyzeFaceMesh3d(
 /**
  * Mengekstrak vektor biometrik 64-dimensi berbasis Geometri 3D Face Mesh Kanonik (invarian terhadap
  * translasi, skala jarak kamera, serta rotasi 3D kepala Yaw/Pitch/Roll).
+ * Aman dipanggil baik di Main Thread maupun di dalam Web Worker.
  */
 export function computeFaceMesh3dDescriptor(
-  normalizedLandmarks: readonly NormalizedLandmark[],
+  normalizedLandmarks: readonly Array<{ x: number; y: number; z: number }>,
   frameWidth: number,
   frameHeight: number,
   blendshapes?: FaceBlendshapeSummary
@@ -367,7 +427,11 @@ export function computeFaceMesh3dDescriptor(
     throw new Error('Titik 3D Face Mesh belum lengkap (minimal 468 titik diperlukan).');
   }
 
-  const points = toMetricImagePoints(normalizedLandmarks, frameWidth, frameHeight);
+  const points: Point3D[] = normalizedLandmarks.map((pt) => ({
+    x: pt.x * frameWidth,
+    y: pt.y * frameHeight,
+    z: pt.z * frameWidth
+  }));
   const frame = buildCranialFrame3d(points);
   if (!frame) {
     throw new Error('Basis koordinat 3D wajah tidak dapat dibentuk dari frame ini.');
@@ -375,7 +439,6 @@ export function computeFaceMesh3dDescriptor(
 
   const { origin, ex, ey, ez, scale } = frame;
 
-  // Kompensasi ringan bukaan rahang (jawOpen) pada titik dagu (152) agar senyum/bicara ringan tetap stabil
   const jawOpenOffset = (blendshapes?.jawOpen ?? 0) * 0.18 * scale;
   if (jawOpenOffset > 0) {
     points[152] = sub3(points[152], scale3(ey, jawOpenOffset));
@@ -399,7 +462,6 @@ export function computeFaceMesh3dDescriptor(
     throw new Error('Dimensi fitur 3D Face Mesh tidak valid.');
   }
 
-  // Hitung deviasi kraniofasial terhadap canonical_mesh dengan pembobotan SNR komponen (x, y, dist vs z monokular)
   const weightedDeviations = rawFeatures.map((val, index) => {
     const delta = val - CANONICAL_MESH3D_BASELINE[index];
     const isPureZCoord = index < 36 && index % 3 === 2;
@@ -430,9 +492,6 @@ export function faceMesh3dDistance(left: readonly number[], right: readonly numb
   return Math.sqrt(sumSq);
 }
 
-/**
- * Merata-ratakan beberapa sampel 64D 3D Face Mesh dengan penapisan outlier dan normalisasi L2.
- */
 export function averageFaceMesh3dDescriptors(samples: readonly number[][]): number[] {
   const valid = samples.filter(
     (s) =>
@@ -476,19 +535,15 @@ export function averageFaceMesh3dDescriptors(samples: readonly number[][]): numb
 }
 
 export interface RenderFaceMesh3dOptions {
-  /** Apakah tampilan video dicerminkan secara horizontal (`scaleX(-1)`) */
   mirrored?: boolean;
-  /** Status visual mesh: 'Aligned' (hijau zamrud) vs 'Scanning' (sian holografik) */
   aligned?: boolean;
-  /** Tampilkan indikator sumbu orientasi 3D pada hidung */
   showPoseAxes?: boolean;
-  /** Hasil analisis pose & kedalaman 3D opsional */
   analysis?: FaceMesh3dAnalysis;
 }
 
 /**
  * Merender jaring 3D Face Mesh (478 titik tesselation, kontur anatomis, iris mata, & gradasi kedalaman Z)
- * tepat di atas elemen `<video class="object-cover">` dengan presisi sub-piksel pada segala rasio layar.
+ * tepat di atas elemen `<video class="object-cover">` tanpa alokasi array baru per frame.
  */
 export function renderFaceMesh3dOverlay(
   canvas: HTMLCanvasElement | null,
@@ -520,7 +575,6 @@ export function renderFaceMesh3dOverlay(
   const vh = video.videoHeight;
   if (vw <= 0 || vh <= 0) return;
 
-  // Pemetaan koordinat object-fit: cover yang akurat
   const coverScale = Math.max(cssWidth / vw, cssHeight / vh);
   const drawnW = vw * coverScale;
   const drawnH = vh * coverScale;
@@ -535,7 +589,6 @@ export function renderFaceMesh3dOverlay(
   };
   const mapY = (ny: number) => offsetY + ny * drawnH;
 
-  // Hitung rentang Z untuk pewarnaan kedalaman 3D (Z lebih kecil/negatif = lebih dekat ke kamera)
   let minZ = Infinity;
   let maxZ = -Infinity;
   for (let i = 0; i < 468; i += 1) {
@@ -546,16 +599,18 @@ export function renderFaceMesh3dOverlay(
   const zSpan = Math.max(1e-4, maxZ - minZ);
   const depthFactor = (z: number) => 1 - Math.max(0, Math.min(1, (z - minZ) / zSpan));
 
-  const projectedX = new Float32Array(normalizedLandmarks.length);
-  const projectedY = new Float32Array(normalizedLandmarks.length);
-  const projectedDepth = new Float32Array(normalizedLandmarks.length);
-  for (let i = 0; i < normalizedLandmarks.length; i += 1) {
-    projectedX[i] = mapX(normalizedLandmarks[i].x);
-    projectedY[i] = mapY(normalizedLandmarks[i].y);
-    projectedDepth[i] = depthFactor(normalizedLandmarks[i].z);
+  const landmarkCount = normalizedLandmarks.length;
+  if (pooledProjectedX.length < landmarkCount) {
+    pooledProjectedX = new Float32Array(landmarkCount);
+    pooledProjectedY = new Float32Array(landmarkCount);
+    pooledProjectedDepth = new Float32Array(landmarkCount);
+  }
+  for (let i = 0; i < landmarkCount; i += 1) {
+    pooledProjectedX[i] = mapX(normalizedLandmarks[i].x);
+    pooledProjectedY[i] = mapY(normalizedLandmarks[i].y);
+    pooledProjectedDepth[i] = depthFactor(normalizedLandmarks[i].z);
   }
 
-  // 1. Gambar jaring segitiga 3D Tesselation dibagi menjadi 3 pita kedalaman Z agar sangat ringan (3 draw calls)
   const tesselation = cachedConnections?.tesselation ?? [];
   if (tesselation.length > 0) {
     const bands = aligned
@@ -574,11 +629,11 @@ export function renderFaceMesh3dOverlay(
       ctx.beginPath();
       for (let i = 0; i < tesselation.length; i += 1) {
         const edge = tesselation[i];
-        if (edge.start >= projectedX.length || edge.end >= projectedX.length) continue;
-        const meanDepth = (projectedDepth[edge.start] + projectedDepth[edge.end]) * 0.5;
+        if (edge.start >= landmarkCount || edge.end >= landmarkCount) continue;
+        const meanDepth = (pooledProjectedDepth[edge.start] + pooledProjectedDepth[edge.end]) * 0.5;
         if (meanDepth >= band.min && meanDepth < band.max) {
-          ctx.moveTo(projectedX[edge.start], projectedY[edge.start]);
-          ctx.lineTo(projectedX[edge.end], projectedY[edge.end]);
+          ctx.moveTo(pooledProjectedX[edge.start], pooledProjectedY[edge.start]);
+          ctx.lineTo(pooledProjectedX[edge.end], pooledProjectedY[edge.end]);
         }
       }
       ctx.strokeStyle = band.stroke;
@@ -587,15 +642,14 @@ export function renderFaceMesh3dOverlay(
     }
   }
 
-  // 2. Gambar kontur anatomis utama (oval wajah, alis, mata, bibir) & iris
   const drawEdgeGroup = (edges: readonly ConnectionEdge[], stroke: string, lineWidth: number) => {
     if (!edges.length) return;
     ctx.beginPath();
     for (let i = 0; i < edges.length; i += 1) {
       const { start, end } = edges[i];
-      if (start >= projectedX.length || end >= projectedX.length) continue;
-      ctx.moveTo(projectedX[start], projectedY[start]);
-      ctx.lineTo(projectedX[end], projectedY[end]);
+      if (start >= landmarkCount || end >= landmarkCount) continue;
+      ctx.moveTo(pooledProjectedX[start], pooledProjectedY[start]);
+      ctx.lineTo(pooledProjectedX[end], pooledProjectedY[end]);
     }
     ctx.strokeStyle = stroke;
     ctx.lineWidth = lineWidth;
@@ -623,21 +677,19 @@ export function renderFaceMesh3dOverlay(
     1.3
   );
 
-  // 3. Sorot node jangkar kraniofasial 3D utama (puncak hidung, canthi mata, glabella, zigomatik, dagu)
   const keyNodes = [1, 4, 10, 33, 98, 133, 152, 168, 234, 263, 327, 362, 454];
   ctx.fillStyle = aligned ? 'rgba(167, 243, 208, 0.95)' : 'rgba(165, 243, 252, 0.95)';
   for (const idx of keyNodes) {
-    if (idx >= projectedX.length) continue;
-    const radius = 1.4 + projectedDepth[idx] * 1.3;
+    if (idx >= landmarkCount) continue;
+    const radius = 1.4 + pooledProjectedDepth[idx] * 1.3;
     ctx.beginPath();
-    ctx.arc(projectedX[idx], projectedY[idx], radius, 0, Math.PI * 2);
+    ctx.arc(pooledProjectedX[idx], pooledProjectedY[idx], radius, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 4. Vektor indikator normal orientasi 3D pada puncak hidung
   if (options.showPoseAxes !== false && options.analysis) {
-    const noseX = projectedX[4];
-    const noseY = projectedY[4];
+    const noseX = pooledProjectedX[4];
+    const noseY = pooledProjectedY[4];
     const yawRad = (options.analysis.pose.yawDeg * Math.PI) / 180;
     const pitchRad = (options.analysis.pose.pitchDeg * Math.PI) / 180;
     const axisLen = Math.max(18, Math.min(36, drawnW * 0.045));

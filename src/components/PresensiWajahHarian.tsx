@@ -18,16 +18,15 @@ import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import {
   appendConsistentFace3dSample,
   averageFace3dBiometricSamples,
-  computeFace3dBiometricSample,
+  extractAlignedFace3dSampleOptimized,
   hybridFace3dDistance,
   loadFaceRecognitionModel,
   type Face3dBiometricSample
 } from '../services/faceRecognition';
 import {
-  assessFaceCropQuality,
-  createFaceRecognitionCrop,
   detectFacesWithFallback,
-  evaluateFaceFrame
+  evaluateFaceFrame,
+  releaseFaceDetectionBuffers
 } from '../services/faceDetection';
 import {
   clearFaceMesh3dOverlay,
@@ -35,6 +34,12 @@ import {
   renderFaceMesh3dOverlay,
   type FaceMesh3dAnalysis
 } from '../services/faceMesh3d';
+import {
+  logFaceWebMlPerfSummary,
+  startAdaptiveCameraLoop,
+  type AdaptiveCameraLoopHandle,
+  type CameraActivityHint
+} from '../services/faceWebMlRuntime';
 import type { ApiResponse, MetodePresensi, StatusPresensi } from '../types';
 
 const REQUIRED_FACE_SAMPLES = 2;
@@ -86,7 +91,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   const cameraGenerationRef = useRef(0);
   const startingRef = useRef(false);
   const matchingRef = useRef(false);
-  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loopHandleRef = useRef<AdaptiveCameraLoopHandle | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const samplesRef = useRef<Face3dBiometricSample[]>([]);
   const attendedStudentsRef = useRef(new Set<string>());
@@ -184,14 +189,15 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   const stopCamera = (alsoExitFullscreen: boolean = false) => {
     cameraGenerationRef.current += 1;
     scanningRef.current = false;
-    if (scanTimerRef.current) {
-      clearTimeout(scanTimerRef.current);
-      scanTimerRef.current = null;
+    if (loopHandleRef.current) {
+      loopHandleRef.current.stop();
+      loopHandleRef.current = null;
     }
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     clearFaceMesh3dOverlay(meshCanvasRef.current);
+    releaseFaceDetectionBuffers();
     setMeshTelemetry(null);
     setFrameLocked(false);
     samplesRef.current = [];
@@ -261,172 +267,173 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     }
   };
 
-  const detectFace = async () => {
+  const processSingleFrame = async (): Promise<CameraActivityHint> => {
     const generation = cameraGenerationRef.current;
     const video = videoRef.current;
     const landmarker = landmarkerRef.current;
-    if (!video || !landmarker || !streamRef.current || !scanningRef.current) return;
+    if (!video || !landmarker || !streamRef.current || !scanningRef.current) return 'idle';
 
     try {
-      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        const faces = await detectFacesWithFallback(video, landmarker);
-        if (generation !== cameraGenerationRef.current || !scanningRef.current) return;
-        const face = faces.length === 1 ? faces[0] : null;
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        return 'tracking';
+      }
 
-        if (!face) {
-          samplesRef.current = [];
-          setMeshTelemetry(null);
-          setFrameLocked(false);
-          clearFaceMesh3dOverlay(meshCanvasRef.current);
-          setStatus(
-            faces.length > 1
-              ? 'Pastikan hanya satu wajah terlihat di kamera.'
-              : 'Wajah belum terdeteksi. Posisikan wajah menghadap kamera agar jaring 3D muncul.'
+      const faces = await detectFacesWithFallback(video, landmarker);
+      if (generation !== cameraGenerationRef.current || !scanningRef.current) return 'idle';
+      logFaceWebMlPerfSummary('PresensiHarian');
+
+      const face = faces.length === 1 ? faces[0] : null;
+      if (!face) {
+        samplesRef.current = [];
+        setMeshTelemetry(null);
+        setFrameLocked(false);
+        clearFaceMesh3dOverlay(meshCanvasRef.current);
+        setStatus(
+          faces.length > 1
+            ? 'Pastikan hanya satu wajah terlihat di kamera.'
+            : 'Wajah belum terdeteksi. Posisikan wajah menghadap kamera agar jaring 3D muncul.'
+        );
+        return faces.length > 1 ? 'tracking' : 'idle';
+      }
+
+      const frame = evaluateFaceFrame(video, face);
+      setMeshTelemetry(face.mesh3d ?? null);
+      setFrameLocked(frame.fits);
+      if (showMeshOverlayRef.current) {
+        renderFaceMesh3dOverlay(meshCanvasRef.current, video, face.normalizedLandmarks, {
+          mirrored: facingModeRef.current === 'user',
+          aligned: frame.fits,
+          analysis: face.mesh3d
+        });
+      }
+
+      if (!frame.fits) {
+        samplesRef.current = [];
+        setStatus(frame.status);
+        return 'tracking';
+      }
+
+      const extracted = await extractAlignedFace3dSampleOptimized(video, face);
+      if (generation !== cameraGenerationRef.current || !scanningRef.current) return 'idle';
+
+      if (!extracted.ok) {
+        samplesRef.current = [];
+        setFrameLocked(false);
+        setStatus(extracted.status);
+        return 'tracking';
+      }
+
+      const sampled = appendConsistentFace3dSample(
+        samplesRef.current,
+        extracted.sample,
+        MAX_SAMPLE_DISTANCE,
+        MAX_MESH3D_SAMPLE_DISTANCE
+      );
+      samplesRef.current = sampled.samples;
+
+      if (samplesRef.current.length >= REQUIRED_FACE_SAMPLES && !matchingRef.current) {
+        const now = Date.now();
+        if (now - lastUnmatchedAtRef.current >= 700) {
+          matchingRef.current = true;
+          const averagedSample = averageFace3dBiometricSamples(
+            samplesRef.current.slice(0, REQUIRED_FACE_SAMPLES)
           );
-        } else {
-          const frame = evaluateFaceFrame(video, face);
-          setMeshTelemetry(face.mesh3d ?? null);
-          setFrameLocked(frame.fits);
-          if (showMeshOverlayRef.current) {
-            renderFaceMesh3dOverlay(meshCanvasRef.current, video, face.normalizedLandmarks, {
-              mirrored: facingModeRef.current === 'user',
-              aligned: frame.fits,
-              analysis: face.mesh3d
-            });
+          samplesRef.current = [];
+          logFaceWebMlPerfSummary('PresensiHarian·Match', true);
+
+          if (
+            attendedFaceSamplesRef.current.some(
+              (attended) =>
+                hybridFace3dDistance(attended, averagedSample) <= MAX_SAMPLE_DISTANCE
+            )
+          ) {
+            setStatus('Siswa ini sudah diproses pada sesi kamera 3D ini.');
+            matchingRef.current = false;
+            return 'tracking';
           }
-
-          if (!frame.fits) {
-            samplesRef.current = [];
-            setStatus(frame.status);
-          } else {
-            const crop = createFaceRecognitionCrop(video, face);
-            const quality = assessFaceCropQuality(crop);
-            if (!quality.ok) {
-              samplesRef.current = [];
-              setFrameLocked(false);
-              setStatus(quality.status || 'Perbaiki pencahayaan dan fokus wajah.');
-            } else {
-              const sample = await computeFace3dBiometricSample(
-                crop,
-                face,
-                video.videoWidth,
-                video.videoHeight
-              );
-              if (generation !== cameraGenerationRef.current || !scanningRef.current) return;
-              const sampled = appendConsistentFace3dSample(
-                samplesRef.current,
-                sample,
-                MAX_SAMPLE_DISTANCE,
-                MAX_MESH3D_SAMPLE_DISTANCE
-              );
-              samplesRef.current = sampled.samples;
-
-              if (samplesRef.current.length >= REQUIRED_FACE_SAMPLES && !matchingRef.current) {
-                const now = Date.now();
-                if (now - lastUnmatchedAtRef.current >= 700) {
-                  matchingRef.current = true;
-                  const averagedSample = averageFace3dBiometricSamples(
-                    samplesRef.current.slice(0, REQUIRED_FACE_SAMPLES)
-                  );
-                  samplesRef.current = [];
-                  if (
-                    attendedFaceSamplesRef.current.some(
-                      (attended) =>
-                        hybridFace3dDistance(attended, averagedSample) <= MAX_SAMPLE_DISTANCE
-                    )
-                  ) {
-                    setStatus('Siswa ini sudah diproses pada sesi kamera 3D ini.');
-                    matchingRef.current = false;
-                    return;
-                  }
-                  setStatus('Mencocokkan geometri 3D Face Mesh & menyimpan presensi...');
-                  try {
-                    const result = await onAttendance(
-                      '',
-                      'Hadir',
-                      'Wajah',
-                      'Presensi wajah 3D Mesh harian',
-                      {
-                        playSuccessSound: false,
-                        playErrorSound: false,
-                        faceDescriptor: averagedSample.descriptor,
-                        faceMesh3d: averagedSample.mesh3d
-                      }
-                    );
-                    if (generation !== cameraGenerationRef.current || !scanningRef.current) return;
-                    if (!result?.success || !result.nomorQr) {
-                      lastUnmatchedAtRef.current = Date.now();
-                      showFeedback({
-                        type: 'error',
-                        message: result?.message || '3D Face Mesh belum cocok dengan data siswa.'
-                      });
-                      setStatus(
-                        result?.message ||
-                          '3D Face Mesh belum cocok. Hadapkan wajah lurus ke kamera dengan cahaya cukup.'
-                      );
-                    } else if (attendedStudentsRef.current.has(result.nomorQr)) {
-                      attendedFaceSamplesRef.current.push(averagedSample);
-                      setStatus(`${result.nama || 'Siswa'} sudah diproses pada sesi kamera ini.`);
-                    } else if (result.success) {
-                      attendedStudentsRef.current.add(result.nomorQr);
-                      attendedFaceSamplesRef.current.push(averagedSample);
-                      const nama = result.nama || 'Siswa';
-                      if (result.duplicate) {
-                        showFeedback({
-                          type: 'duplicate',
-                          nama,
-                          message: 'Sudah presensi hari ini'
-                        });
-                        setStatus(`${nama} sudah presensi hari ini.`);
-                      } else {
-                        showFeedback({
-                          type: 'success',
-                          nama,
-                          message: result.status || 'Hadir'
-                        });
-                        setStatus(`Presensi 3D Face Mesh ${nama} berhasil dicatat.`);
-                        playSuccessFeedback(nama);
-                      }
-                    } else {
-                      showFeedback({
-                        type: 'error',
-                        message: result?.message || 'Presensi gagal dicatat.'
-                      });
-                      setStatus(result?.message || 'Presensi gagal dicatat.');
-                    }
-                  } catch (error) {
-                    const detail =
-                      error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
-                    lastUnmatchedAtRef.current = Date.now();
-                    showFeedback({
-                      type: 'error',
-                      message: `Gagal memproses 3D Face Mesh: ${detail}`
-                    });
-                    setStatus(`Gagal memproses 3D Face Mesh: ${detail}`);
-                  } finally {
-                    matchingRef.current = false;
-                  }
-                }
-              } else {
-                setStatus(
-                  sampled.stable
-                    ? `Jaring 3D stabil (${samplesRef.current.length}/${REQUIRED_FACE_SAMPLES}), memproses...`
-                    : `Menstabilkan jaring 3D (${samplesRef.current.length}/${REQUIRED_FACE_SAMPLES})...`
-                );
+          setStatus('Mencocokkan geometri 3D Face Mesh & menyimpan presensi...');
+          try {
+            const result = await onAttendance(
+              '',
+              'Hadir',
+              'Wajah',
+              'Presensi wajah 3D Mesh harian',
+              {
+                playSuccessSound: false,
+                playErrorSound: false,
+                faceDescriptor: averagedSample.descriptor,
+                faceMesh3d: averagedSample.mesh3d
               }
+            );
+            if (generation !== cameraGenerationRef.current || !scanningRef.current) return 'idle';
+            if (!result?.success || !result.nomorQr) {
+              lastUnmatchedAtRef.current = Date.now();
+              showFeedback({
+                type: 'error',
+                message: result?.message || '3D Face Mesh belum cocok dengan data siswa.'
+              });
+              setStatus(
+                result?.message ||
+                  '3D Face Mesh belum cocok. Hadapkan wajah lurus ke kamera dengan cahaya cukup.'
+              );
+            } else if (attendedStudentsRef.current.has(result.nomorQr)) {
+              attendedFaceSamplesRef.current.push(averagedSample);
+              setStatus(`${result.nama || 'Siswa'} sudah diproses pada sesi kamera ini.`);
+            } else if (result.success) {
+              attendedStudentsRef.current.add(result.nomorQr);
+              attendedFaceSamplesRef.current.push(averagedSample);
+              const nama = result.nama || 'Siswa';
+              if (result.duplicate) {
+                showFeedback({
+                  type: 'duplicate',
+                  nama,
+                  message: 'Sudah presensi hari ini'
+                });
+                setStatus(`${nama} sudah presensi hari ini.`);
+              } else {
+                showFeedback({
+                  type: 'success',
+                  nama,
+                  message: result.status || 'Hadir'
+                });
+                setStatus(`Presensi 3D Face Mesh ${nama} berhasil dicatat.`);
+                playSuccessFeedback(nama);
+              }
+            } else {
+              showFeedback({
+                type: 'error',
+                message: result?.message || 'Presensi gagal dicatat.'
+              });
+              setStatus(result?.message || 'Presensi gagal dicatat.');
             }
+          } catch (error) {
+            const detail =
+              error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
+            lastUnmatchedAtRef.current = Date.now();
+            showFeedback({
+              type: 'error',
+              message: `Gagal memproses 3D Face Mesh: ${detail}`
+            });
+            setStatus(`Gagal memproses 3D Face Mesh: ${detail}`);
+          } finally {
+            matchingRef.current = false;
           }
         }
+      } else {
+        setStatus(
+          sampled.stable
+            ? `Jaring 3D stabil (${samplesRef.current.length}/${REQUIRED_FACE_SAMPLES}), memproses...`
+            : `Menstabilkan jaring 3D (${samplesRef.current.length}/${REQUIRED_FACE_SAMPLES})...`
+        );
       }
+
+      return 'locked';
     } catch (error) {
-      if (generation !== cameraGenerationRef.current) return;
+      if (generation !== cameraGenerationRef.current) return 'idle';
       const detail = error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
       showFeedback({ type: 'error', message: `Pemindaian 3D Face Mesh gagal: ${detail}` });
       setStatus(`Pemindaian 3D Face Mesh gagal: ${detail}`);
-    } finally {
-      if (generation === cameraGenerationRef.current && scanningRef.current) {
-        scanTimerRef.current = setTimeout(() => void detectFace(), 85);
-      }
+      return 'tracking';
     }
   };
 
@@ -472,7 +479,14 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       setStatus(
         `Kamera ${requestedFacingMode === 'user' ? 'depan' : 'belakang'} aktif · Pemetaan 3D Face Mesh siap.`
       );
-      void detectFace();
+      loopHandleRef.current?.stop();
+      loopHandleRef.current = startAdaptiveCameraLoop({
+        video,
+        lockedIntervalMs: 52,
+        trackingIntervalMs: 74,
+        idleIntervalMs: 150,
+        onFrame: processSingleFrame
+      });
     } catch (error) {
       stopCamera();
       const detail = error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
