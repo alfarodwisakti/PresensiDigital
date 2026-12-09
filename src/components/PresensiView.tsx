@@ -273,6 +273,7 @@ export const PresensiView: React.FC = () => {
       playSuccessSound?: boolean;
       playErrorSound?: boolean;
       faceDescriptor?: number[];
+      faceMesh3d?: number[];
     } = {}
   ) => {
     const { playSuccessSound = true, playErrorSound = true } = options;
@@ -299,7 +300,7 @@ export const PresensiView: React.FC = () => {
       noOrtu: payloadNoOrtu
     };
     const res = metode === 'Wajah' && Array.isArray(options.faceDescriptor)
-      ? await saveDailyFaceAttendance(payloadKelas, options.faceDescriptor)
+      ? await saveDailyFaceAttendance(payloadKelas, options.faceDescriptor, options.faceMesh3d)
       : await callAPI("simpanPresensi", attendancePayload);
 
     if (res.success) {
@@ -574,7 +575,7 @@ export const PresensiView: React.FC = () => {
               aria-current="page"
             >
               <ScanFace className="h-4 w-4" />
-              Presensi Wajah Harian
+              Presensi Wajah 3D Mesh
             </button>
             <button
               type="button"
@@ -670,7 +671,7 @@ export const PresensiView: React.FC = () => {
             className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 transition hover:text-slate-900 sm:text-sm"
           >
             <ScanFace className="w-4 h-4" />
-            <span>Presensi Wajah Harian</span>
+            <span>Presensi Wajah 3D Mesh</span>
           </button>
           <button
             id="tabScanBtn"

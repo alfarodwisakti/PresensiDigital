@@ -46,11 +46,13 @@ export async function getTeacherSchedule(): Promise<ApiResponse<TeachingSchedule
 
 export async function verifyOnlineAttendance(
   sessionToken: string,
-  faceDescriptor: number[]
+  faceDescriptor: number[],
+  faceMesh3d?: number[]
 ): Promise<ApiResponse> {
   const response = await callAPI("verifikasiPresensiDaring", {
     sessionToken,
-    faceDescriptor
+    faceDescriptor,
+    ...(Array.isArray(faceMesh3d) ? { faceMesh3d } : {})
   });
   if (
     !response.success &&
@@ -67,9 +69,14 @@ export async function verifyOnlineAttendance(
 
 export async function saveDailyFaceAttendance(
   kelas: string,
-  faceDescriptor: number[]
+  faceDescriptor: number[],
+  faceMesh3d?: number[]
 ): Promise<ApiResponse> {
-  const response = await callAPI("simpanPresensiWajahHarian", { kelas, faceDescriptor });
+  const response = await callAPI("simpanPresensiWajahHarian", {
+    kelas,
+    faceDescriptor,
+    ...(Array.isArray(faceMesh3d) ? { faceMesh3d } : {})
+  });
   if (
     !response.success &&
     (response.message?.includes("Action simpanPresensiWajahHarian belum diimplementasi") ||
@@ -85,11 +92,13 @@ export async function saveDailyFaceAttendance(
 
 export async function submitOnlineAttendance(
   sessionToken: string,
-  faceDescriptor: number[]
+  faceDescriptor: number[],
+  faceMesh3d?: number[]
 ): Promise<ApiResponse> {
   const response = await callAPI("simpanPresensiDaring", {
     sessionToken,
-    faceDescriptor
+    faceDescriptor,
+    ...(Array.isArray(faceMesh3d) ? { faceMesh3d } : {})
   });
   if (
     !response.success &&
@@ -304,7 +313,8 @@ function normalizeSiswaRecord(student: any): Siswa {
     nama: String(student?.nama ?? student?.Nama ?? "").trim(),
     kelas: String(student?.kelas ?? student?.Kelas ?? "").trim(),
     noOrtu: noOrtu || undefined,
-    faceRegistered: Boolean(student?.faceRegistered)
+    faceRegistered: Boolean(student?.faceRegistered),
+    faceMeshRegistered: Boolean(student?.faceMeshRegistered)
   };
 }
 
@@ -398,7 +408,8 @@ function executeLocalAction(action: string, payload: any): ApiResponse {
       barcode: cleanBarcode || nomorQr.trim(),
       nama: nama.trim(),
       kelas: kelas.trim(),
-      faceRegistered: Array.isArray(payload.faceDescriptor) && payload.faceDescriptor.length === 128
+      faceRegistered: Array.isArray(payload.faceDescriptor) && payload.faceDescriptor.length === 128,
+      faceMeshRegistered: Array.isArray(payload.faceMesh3d) && payload.faceMesh3d.length === 64
     });
     saveLocalSiswa(list);
     return { success: true };

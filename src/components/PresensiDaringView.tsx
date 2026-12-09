@@ -151,12 +151,12 @@ export const PresensiDaringView: React.FC = () => {
 
       <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
-          <h2 className="font-semibold">Pencocokan wajah presensi</h2>
+          <h2 className="font-semibold">Pencocokan wajah 3D Face Mesh</h2>
           <ul className="mt-2 list-inside list-disc space-y-1 text-blue-900">
-            <li>Kamera langsung memindai wajah siswa dan membuat tiga descriptor dari wajah yang terdeteksi.</li>
-            <li>Apps Script mencocokkan descriptor dengan data wajah siswa di kelas sesi dan menampilkan nama yang cocok. Foto tidak dikirim.</li>
-            <li>Setelah wajah cocok dan nama siswa ditampilkan, siswa mengonfirmasi agar presensi dicatat ke database.</li>
-            <li>Pemindaian meminta siswa berkedip atau menoleh sebagai pemeriksaan liveness sederhana. Ini bukan anti-spoof yang kuat; video atau request buatan masih dapat melewatinya.</li>
+            <li>Kamera memetakan <strong>478 titik 3D Face Mesh</strong> beserta relief kedalaman Z dan pose 3D kepala siswa dalam tiga sampel stabil.</li>
+            <li>Server mencocokkan kombinasi geometri kraniofasial 3D Face Mesh (64D) dan vektor wajah (128D) dengan data siswa di kelas sesi tanpa mengirim foto.</li>
+            <li>Setelah topologi 3D cocok dan nama siswa ditampilkan, siswa mengonfirmasi agar presensi dicatat ke database.</li>
+            <li>Validasi relief kedalaman permukaan 3D & blendshape mata/rahang membantu menolak kemiringan ekstrem atau permukaan datar tidak valid.</li>
           </ul>
         </div>
 

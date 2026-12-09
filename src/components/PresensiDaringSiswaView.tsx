@@ -1,15 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, CircleAlert, GraduationCap, Loader2, ScanFace, Square } from 'lucide-react';
+import { Box, Check, CircleAlert, GraduationCap, Loader2, ScanFace, Square } from 'lucide-react';
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
-import visionWasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
-import visionWasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { getOnlineAttendanceSession, submitOnlineAttendance, verifyOnlineAttendance } from '../services/api';
 import type { OnlineAttendanceSession } from '../services/api';
 import {
-  appendConsistentFaceSample,
-  averageFaceDescriptors,
-  computeFaceDescriptor,
-  loadFaceRecognitionModel
+  appendConsistentFace3dSample,
+  averageFace3dBiometricSamples,
+  computeFace3dBiometricSample,
+  loadFaceRecognitionModel,
+  type Face3dBiometricSample
 } from '../services/faceRecognition';
 import {
   assessFaceCropQuality,
@@ -17,9 +16,16 @@ import {
   detectFacesWithFallback,
   evaluateFaceFrame
 } from '../services/faceDetection';
+import {
+  clearFaceMesh3dOverlay,
+  loadFaceMesh3dLandmarker,
+  renderFaceMesh3dOverlay,
+  type FaceMesh3dAnalysis
+} from '../services/faceMesh3d';
 
 const VERIFICATION_REQUIRED_SAMPLES = 3;
 const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.30;
+const VERIFICATION_MAX_MESH3D_DISTANCE = 0.46;
 
 interface PresensiDaringSiswaViewProps {
   token: string;
@@ -35,18 +41,21 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const [isScanning, setIsScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
+  const [meshTelemetry, setMeshTelemetry] = useState<FaceMesh3dAnalysis | null>(null);
   const [submission, setSubmission] = useState<{ message: string; error: boolean } | null>(null);
   const [completed, setCompleted] = useState(false);
   const [verifiedAttendance, setVerifiedAttendance] = useState<{
     descriptor: number[];
+    mesh3d?: number[];
     nama: string;
   } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const meshCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const samplesRef = useRef<number[][]>([]);
+  const samplesRef = useRef<Face3dBiometricSample[]>([]);
   const scanningRef = useRef(false);
   const attendanceRequestRef = useRef(false);
   const cameraStartRequestRef = useRef(false);
@@ -78,7 +87,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     scanningRef.current = false;
     if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
-    landmarkerRef.current?.close();
+    clearFaceMesh3dOverlay(meshCanvasRef.current);
     if (audioContextRef.current) void audioContextRef.current.close();
   }, []);
 
@@ -116,27 +125,30 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
+    clearFaceMesh3dOverlay(meshCanvasRef.current);
+    setMeshTelemetry(null);
     samplesRef.current = [];
     setIsScanning(false);
     setCameraStarting(false);
   };
 
-  const verifyAttendance = async (descriptor: number[]) => {
+  const verifyAttendance = async (sample: Face3dBiometricSample) => {
     if (attendanceRequestRef.current) return;
     attendanceRequestRef.current = true;
     stopCamera();
     setSubmitting(true);
-    setScanStatus('Mencocokkan descriptor dengan data terdaftar di server...');
+    setScanStatus('Mencocokkan geometri 3D Face Mesh dengan data terdaftar di server...');
     setSubmission(null);
     try {
-      const response = await verifyOnlineAttendance(token, descriptor);
+      const response = await verifyOnlineAttendance(token, sample.descriptor, sample.mesh3d);
       if (!response.success) {
         setSubmission({ message: response.message || 'Wajah tidak dapat diverifikasi. Coba lagi.', error: true });
         playFeedbackSound(false);
         return;
       }
       setVerifiedAttendance({
-        descriptor,
+        descriptor: sample.descriptor,
+        mesh3d: sample.mesh3d,
         nama: response.nama || 'Siswa'
       });
       playFeedbackSound(true);
@@ -157,7 +169,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     try {
       const response = await submitOnlineAttendance(
         token,
-        verifiedAttendance.descriptor
+        verifiedAttendance.descriptor,
+        verifiedAttendance.mesh3d
       );
       if (!response.success) {
         setSubmission({ message: response.message || 'Presensi tidak dapat disimpan. Coba lagi.', error: true });
@@ -195,11 +208,22 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
 
         if (!faceBox) {
           samplesRef.current = [];
-          setScanStatus(faceCount > 1
-            ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
-            : 'Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
+          setMeshTelemetry(null);
+          clearFaceMesh3dOverlay(meshCanvasRef.current);
+          setScanStatus(
+            faceCount > 1
+              ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
+              : 'Wajah belum terdeteksi. Posisikan wajah di tengah lingkaran 3D.'
+          );
         } else {
           const frame = evaluateFaceFrame(video, faceBox);
+          setMeshTelemetry(faceBox.mesh3d ?? null);
+          renderFaceMesh3dOverlay(meshCanvasRef.current, video, faceBox.normalizedLandmarks, {
+            mirrored: true,
+            aligned: frame.fits,
+            analysis: faceBox.mesh3d
+          });
+
           if (!frame.fits) {
             samplesRef.current = [];
             setScanStatus(frame.status);
@@ -209,27 +233,33 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             if (!quality.ok) {
               setScanStatus(quality.status || 'Perbaiki pencahayaan dan tahan posisi wajah.');
             } else {
-              const descriptor = await computeFaceDescriptor(crop);
+              const sample = await computeFace3dBiometricSample(
+                crop,
+                faceBox,
+                video.videoWidth,
+                video.videoHeight
+              );
               if (!scanningRef.current) return;
 
-              const updated = appendConsistentFaceSample(
+              const updated = appendConsistentFace3dSample(
                 samplesRef.current,
-                descriptor,
-                VERIFICATION_MAX_SAMPLE_DISTANCE
+                sample,
+                VERIFICATION_MAX_SAMPLE_DISTANCE,
+                VERIFICATION_MAX_MESH3D_DISTANCE
               );
               samplesRef.current = updated.samples;
 
               if (samplesRef.current.length >= VERIFICATION_REQUIRED_SAMPLES) {
-                const averagedDescriptor = averageFaceDescriptors(
+                const averagedSample = averageFace3dBiometricSamples(
                   samplesRef.current.slice(0, VERIFICATION_REQUIRED_SAMPLES)
                 );
-                setScanStatus('Wajah tertangkap. Memverifikasi kecocokan...');
-                await verifyAttendance(averagedDescriptor);
+                setScanStatus('Wajah tertangkap. Memverifikasi topologi 3D Face Mesh...');
+                await verifyAttendance(averagedSample);
                 return;
               }
               setScanStatus(
                 updated.stable
-                  ? `Diam sebentar, merekam wajah (${samplesRef.current.length}/${VERIFICATION_REQUIRED_SAMPLES})...`
+                  ? `Diam sebentar, memetakan 3D Face Mesh (${samplesRef.current.length}/${VERIFICATION_REQUIRED_SAMPLES})...`
                   : `Tahan posisi wajah tetap stabil (${samplesRef.current.length}/${VERIFICATION_REQUIRED_SAMPLES})...`
               );
             }
@@ -238,12 +268,12 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       } catch (scanError) {
         stopCamera();
         const detail = scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
-        setSubmission({ message: `Pemindaian wajah gagal: ${detail}`, error: true });
+        setSubmission({ message: `Pemindaian 3D Face Mesh gagal: ${detail}`, error: true });
         return;
       }
     }
     if (scanningRef.current) {
-      scanTimerRef.current = setTimeout(() => void detectFace(), 220);
+      scanTimerRef.current = setTimeout(() => void detectFace(), 160);
     }
   };
 
@@ -253,7 +283,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     cameraStartRequestRef.current = true;
     setCameraStarting(true);
     setSubmission(null);
-    setScanStatus('Menyiapkan kamera dan model pencocokan wajah...');
+    setScanStatus('Menyiapkan kamera dan model 3D Face Mesh...');
     samplesRef.current = [];
     try {
       if (typeof window.AudioContext !== 'undefined') {
@@ -268,23 +298,11 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         throw new Error('Browser ini tidak mendukung akses kamera.');
       }
 
-      const [{ FaceLandmarker }] = await Promise.all([
-        import('@mediapipe/tasks-vision'),
+      const [landmarker] = await Promise.all([
+        loadFaceMesh3dLandmarker(),
         loadFaceRecognitionModel()
       ]);
-      if (!landmarkerRef.current) {
-        landmarkerRef.current = await FaceLandmarker.createFromOptions(
-          { wasmLoaderPath: visionWasmLoaderPath, wasmBinaryPath: visionWasmBinaryPath },
-          {
-            baseOptions: { modelAssetPath: `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task` },
-            runningMode: 'VIDEO',
-            numFaces: 2,
-            minFaceDetectionConfidence: 0.5,
-            minFacePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5
-          }
-        );
-      }
+      landmarkerRef.current = landmarker;
 
       const video = videoRef.current;
       if (!video) throw new Error('Tampilan kamera tidak tersedia.');
@@ -298,12 +316,12 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       scanningRef.current = true;
       setCameraStarting(false);
       setIsScanning(true);
-      setScanStatus('Posisikan wajah di tengah kamera.');
+      setScanStatus('Posisikan wajah di tengah lingkaran untuk pemetaan 3D.');
       void detectFace();
     } catch (scanError) {
       stopCamera();
       const detail = scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
-      setSubmission({ message: `Pemindaian wajah tidak dapat dimulai: ${detail}`, error: true });
+      setSubmission({ message: `Pemindaian 3D Face Mesh tidak dapat dimulai: ${detail}`, error: true });
     } finally {
       cameraStartRequestRef.current = false;
     }
@@ -320,38 +338,53 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   }).format(new Date());
   const sessionDeadline = session
     ? new Intl.DateTimeFormat('id-ID', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Jakarta'
-    }).format(new Date(session.expiresAt))
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Jakarta'
+      }).format(new Date(session.expiresAt))
     : '';
 
   useEffect(() => {
     if (session && welcomeAcknowledged && !showResultDialog) void startFaceScan();
   }, [session, welcomeAcknowledged, cameraRestartKey, showResultDialog]);
+
   const mobileScanMessage = submitting
-    ? 'Memeriksa kecocokan wajah...'
+    ? 'Memeriksa kecocokan 3D Face Mesh...'
     : scanStatus.startsWith('Terdeteksi lebih dari satu')
       ? 'Pastikan hanya satu wajah terlihat'
       : scanStatus.startsWith('Wajah belum terdeteksi')
         ? 'Pastikan wajahmu terlihat jelas'
-        : scanStatus.startsWith('Wajah terdeteksi')
-          ? 'Wajah tertangkap, tahan posisi...'
+        : scanStatus.startsWith('Jaring 3D wajah terkunci')
+          ? 'Jaring 3D terkunci, tahan posisi...'
           : scanStatus || 'Posisikan wajahmu dalam lingkaran';
 
   return (
-    <main className={`flex min-h-screen items-center justify-center px-4 py-10 text-slate-100 ${cameraViewActive ? 'bg-slate-950 px-0 py-8 sm:px-4 sm:py-10' : submission?.error ? 'bg-rose-950' : 'bg-slate-950'}`}>
-      <section className={`w-full max-w-lg space-y-5 rounded-2xl ${cameraViewActive ? 'border-0 bg-transparent p-0 shadow-none sm:space-y-5 sm:border sm:border-indigo-500/20 sm:bg-slate-900 sm:p-6 sm:shadow-2xl' : 'border border-indigo-500/20 bg-slate-900 p-6 shadow-2xl'}`}>
+    <main
+      className={`flex min-h-screen items-center justify-center px-4 py-10 text-slate-100 ${
+        cameraViewActive
+          ? 'bg-slate-950 px-0 py-8 sm:px-4 sm:py-10'
+          : submission?.error
+            ? 'bg-rose-950'
+            : 'bg-slate-950'
+      }`}
+    >
+      <section
+        className={`w-full max-w-lg space-y-5 rounded-2xl ${
+          cameraViewActive
+            ? 'border-0 bg-transparent p-0 shadow-none sm:space-y-5 sm:border sm:border-indigo-500/20 sm:bg-slate-900 sm:p-6 sm:shadow-2xl'
+            : 'border border-indigo-500/20 bg-slate-900 p-6 shadow-2xl'
+        }`}
+      >
         <div className={`items-center gap-3 ${cameraViewActive ? 'hidden sm:flex' : 'flex'}`}>
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-600">
             <GraduationCap className="h-7 w-7" />
           </div>
           <div>
-            <h1 className="text-xl font-bold">Presensi Kelas Daring</h1>
+            <h1 className="text-xl font-bold">Presensi Kelas Daring • 3D Mesh</h1>
             <p className="text-sm text-slate-400">Presensi Digital 8.G</p>
           </div>
         </div>
@@ -372,15 +405,17 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             </p>
 
             {cameraViewActive && (
-              <div className="space-y-7 sm:space-y-3">
+              <div className="space-y-5 sm:space-y-3">
                 <h1 className="px-5 text-center text-2xl font-bold leading-tight text-slate-100 sm:text-lg">
-                  Arahkan wajah ke dalam lingkaran
+                  Arahkan wajah ke dalam lingkaran 3D
                 </h1>
                 <div
                   className={`relative mx-auto aspect-square w-[min(72vw,320px)] overflow-hidden rounded-full bg-slate-900 ring-4 shadow-lg transition-all ${
-                    scanStatus.startsWith('Wajah tertangkap') || scanStatus.startsWith('Diam sebentar')
+                    scanStatus.startsWith('Wajah tertangkap') ||
+                    scanStatus.startsWith('Diam sebentar') ||
+                    scanStatus.startsWith('Jaring 3D wajah terkunci')
                       ? 'ring-emerald-400 shadow-emerald-950/50'
-                      : 'ring-indigo-400/70 shadow-indigo-950/40'
+                      : 'ring-cyan-400/70 shadow-cyan-950/40'
                   }`}
                 >
                   <video
@@ -388,22 +423,49 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     autoPlay
                     muted
                     playsInline
-                    aria-label="Pratinjau kamera untuk pencocokan wajah"
-                    className={`h-full w-full -scale-x-100 rounded-full object-cover ${isScanning ? '' : 'invisible'}`}
+                    aria-label="Pratinjau kamera untuk pencocokan 3D Face Mesh"
+                    className={`h-full w-full -scale-x-100 rounded-full object-cover ${
+                      isScanning ? '' : 'invisible'
+                    }`}
+                  />
+                  <canvas
+                    ref={meshCanvasRef}
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-0 h-full w-full rounded-full ${
+                      isScanning ? '' : 'invisible'
+                    }`}
                   />
                   {(cameraStarting || submitting) && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/40">
-                      <p className="flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm text-white">
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/45">
+                      <p className="flex items-center gap-2 rounded-full bg-black/75 px-4 py-2 text-sm text-white">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        {submitting ? 'Memeriksa kecocokan wajah...' : 'Membuka kamera...'}
+                        {submitting ? 'Memeriksa 3D Face Mesh...' : 'Membuka kamera...'}
                       </p>
                     </div>
                   )}
                 </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-2 px-4 text-xs font-semibold">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-950/60 px-2.5 py-1 text-cyan-200">
+                    <Box className="h-3.5 w-3.5 text-cyan-400" />
+                    3D Face Mesh • 478 Titik
+                  </span>
+                  {meshTelemetry && (
+                    <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-300">
+                      Yaw {meshTelemetry.pose.yawDeg}° · Depth {meshTelemetry.depthRelief}
+                    </span>
+                  )}
+                </div>
+
                 {scanStatus && (
-                  <p role="status" className="mx-auto flex min-h-24 w-[calc(100%-2rem)] items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900 px-6 py-5 text-base font-semibold leading-snug text-white sm:min-h-0 sm:w-full sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:text-sm sm:font-normal">
-                    <ScanFace className="hidden h-5 w-5 shrink-0 text-indigo-300 sm:block" />
-                    {scanStatus.startsWith('Wajah tertangkap') || scanStatus.startsWith('Diam sebentar') ? (
+                  <p
+                    role="status"
+                    className="mx-auto flex min-h-24 w-[calc(100%-2rem)] items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900 px-6 py-5 text-base font-semibold leading-snug text-white sm:min-h-0 sm:w-full sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:text-sm sm:font-normal"
+                  >
+                    <ScanFace className="hidden h-5 w-5 shrink-0 text-cyan-300 sm:block" />
+                    {scanStatus.startsWith('Wajah tertangkap') ||
+                    scanStatus.startsWith('Diam sebentar') ||
+                    scanStatus.startsWith('Jaring 3D wajah terkunci') ? (
                       <ScanFace className="h-7 w-7 shrink-0 text-emerald-400 sm:hidden" />
                     ) : (
                       <CircleAlert className="h-7 w-7 shrink-0 fill-rose-500 text-slate-900 sm:hidden" />
@@ -415,7 +477,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 {!cameraStarting && !submitting && (
                   <button
                     type="button"
-                    onClick={() => isScanning ? stopCamera() : void startFaceScan()}
+                    onClick={() => (isScanning ? stopCamera() : void startFaceScan())}
                     className="hidden items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:border-indigo-400 hover:bg-slate-800 sm:inline-flex"
                   >
                     <Square className="h-4 w-4" /> {isScanning ? 'Hentikan kamera' : 'Aktifkan kamera'}
@@ -423,7 +485,6 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 )}
               </div>
             )}
-
           </>
         ) : null}
       </section>
@@ -441,11 +502,11 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               </div>
               <div>
                 <h2 id="attendance-welcome-title" className="text-xl font-bold">Selamat datang!</h2>
-                <p className="text-sm text-slate-400">Presensi Kelas {session.kelas}</p>
+                <p className="text-sm text-slate-400">Presensi 3D Mesh Kelas {session.kelas}</p>
               </div>
             </div>
             <p className="text-sm leading-relaxed text-slate-300">
-              Posisikan wajah di tengah kamera dan diam sebentar saat sistem mengambil tiga sampel untuk mencocokkan wajahmu. Foto tidak dikirim atau disimpan.
+              Posisikan wajah di tengah kamera dan diam sebentar saat sistem memetakan jaring <strong>3D Face Mesh (478 titik)</strong> dalam tiga sampel untuk mencocokkan wajahmu. Foto tidak dikirim atau disimpan.
             </p>
             <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/80 p-4">
               <p className="text-sm text-slate-300">
@@ -462,7 +523,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               onClick={() => setWelcomeAcknowledged(true)}
               className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-500"
             >
-              Lanjutkan ke rekam kehadiran
+              Lanjutkan ke pindai 3D Face Mesh
             </button>
           </section>
         </div>
@@ -470,11 +531,16 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       {showResultDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 px-4 py-8" role="presentation">
           {submission?.error ? (
-            <section role="alertdialog" aria-modal="true" aria-labelledby="attendance-error-title" className="w-full max-w-md space-y-4 rounded-2xl border border-rose-300/50 bg-rose-950 p-6 text-center shadow-2xl">
+            <section
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="attendance-error-title"
+              className="w-full max-w-md space-y-4 rounded-2xl border border-rose-300/50 bg-rose-950 p-6 text-center shadow-2xl"
+            >
               <CircleAlert className="mx-auto h-14 w-14 text-rose-300" />
               <h2 id="attendance-error-title" className="text-2xl font-bold text-rose-100">
                 {submission.message.includes('Wajah tidak cocok')
-                  ? 'Wajah tidak cocok'
+                  ? '3D Face Mesh tidak cocok'
                   : verifiedAttendance
                     ? 'Presensi belum tersimpan'
                     : 'Verifikasi gagal'}
@@ -498,11 +564,18 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               </button>
             </section>
           ) : verifiedAttendance ? (
-            <section role="alertdialog" aria-modal="true" aria-labelledby="attendance-match-title" className="w-full max-w-md space-y-4 rounded-2xl border border-emerald-300/50 bg-emerald-950 p-6 text-center shadow-2xl">
+            <section
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="attendance-match-title"
+              className="w-full max-w-md space-y-4 rounded-2xl border border-emerald-300/50 bg-emerald-950 p-6 text-center shadow-2xl"
+            >
               <Check className="mx-auto h-14 w-14 text-emerald-300" />
-              <h2 id="attendance-match-title" className="text-2xl font-bold text-emerald-100">Wajah cocok</h2>
+              <h2 id="attendance-match-title" className="text-2xl font-bold text-emerald-100">
+                3D Face Mesh cocok
+              </h2>
               <p className="text-sm text-emerald-100">
-                Data wajah cocok dengan siswa <strong>{verifiedAttendance.nama}</strong>. Pastikan nama sudah benar, lalu konfirmasi presensi.
+                Topologi 3D wajah cocok dengan siswa <strong>{verifiedAttendance.nama}</strong>. Pastikan nama sudah benar, lalu konfirmasi presensi.
               </p>
               <button
                 type="button"
@@ -527,9 +600,15 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               </button>
             </section>
           ) : completed && submission ? (
-            <section role="status" aria-labelledby="attendance-saved-title" className="w-full max-w-md space-y-4 rounded-2xl border border-emerald-300/50 bg-emerald-950 p-6 text-center shadow-2xl">
+            <section
+              role="status"
+              aria-labelledby="attendance-saved-title"
+              className="w-full max-w-md space-y-4 rounded-2xl border border-emerald-300/50 bg-emerald-950 p-6 text-center shadow-2xl"
+            >
               <Check className="mx-auto h-14 w-14 text-emerald-300" />
-              <h2 id="attendance-saved-title" className="text-2xl font-bold text-emerald-100">Presensi berhasil</h2>
+              <h2 id="attendance-saved-title" className="text-2xl font-bold text-emerald-100">
+                Presensi berhasil
+              </h2>
               <p className="text-sm text-emerald-100">{submission.message}</p>
               <button
                 type="button"

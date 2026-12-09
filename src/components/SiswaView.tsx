@@ -32,7 +32,9 @@ export const SiswaView: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const [faceDescriptor, setFaceDescriptor] = useState<number[] | null>(null);
+  const [faceMesh3d, setFaceMesh3d] = useState<number[] | null>(null);
   const [faceRegistered, setFaceRegistered] = useState(false);
+  const [faceMeshRegistered, setFaceMeshRegistered] = useState(false);
   const [faceDescriptorChanged, setFaceDescriptorChanged] = useState(false);
   const [faceConsent, setFaceConsent] = useState(false);
   const [showFaceCamera, setShowFaceCamera] = useState(false);
@@ -141,7 +143,10 @@ export const SiswaView: React.FC = () => {
         nama: cleanNama,
         kelas: DEFAULT_KELAS
       };
-      if (faceDescriptorChanged) payload.faceDescriptor = faceDescriptor;
+      if (faceDescriptorChanged) {
+        payload.faceDescriptor = faceDescriptor;
+        payload.faceMesh3d = faceMesh3d;
+      }
       const res = await callAPI(action, payload);
 
       if (res.success) {
@@ -173,7 +178,9 @@ export const SiswaView: React.FC = () => {
     setIsEditing(true);
     setFormError('');
     setFaceDescriptor(null);
+    setFaceMesh3d(null);
     setFaceRegistered(Boolean(s.faceRegistered));
+    setFaceMeshRegistered(Boolean(s.faceMeshRegistered));
     setFaceDescriptorChanged(false);
     setFaceConsent(false);
     requestAnimationFrame(() => {
@@ -187,18 +194,21 @@ export const SiswaView: React.FC = () => {
     setIsEditing(false);
     setFormError('');
     setFaceDescriptor(null);
+    setFaceMesh3d(null);
     setFaceRegistered(false);
+    setFaceMeshRegistered(false);
     setFaceDescriptorChanged(false);
     setFaceConsent(false);
     setShowFaceCamera(false);
   };
 
-  const handleFaceCapture = useCallback(async (descriptor: number[]) => {
+  const handleFaceCapture = useCallback(async (descriptor: number[], mesh3d?: number[]) => {
     setShowFaceCamera(false);
 
     const student = quickEnrollmentTargetRef.current;
     if (!student) {
       setFaceDescriptor(descriptor);
+      setFaceMesh3d(mesh3d ?? null);
       setFaceDescriptorChanged(true);
       return;
     }
@@ -206,13 +216,14 @@ export const SiswaView: React.FC = () => {
     quickEnrollmentTargetRef.current = null;
     setQuickEnrollmentTarget(null);
     setQuickEnrollmentSaving(true);
-    showToast(`Wajah ${student.nama} tertangkap. Menyimpan data...`);
+    showToast(`3D Face Mesh ${student.nama} tertangkap. Menyimpan data...`);
     try {
       const response = await callAPI('editSiswa', {
         nomorQr: student.nomorQr,
         nama: student.nama,
         kelas: student.kelas || DEFAULT_KELAS,
-        faceDescriptor: descriptor
+        faceDescriptor: descriptor,
+        faceMesh3d: mesh3d ?? null
       });
       if (!response.success) {
         showToast(response.message || `Gagal menyimpan data wajah ${student.nama}.`, 'error');
@@ -470,19 +481,21 @@ export const SiswaView: React.FC = () => {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="flex items-center gap-2 text-sm font-bold text-slate-800">
-                  <ScanFace className="h-4 w-4 text-blue-600" /> Data wajah
+                  <ScanFace className="h-4 w-4 text-blue-600" /> Data Wajah 3D Face Mesh
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   {faceDescriptorChanged
                     ? faceDescriptor
-                      ? 'Vektor wajah siap disimpan.'
-                      : 'Data wajah akan dihapus saat disimpan.'
-                    : faceRegistered
-                      ? 'Vektor wajah sudah terdaftar.'
-                      : 'Opsional. Foto diproses di perangkat dan tidak disimpan.'}
+                      ? 'Vektor 3D Face Mesh (64D) & descriptor wajah (128D) siap disimpan.'
+                      : 'Data wajah 3D akan dihapus saat disimpan.'
+                    : faceMeshRegistered
+                      ? 'Topologi 3D Face Mesh (478 titik) & vektor wajah sudah terdaftar.'
+                      : faceRegistered
+                        ? 'Vektor wajah terdaftar (rekam ulang untuk menambahkan topologi 3D Mesh).'
+                        : 'Opsional. Pemetaan 3D diproses di perangkat dan foto tidak disimpan.'}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Jika direkam, descriptor 128 angka disimpan pada Sheet Siswa; foto tidak dikirim atau disimpan.
+                  Jika direkam, tanda tangan geometri 3D Face Mesh (64 angka) dan descriptor wajah (128 angka) disimpan pada Sheet Siswa; foto tidak dikirim atau disimpan.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -493,13 +506,14 @@ export const SiswaView: React.FC = () => {
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Camera className="h-4 w-4" />
-                  {faceRegistered || faceDescriptor ? 'Rekam ulang wajah' : 'Rekam wajah'}
+                  {faceRegistered || faceDescriptor ? 'Rekam ulang 3D Mesh' : 'Rekam 3D Mesh'}
                 </button>
                 {(faceRegistered || faceDescriptor) && (
                   <button
                     type="button"
                     onClick={() => {
                       setFaceDescriptor(null);
+                      setFaceMesh3d(null);
                       setFaceDescriptorChanged(true);
                     }}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-white"
@@ -601,10 +615,18 @@ export const SiswaView: React.FC = () => {
                     <td className="py-3 px-4 font-semibold text-slate-800">
                       {s.nama}
                       <span className={`mt-1 flex items-center gap-1 text-[10px] font-semibold ${
-                        s.faceRegistered ? 'text-emerald-700' : 'text-amber-700'
+                        s.faceMeshRegistered
+                          ? 'text-cyan-700'
+                          : s.faceRegistered
+                            ? 'text-emerald-700'
+                            : 'text-amber-700'
                       }`}>
                         <ScanFace className="h-3 w-3" />
-                        {s.faceRegistered ? 'Wajah sudah direkam' : 'Wajah belum direkam'}
+                        {s.faceMeshRegistered
+                          ? '3D Face Mesh sudah direkam'
+                          : s.faceRegistered
+                            ? 'Wajah sudah direkam (2D/3D siap)'
+                            : '3D Face Mesh belum direkam'}
                       </span>
                     </td>
                     <td className="py-3 px-4">
@@ -703,10 +725,10 @@ export const SiswaView: React.FC = () => {
           <section role="dialog" aria-modal="true" aria-labelledby="quick-face-consent-title" className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div>
               <h2 id="quick-face-consent-title" className="text-lg font-bold text-slate-900">
-                Rekam wajah {quickEnrollmentTarget.nama}
+                Rekam 3D Face Mesh {quickEnrollmentTarget.nama}
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Kamera memproses wajah di perangkat. Foto tidak disimpan; hanya descriptor wajah yang disimpan pada data siswa.
+                Kamera memetakan 478 titik topologi 3D wajah secara lokal di perangkat. Foto tidak disimpan; hanya vektor geometri 3D Face Mesh & descriptor wajah yang disimpan pada data siswa.
               </p>
             </div>
             <label className="flex items-start gap-2 text-sm leading-relaxed text-slate-700">

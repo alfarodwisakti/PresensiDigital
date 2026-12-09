@@ -19,6 +19,9 @@ const ONLINE_FACE_MATCH_THRESHOLD = 0.48;
 const ONLINE_FACE_MATCH_MIN_MARGIN = 0.06;
 const ONLINE_FACE_MATCH_MAX_RATIO = 0.86;
 const TYPICAL_RAW_FACE_DESCRIPTOR_NORM = 1.35;
+const FACE_MESH_3D_DESCRIPTOR_LENGTH = 64;
+const ONLINE_FACE_MESH3D_MAX_DISTANCE = 0.88;
+const ONLINE_FACE_HYBRID_MAX_APPEARANCE = 0.52;
 
 // --- KONFIGURASI WHATSAPP GATEWAY ---
 // CATATAN DEPLOY: Web App Apps Script menjalankan SALINAN kode pada saat
@@ -385,22 +388,26 @@ function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
     let nama = asText(row.nama || row["namasiswa"] || row["namalengkap"] || "");
     if (!nama) {
       sampleKeys.forEach(function (k) {
-        if (k === "nomorqr" || k === "noqr" || k === "nis" || k === "nisn" || k === "kode" || k === "id" || k === "kelas" || k === "barcode" || k === "facedescriptor") return;
+        if (k === "nomorqr" || k === "noqr" || k === "nis" || k === "nisn" || k === "kode" || k === "id" || k === "kelas" || k === "barcode" || k === "facedescriptor" || k === "facemesh3d") return;
         const cell = asText(row[k]);
         if (cell && isNaN(Number(cell)) && cell !== kelas && cell.length > nama.length) nama = cell;
       });
     }
 
+    const parsedDescriptor = parseFaceDescriptor(row.facedescriptor);
+    const parsedMesh3d = parseFaceMesh3dDescriptor(row.facemesh3d);
     const student = {
       nomorQr: nomorQr,
       barcode: barcode || nomorQr,
       nama: nama,
       kelas: kelas,
       noOrtu: noOrtu,
-      faceRegistered: Boolean(parseFaceDescriptor(row.facedescriptor))
+      faceRegistered: Boolean(parsedDescriptor),
+      faceMeshRegistered: Boolean(parsedMesh3d)
     };
     if (includeFaceDescriptors) {
-      student.faceDescriptor = parseFaceDescriptor(row.facedescriptor);
+      student.faceDescriptor = parsedDescriptor;
+      student.faceMesh3d = parsedMesh3d;
     }
     return student;
   }).filter(function (s) {
@@ -428,6 +435,46 @@ function parseFaceDescriptor(value) {
     if (typeof descriptor[i] !== "number" || !isFinite(descriptor[i])) return null;
   }
   return descriptor;
+}
+
+function parseFaceMesh3dDescriptor(value) {
+  if (value == null || asText(value) === "") return null;
+  var descriptor;
+  if (Array.isArray(value)) {
+    descriptor = value;
+  } else {
+    try {
+      descriptor = JSON.parse(asText(value));
+    } catch (error) {
+      return null;
+    }
+  }
+  if (!Array.isArray(descriptor) || descriptor.length !== FACE_MESH_3D_DESCRIPTOR_LENGTH) return null;
+  var sumSquares = 0;
+  for (var i = 0; i < descriptor.length; i++) {
+    if (typeof descriptor[i] !== "number" || !isFinite(descriptor[i])) return null;
+    sumSquares += descriptor[i] * descriptor[i];
+  }
+  var norm = Math.sqrt(sumSquares);
+  if (!isFinite(norm) || norm <= 1e-6) return null;
+  return descriptor.map(function (v) { return v / norm; });
+}
+
+function getFaceMesh3dDistance(left, right) {
+  if (
+    !Array.isArray(left) ||
+    !Array.isArray(right) ||
+    left.length !== FACE_MESH_3D_DESCRIPTOR_LENGTH ||
+    right.length !== FACE_MESH_3D_DESCRIPTOR_LENGTH
+  ) {
+    return Infinity;
+  }
+  var sumSquares = 0;
+  for (var i = 0; i < FACE_MESH_3D_DESCRIPTOR_LENGTH; i++) {
+    var diff = left[i] - right[i];
+    sumSquares += diff * diff;
+  }
+  return Math.sqrt(sumSquares);
 }
 
 function getDescriptorL2Norm(descriptor) {
@@ -480,11 +527,12 @@ function getFaceDescriptorDistance(left, right) {
   return Math.sqrt(squaredDistance);
 }
 
-function verifyFaceAttendanceCandidate(kelas, faceDescriptor) {
+function verifyFaceAttendanceCandidate(kelas, faceDescriptor, faceMesh3d) {
   const submittedDescriptor = parseFaceDescriptor(faceDescriptor);
   if (!submittedDescriptor) {
     return { success: false, message: "Vektor wajah dari kamera tidak valid. Muat ulang halaman dan coba lagi." };
   }
+  const submittedMesh3d = parseFaceMesh3dDescriptor(faceMesh3d);
 
   const sessionStudents = getDaftarSiswa(kelas, true);
   const enrolledStudents = sessionStudents.filter((student) => student.faceDescriptor);
@@ -494,48 +542,70 @@ function verifyFaceAttendanceCandidate(kelas, faceDescriptor) {
 
   const threshold = getFaceMatchThreshold();
   const rankedCandidates = enrolledStudents
-    .map((student) => ({
-      siswa: student,
-      distance: getFaceDescriptorDistance(submittedDescriptor, student.faceDescriptor)
-    }))
+    .map((student) => {
+      const appearanceDistance = getFaceDescriptorDistance(submittedDescriptor, student.faceDescriptor);
+      let combinedDistance = appearanceDistance;
+      let mesh3dDistance = null;
+
+      if (submittedMesh3d && student.faceMesh3d) {
+        mesh3dDistance = getFaceMesh3dDistance(submittedMesh3d, student.faceMesh3d);
+        if (
+          mesh3dDistance > ONLINE_FACE_MESH3D_MAX_DISTANCE ||
+          appearanceDistance > ONLINE_FACE_HYBRID_MAX_APPEARANCE
+        ) {
+          combinedDistance = Infinity;
+        } else {
+          combinedDistance = 0.78 * appearanceDistance + 0.22 * (mesh3dDistance * 0.52);
+        }
+      }
+
+      return {
+        siswa: student,
+        distance: combinedDistance,
+        appearanceDistance: appearanceDistance,
+        mesh3dDistance: mesh3dDistance
+      };
+    })
     .sort((left, right) => left.distance - right.distance);
 
   const bestMatch = rankedCandidates[0];
   if (!bestMatch || bestMatch.distance > threshold) {
     return {
       success: false,
-      message: "Wajah tidak cocok dengan data siswa pada kelas ini. Hadapkan wajah lurus ke kamera dengan pencahayaan cukup, lalu coba lagi."
+      message: "Wajah tidak cocok dengan data 3D Face Mesh siswa pada kelas ini. Hadapkan wajah lurus ke kamera dengan pencahayaan cukup, lalu coba lagi."
     };
   }
 
   const secondMatch = rankedCandidates[1];
-  const distanceRatio = secondMatch && secondMatch.distance > 0
+  const distanceRatio = secondMatch && isFinite(secondMatch.distance) && secondMatch.distance > 0
     ? bestMatch.distance / secondMatch.distance
     : 0;
   if (
     secondMatch &&
+    isFinite(secondMatch.distance) &&
     (secondMatch.distance - bestMatch.distance < ONLINE_FACE_MATCH_MIN_MARGIN ||
       distanceRatio > ONLINE_FACE_MATCH_MAX_RATIO)
   ) {
     return {
       success: false,
-      message: "Kemiripan wajah terlalu dekat dengan lebih dari satu data siswa. Dekatkan wajah lurus ke kamera dengan cahaya terang atau minta guru merekam ulang data wajah."
+      message: "Kemiripan wajah terlalu dekat dengan lebih dari satu data siswa. Dekatkan wajah lurus ke kamera dengan cahaya terang atau minta guru merekam ulang 3D Face Mesh."
     };
   }
 
   return {
     success: true,
     siswa: bestMatch.siswa,
-    distance: Number(bestMatch.distance.toFixed(4))
+    distance: Number(bestMatch.distance.toFixed(4)),
+    mesh3dMatched: bestMatch.mesh3dDistance !== null
   };
 }
 
-function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor) {
+function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor, faceMesh3d) {
   const onlineSession = getOnlineAttendanceSession(sessionToken);
   if (!onlineSession) {
     return { success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." };
   }
-  return verifyFaceAttendanceCandidate(onlineSession.kelas, faceDescriptor);
+  return verifyFaceAttendanceCandidate(onlineSession.kelas, faceDescriptor, faceMesh3d);
 }
 
 function ensureFaceDescriptorColumn(sheet, headerIndex, headers) {
@@ -551,6 +621,22 @@ function ensureFaceDescriptorColumn(sheet, headerIndex, headers) {
   }
   sheet.getRange(headerIndex + 1, columnIndex + 1).setValue("Face Descriptor");
   headers[columnIndex] = "facedescriptor";
+  return columnIndex;
+}
+
+function ensureFaceMesh3dColumn(sheet, headerIndex, headers) {
+  var columnIndex = headers.indexOf("facemesh3d");
+  if (columnIndex >= 0) return columnIndex;
+
+  var lastHeaderIndex = headers.length - 1;
+  while (lastHeaderIndex >= 0 && !headers[lastHeaderIndex]) lastHeaderIndex--;
+  columnIndex = lastHeaderIndex + 1;
+
+  if (columnIndex >= sheet.getMaxColumns()) {
+    sheet.insertColumnAfter(sheet.getMaxColumns());
+  }
+  sheet.getRange(headerIndex + 1, columnIndex + 1).setValue("Face Mesh 3D");
+  headers[columnIndex] = "facemesh3d";
   return columnIndex;
 }
 
@@ -1106,21 +1192,30 @@ function doPost(e) {
         if (body.faceDescriptor != null && !faceDescriptor) {
           return outputJson({ success: false, message: "Data vektor wajah tidak valid." });
         }
+        const faceMesh3d = body.faceMesh3d == null ? null : parseFaceMesh3dDescriptor(body.faceMesh3d);
+        if (body.faceMesh3d != null && !faceMesh3d) {
+          return outputJson({ success: false, message: "Data geometri 3D Face Mesh tidak valid." });
+        }
         const sheetValues = sheetSiswa.getDataRange().getDisplayValues();
         const headerIndex = findHeaderRowIndex(sheetValues, QR_HEADER_CANDIDATES.concat(NAMA_HEADER_CANDIDATES));
         if (headerIndex < 0) return outputJson({ success: false, message: "Header kolom siswa tidak ditemukan." });
         const headerRow = sheetValues[headerIndex].map(h => asText(h).toLowerCase().replace(/[^a-z0-9]/g, ""));
         const faceDescriptorCol = ensureFaceDescriptorColumn(sheetSiswa, headerIndex, headerRow);
+        const faceMesh3dCol = faceMesh3d ? ensureFaceMesh3dColumn(sheetSiswa, headerIndex, headerRow) : headerRow.indexOf("facemesh3d");
         const rowArr = headerRow.map(h => {
           if (h === "nomorqr" || h === "noqr" || h === "nisn" || h === "nis") return nomorQr;
           if (h === "barcode") return asText(body.barcode) || nomorQr;
           if (h === "nama") return nama;
           if (h === "kelas") return kelas;
           if (h === "facedescriptor") return faceDescriptor ? JSON.stringify(faceDescriptor) : "";
+          if (h === "facemesh3d") return faceMesh3d ? JSON.stringify(faceMesh3d) : "";
           if (getOrtuHeaderCandidates().indexOf(h.replace(/[^a-z0-9]/g, "")) >= 0) return noOrtu;
           return "";
         });
         rowArr[faceDescriptorCol] = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
+        if (faceMesh3dCol >= 0) {
+          rowArr[faceMesh3dCol] = faceMesh3d ? JSON.stringify(faceMesh3d) : "";
+        }
         sheetSiswa.appendRow(rowArr);
         if (faceDescriptor) {
           const savedDescriptor = parseFaceDescriptor(sheetSiswa.getRange(sheetSiswa.getLastRow(), headerRow.indexOf("facedescriptor") + 1).getValue());
@@ -1149,6 +1244,11 @@ function doPost(e) {
         if (hasFaceDescriptor && body.faceDescriptor != null && !faceDescriptor) {
           return outputJson({ success: false, message: "Data vektor wajah tidak valid." });
         }
+        const hasFaceMesh3d = Object.prototype.hasOwnProperty.call(body, "faceMesh3d");
+        const faceMesh3d = body.faceMesh3d == null ? null : parseFaceMesh3dDescriptor(body.faceMesh3d);
+        if (hasFaceMesh3d && body.faceMesh3d != null && !faceMesh3d) {
+          return outputJson({ success: false, message: "Data geometri 3D Face Mesh tidak valid." });
+        }
 
         if (body.noOrtu != null && asText(body.noOrtu) !== "") {
           const cekFormat = normalizeWhatsAppNumber(asText(body.noOrtu));
@@ -1167,17 +1267,34 @@ function doPost(e) {
             if (hasFaceDescriptor) {
               faceDescriptorIdx = ensureFaceDescriptorColumn(sheetSiswa, headerIndex, headers);
             }
+            let faceMesh3dIdx = headers.indexOf("facemesh3d");
+            if (hasFaceMesh3d && faceMesh3d) {
+              faceMesh3dIdx = ensureFaceMesh3dColumn(sheetSiswa, headerIndex, headers);
+            }
             if (namaIdx >= 0 && body.nama != null) sheetSiswa.getRange(i + 1, namaIdx + 1).setValue(values[i][namaIdx]);
             if (kelasIdx >= 0 && body.kelas != null) sheetSiswa.getRange(i + 1, kelasIdx + 1).setValue(values[i][kelasIdx]);
             if (ortuIdx >= 0 && body.noOrtu != null) sheetSiswa.getRange(i + 1, ortuIdx + 1).setValue(values[i][ortuIdx]);
             if (hasFaceDescriptor) {
               const serializedDescriptor = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
               sheetSiswa.getRange(i + 1, faceDescriptorIdx + 1).setValue(serializedDescriptor);
+              if (!faceDescriptor && faceMesh3dIdx >= 0) {
+                sheetSiswa.getRange(i + 1, faceMesh3dIdx + 1).setValue("");
+              }
+              if (hasFaceMesh3d && faceMesh3dIdx >= 0) {
+                sheetSiswa.getRange(i + 1, faceMesh3dIdx + 1).setValue(
+                  faceMesh3d ? JSON.stringify(faceMesh3d) : ""
+                );
+              }
               SpreadsheetApp.flush();
               const savedDescriptor = parseFaceDescriptor(sheetSiswa.getRange(i + 1, faceDescriptorIdx + 1).getValue());
               if (faceDescriptor && !savedDescriptor) {
                 return outputJson({ success: false, message: "Descriptor wajah belum berhasil disimpan ke Sheet Siswa." });
               }
+            } else if (hasFaceMesh3d && faceMesh3dIdx >= 0) {
+              sheetSiswa.getRange(i + 1, faceMesh3dIdx + 1).setValue(
+                faceMesh3d ? JSON.stringify(faceMesh3d) : ""
+              );
+              SpreadsheetApp.flush();
             }
             notifyRealtimeClassDataChanged();
             return outputJson({ success: true, message: "Data siswa berhasil diperbarui." });
@@ -1525,7 +1642,8 @@ function doPost(e) {
       case "simpanPresensiWajahHarian": {
         const verification = verifyFaceAttendanceCandidate(
           asText(body.kelas || DEFAULT_KELAS),
-          body.faceDescriptor
+          body.faceDescriptor,
+          body.faceMesh3d
         );
         if (!verification.success) return outputJson(verification);
 
@@ -1604,7 +1722,8 @@ function doPost(e) {
       case "verifikasiPresensiDaring": {
         const verification = verifyOnlineAttendanceCandidate(
           body.sessionToken,
-          body.faceDescriptor
+          body.faceDescriptor,
+          body.faceMesh3d
         );
         if (!verification.success) return outputJson(verification);
 
@@ -1619,7 +1738,8 @@ function doPost(e) {
         const sessionToken = asText(body.sessionToken);
         const verification = verifyOnlineAttendanceCandidate(
           sessionToken,
-          body.faceDescriptor
+          body.faceDescriptor,
+          body.faceMesh3d
         );
         if (!verification.success) return outputJson(verification);
         const siswa = verification.siswa;

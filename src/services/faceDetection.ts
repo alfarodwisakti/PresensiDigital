@@ -1,4 +1,8 @@
-import type { FaceLandmarker } from '@mediapipe/tasks-vision';
+import type { FaceLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
+import {
+  analyzeFaceMesh3d,
+  type FaceMesh3dAnalysis
+} from './faceMesh3d';
 import { detectFallbackFaceKeypoints } from './faceRecognition';
 import { detectFaceBoxes, type YoloFaceBox } from './yoloFaceDetection';
 
@@ -14,19 +18,23 @@ export interface FaceAlignmentKeypoints {
   noseTip?: Point2D;
 }
 
+export interface FaceMeshPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface DetectedFaceBox {
   x: number;
   y: number;
   width: number;
   height: number;
   landmarks?: FaceMeshPoint[];
+  /** 478 landmark 3D ternormalisasi [0..1] dari MediaPipe FaceLandmarker */
+  normalizedLandmarks?: NormalizedLandmark[];
+  /** Analisis geometri 3D kepala (Yaw/Pitch/Roll, kedalaman 3D, blendshapes, matriks 4x4) */
+  mesh3d?: FaceMesh3dAnalysis;
   keypoints?: FaceAlignmentKeypoints;
-}
-
-interface FaceMeshPoint {
-  x: number;
-  y: number;
-  z: number;
 }
 
 export interface FaceFrameCheckResult {
@@ -113,7 +121,13 @@ function getLandmarkBoxes(
   if (width <= 0 || height <= 0) return [];
 
   const result = landmarker.detectForVideo(video, nextTimestamp(landmarker));
-  const boxes = result.faceLandmarks.map((points) => {
+  const boxes = result.faceLandmarks.map((points, faceIdx) => {
+    const normalizedLandmarks = points.map((point) => ({
+      x: point.x,
+      y: point.y,
+      z: point.z,
+      visibility: point.visibility ?? 1
+    }));
     const landmarks = points.map((point) => ({
       x: point.x * width,
       y: point.y * height,
@@ -126,12 +140,21 @@ function getLandmarkBoxes(
     const right = Math.min(width, Math.max(...xs));
     const bottom = Math.min(height, Math.max(...ys));
     const keypoints = extractMediaPipeKeypoints(landmarks);
+    const mesh3d = analyzeFaceMesh3d(
+      normalizedLandmarks,
+      width,
+      height,
+      result.faceBlendshapes?.[faceIdx],
+      result.facialTransformationMatrixes?.[faceIdx]
+    );
     return {
       x: left,
       y: top,
       width: right - left,
       height: bottom - top,
       landmarks,
+      normalizedLandmarks,
+      mesh3d,
       keypoints
     };
   }).filter((box) => box.width > 0 && box.height > 0);
@@ -187,13 +210,13 @@ function getVisibleViewport(video: HTMLVideoElement) {
 }
 
 /**
- * Memastikan wajah terlihat di dalam lingkaran kamera dengan landmark frontal yang jelas,
- * tanpa memaksa pengguna menyesuaikan bingkai siluet kepala yang sempit.
- * Posisi, skala, dan kemiringan wajah dinormalisasi otomatis oleh createFaceRecognitionCrop.
+ * Memvalidasi posisi wajah, orientasi 3D kepala (Yaw, Pitch, Roll), relief kedalaman 3D permukaan wajah,
+ * serta keterbukaan mata/rahang berbasis 478 titik 3D Face Mesh.
  */
 export function evaluateFaceFrame(
   video: HTMLVideoElement,
-  face: DetectedFaceBox
+  face: DetectedFaceBox,
+  options: { maxYawDeg?: number; maxPitchDeg?: number; maxRollDeg?: number } = {}
 ): FaceFrameCheckResult {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
@@ -208,14 +231,16 @@ export function evaluateFaceFrame(
   const faceCenterX = face.x + face.width / 2;
   const faceCenterY = face.y + face.height / 2;
 
+  const maxRadialSpan = Math.max(viewport.width, viewport.height) * 0.34;
+  const allowedCenterDist = Math.max(circleRadius * 0.66, maxRadialSpan);
   const distFromCenter = Math.hypot(faceCenterX - circleCenterX, faceCenterY - circleCenterY);
-  if (circleRadius > 0 && distFromCenter > circleRadius * 0.62) {
-    return { fits: false, status: 'Arahkan wajah ke dalam lingkaran kamera.' };
+  if (circleRadius > 0 && distFromCenter > allowedCenterDist) {
+    return { fits: false, status: 'Arahkan wajah ke tengah area pindai 3D.' };
   }
 
   const keypoints = face.keypoints;
   if (!keypoints) {
-    return { fits: false, status: 'Pastikan wajah terlihat jelas di dalam lingkaran.' };
+    return { fits: false, status: 'Pastikan seluruh wajah terlihat jelas agar jaring 3D terbentuk.' };
   }
 
   // Pastikan mata & mulut tidak terpotong tepi sensor kamera
@@ -226,9 +251,60 @@ export function evaluateFaceFrame(
     (pt) => pt.x >= edgePadX && pt.x <= vw - edgePadX && pt.y >= edgePadY && pt.y <= vh - edgePadY
   );
   if (!insideSensor) {
-    return { fits: false, status: 'Arahkan seluruh wajah agar masuk di dalam lingkaran.' };
+    return { fits: false, status: 'Arahkan seluruh wajah agar masuk utuh ke area kamera.' };
   }
 
+  // Jalur utama: evaluasi presisi berbasis Geometri 3D Face Mesh (478 titik)
+  if (face.mesh3d) {
+    const { pose, interOcular3dPx, is3dSurfaceValid, blendshapes } = face.mesh3d;
+    const maxYaw = options.maxYawDeg ?? 20;
+    const maxPitch = options.maxPitchDeg ?? 20;
+    const maxRoll = options.maxRollDeg ?? 24;
+
+    if (interOcular3dPx < 20) {
+      return { fits: false, status: 'Dekatkan wajah sedikit agar jaring 3D terbaca tajam.' };
+    }
+
+    if (!is3dSurfaceValid) {
+      return {
+        fits: false,
+        status: 'Kedalaman 3D wajah belum terbaca valid. Hadapkan wajah asli dengan cahaya merata.'
+      };
+    }
+
+    if (Math.abs(pose.rollDeg) > maxRoll) {
+      return { fits: false, status: 'Tegakkan kepala agar tidak terlalu miring.' };
+    }
+
+    if (Math.abs(pose.yawDeg) > maxYaw) {
+      return {
+        fits: false,
+        status: 'Hadapkan wajah lurus ke kamera (jangan terlalu menoleh ke samping).'
+      };
+    }
+
+    if (Math.abs(pose.pitchDeg) > maxPitch) {
+      return {
+        fits: false,
+        status: pose.pitchDeg > 0
+          ? 'Turunkan dagu sedikit agar wajah lurus ke kamera.'
+          : 'Angkat wajah sedikit agar menghadap lurus ke kamera.'
+      };
+    }
+
+    if (blendshapes) {
+      if (blendshapes.eyeBlinkLeft > 0.68 && blendshapes.eyeBlinkRight > 0.68) {
+        return { fits: false, status: 'Pertahankan mata terbuka sebentar saat pemindaian 3D.' };
+      }
+      if (blendshapes.jawOpen > 0.68) {
+        return { fits: false, status: 'Rilekskan mulut/rahang agar geometri 3D wajah akurat.' };
+      }
+    }
+
+    return { fits: true, status: 'Jaring 3D wajah terkunci. Tahan posisi sebentar...' };
+  }
+
+  // Fallback 2D apabila jaring 3D tidak tersedia (mis. saat jalur cadangan YOLO aktif)
   const dx = keypoints.rightEye.x - keypoints.leftEye.x;
   const dy = keypoints.rightEye.y - keypoints.leftEye.y;
   const eyeDist = Math.hypot(dx, dy);
@@ -252,54 +328,12 @@ export function evaluateFaceFrame(
     return { fits: false, status: 'Hadapkan wajah lurus ke kamera.' };
   }
 
-  if (keypoints.noseTip) {
-    const yawProjection = (
-      (keypoints.noseTip.x - eyeMidX) * dx +
-      (keypoints.noseTip.y - eyeMidY) * dy
-    ) / (eyeDist * eyeDist);
-    if (Math.abs(yawProjection) > 0.25) {
-      return { fits: false, status: 'Hadapkan wajah lurus ke kamera (jangan menoleh).' };
-    }
-
-    const landmarks = face.landmarks;
-    if (landmarks && landmarks.length > 454) {
-      const leftCheek = landmarks[234];
-      const rightCheek = landmarks[454];
-      const leftSpan = (
-        (keypoints.noseTip.x - leftCheek.x) * dx +
-        (keypoints.noseTip.y - leftCheek.y) * dy
-      ) / eyeDist;
-      const rightSpan = (
-        (rightCheek.x - keypoints.noseTip.x) * dx +
-        (rightCheek.y - keypoints.noseTip.y) * dy
-      ) / eyeDist;
-      if (
-        leftSpan <= 0 ||
-        rightSpan <= 0 ||
-        Math.max(leftSpan, rightSpan) / Math.max(1, Math.min(leftSpan, rightSpan)) > 2.6
-      ) {
-        return { fits: false, status: 'Hadapkan wajah lurus ke kamera (jangan menoleh).' };
-      }
-    }
-
-    const eyeToNoseProj = (
-      (keypoints.noseTip.x - eyeMidX) * (-dy) +
-      (keypoints.noseTip.y - eyeMidY) * dx
-    ) / eyeDist;
-    const nosePitchRatio = eyeToNoseProj / eyeToMouthProj;
-    if (nosePitchRatio < 0.28 || nosePitchRatio > 0.80) {
-      return { fits: false, status: 'Hadapkan wajah lurus ke kamera.' };
-    }
-  }
-
   return { fits: true, status: 'Wajah terdeteksi. Tahan posisi sebentar...' };
 }
 
 /**
- * Menyelaraskan wajah langsung ke chip 150x150 sesuai geometri alignDlib milik face-api.js
- * (relX=0.5, relY=0.43, relScale=0.45 berbasis segitiga 2D mata kiri, mata kanan, mulut + koreksi roll).
- * Ini mencegah dagu terpotong, menjaga proporsi asli jarak mata terhadap panjang wajah,
- * dan menghindari double-resampling sebelum masuk ke FaceRecognitionNet.
+ * Menyelaraskan wajah ke chip kanonik 150x150 dengan kompensasi rotasi 2D roll + koreksi perspektif
+ * pitch/yaw ringan berbasis 3D Face Mesh sehingga selaras dengan ruang metrik dlib ResNet-34.
  */
 export function createFaceRecognitionCrop(
   video: HTMLVideoElement,
@@ -328,13 +362,25 @@ export function createFaceRecognitionCrop(
 
     if (eyeDist2d > 8 && eyeToMouthDist > 10) {
       const angle = Math.atan2(deltaY, deltaX);
-      const scale = (DLIB_CHIP_SIZE * DLIB_REL_SCALE) / eyeToMouthDist;
+      // Kompensasi foreshortening perspektif 3D lembut (dibatasi maks 10% agar tidak mendistorsi tekstur)
+      const yawRad = ((face.mesh3d?.pose.yawDeg ?? 0) * Math.PI) / 180;
+      const pitchRad = ((face.mesh3d?.pose.pitchDeg ?? 0) * Math.PI) / 180;
+      const unforeshortenX = Math.min(1.10, 1 / Math.max(0.88, Math.cos(yawRad)));
+      const unforeshortenY = Math.min(1.10, 1 / Math.max(0.88, Math.cos(pitchRad)));
+
+      // Gunakan jarak mata-ke-mulut terkompensasi pitch agar skala chip konsisten saat kamera agak tinggi/rendah
+      const trueEyeToMouth = eyeToMouthDist * unforeshortenY;
+      const baseScale = (DLIB_CHIP_SIZE * DLIB_REL_SCALE) / trueEyeToMouth;
+      const sx = baseScale * unforeshortenX;
+      const sy = baseScale * unforeshortenY;
+
       const cosine = Math.cos(angle);
       const sine = Math.sin(angle);
-      const a = scale * cosine;
-      const b = -scale * sine;
-      const c = scale * sine;
-      const d = scale * cosine;
+      // Matriks komposisi: T(target) * Scale(sx, sy) * Rotate(-angle) * T(-ref)
+      const a = sx * cosine;
+      const b = -sy * sine;
+      const c = sx * sine;
+      const d = sy * cosine;
       const refX = (leftEye.x + rightEye.x + mouth.x) / 3;
       const refY = (leftEye.y + rightEye.y + mouth.y) / 3;
       const e = DLIB_CHIP_SIZE * DLIB_REL_X - a * refX - c * refY;
@@ -431,15 +477,14 @@ export async function detectFacesWithFallback(
     return [];
   }
 
-  // 1. Jalur utama: jalankan MediaPipe VIDEO mode hanya pada stream video asli yang konsisten
-  // agar state temporal tracker MediaPipe tidak rusak oleh pergantian resolusi/filter kanvas.
+  // 1. Jalur utama: MediaPipe 3D FaceLandmarker (478 landmark 3D + pose 3D + blendshapes) pada stream video asli
   try {
     const mediaPipeFaces = getLandmarkBoxes(landmarker, video);
     if (mediaPipeFaces.length > 0) {
       return mediaPipeFaces;
     }
   } catch (error) {
-    console.warn('Deteksi wajah MediaPipe gagal pada frame video ini.', error);
+    console.warn('Deteksi 3D Face Mesh MediaPipe gagal pada frame video ini.', error);
   }
 
   // 2. Fallback YOLO secara lazy hanya jika MediaPipe tidak menemukan wajah.

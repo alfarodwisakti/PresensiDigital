@@ -1,10 +1,27 @@
 import type * as FaceApi from 'face-api.js';
+import type { DetectedFaceBox } from './faceDetection';
+import {
+  averageFaceMesh3dDescriptors,
+  computeFaceMesh3dDescriptor,
+  FACE_MESH_3D_DESCRIPTOR_LENGTH,
+  faceMesh3dDistance
+} from './faceMesh3d';
 
 export interface FallbackFaceKeypoints {
   leftEye: { x: number; y: number };
   rightEye: { x: number; y: number };
   mouth: { x: number; y: number };
   noseTip: { x: number; y: number };
+}
+
+/**
+ * Paket sampel biometrik wajah hibrida:
+ * - `descriptor`: 128 angka embedding tekstur mendalam (ResNet-34 pada chip wajah terfrontalisasi 3D)
+ * - `mesh3d`: 64 angka tanda tangan geometri kraniofasial 3D Face Mesh kanonik (478 titik)
+ */
+export interface Face3dBiometricSample {
+  descriptor: number[];
+  mesh3d?: number[];
 }
 
 let faceApiPromise: Promise<typeof FaceApi> | null = null;
@@ -129,6 +146,32 @@ export async function computeFaceDescriptor(canvas: HTMLCanvasElement): Promise<
   return Array.from(descriptor);
 }
 
+/**
+ * Mengekstrak sampel biometrik hibrida 3D (embedding 128D terfrontalisasi + geometri 3D Face Mesh 64D).
+ */
+export async function computeFace3dBiometricSample(
+  crop: HTMLCanvasElement,
+  face: DetectedFaceBox,
+  videoWidth: number,
+  videoHeight: number
+): Promise<Face3dBiometricSample> {
+  const descriptor = await computeFaceDescriptor(crop);
+  let mesh3d: number[] | undefined;
+  if (face.normalizedLandmarks && face.normalizedLandmarks.length >= 468) {
+    try {
+      mesh3d = computeFaceMesh3dDescriptor(
+        face.normalizedLandmarks,
+        videoWidth,
+        videoHeight,
+        face.mesh3d?.blendshapes
+      );
+    } catch (meshError) {
+      console.warn('Ekstraksi vektor geometri 3D Face Mesh dilewati pada frame ini:', meshError);
+    }
+  }
+  return { descriptor, mesh3d };
+}
+
 export function faceDescriptorDistance(left: number[], right: number[]): number {
   if (left.length !== 128 || right.length !== 128) return Infinity;
   let sumSquares = 0;
@@ -137,6 +180,32 @@ export function faceDescriptorDistance(left: number[], right: number[]): number 
     sumSquares += diff * diff;
   }
   return Math.sqrt(sumSquares);
+}
+
+/**
+ * Menghitung jarak biometrik hibrida yang menggabungkan embedding penampilan (128D)
+ * dengan geometri kraniofasial 3D Face Mesh (64D) pada skala metrik yang terkalibrasi.
+ */
+export function hybridFace3dDistance(
+  left: Face3dBiometricSample,
+  right: Face3dBiometricSample
+): number {
+  const appearanceDist = faceDescriptorDistance(left.descriptor, right.descriptor);
+  if (!Number.isFinite(appearanceDist)) return Infinity;
+
+  if (
+    left.mesh3d &&
+    right.mesh3d &&
+    left.mesh3d.length === FACE_MESH_3D_DESCRIPTOR_LENGTH &&
+    right.mesh3d.length === FACE_MESH_3D_DESCRIPTOR_LENGTH
+  ) {
+    const meshDist = faceMesh3dDistance(left.mesh3d, right.mesh3d);
+    if (Number.isFinite(meshDist)) {
+      if (meshDist > 0.88) return Infinity;
+      return 0.78 * appearanceDist + 0.22 * (meshDist * 0.52);
+    }
+  }
+  return appearanceDist;
 }
 
 /**
@@ -166,6 +235,52 @@ export function appendConsistentFaceSample(
   );
 
   if (distanceToLast > maxSampleDistance || maxDistanceToCluster > maxSampleDistance * 1.15) {
+    return { samples: [nextSample], stable: false };
+  }
+
+  return { samples: [...existingSamples, nextSample], stable: true };
+}
+
+/**
+ * Menambahkan sampel biometrik 3D hibrida (128D + 64D 3D Mesh) dengan pemeriksaan konsistensi ganda:
+ * baik tekstur wajah maupun topologi 3D Face Mesh harus konsisten antar-frame.
+ */
+export function appendConsistentFace3dSample(
+  existingSamples: Face3dBiometricSample[],
+  nextSample: Face3dBiometricSample,
+  maxAppearanceDistance: number = 0.30,
+  maxMesh3dDistance: number = 0.48
+): { samples: Face3dBiometricSample[]; stable: boolean } {
+  if (
+    nextSample.descriptor.length !== 128 ||
+    nextSample.descriptor.some((value) => !Number.isFinite(value))
+  ) {
+    return { samples: existingSamples, stable: false };
+  }
+
+  if (existingSamples.length === 0) {
+    return { samples: [nextSample], stable: true };
+  }
+
+  const last = existingSamples[existingSamples.length - 1];
+  const distToLast = faceDescriptorDistance(last.descriptor, nextSample.descriptor);
+  const maxDistToCluster = Math.max(
+    ...existingSamples.map((s) => faceDescriptorDistance(s.descriptor, nextSample.descriptor))
+  );
+
+  let meshConsistent = true;
+  if (nextSample.mesh3d && last.mesh3d) {
+    const meshDist = faceMesh3dDistance(last.mesh3d, nextSample.mesh3d);
+    if (meshDist > maxMesh3dDistance) {
+      meshConsistent = false;
+    }
+  }
+
+  if (
+    !meshConsistent ||
+    distToLast > maxAppearanceDistance ||
+    maxDistToCluster > maxAppearanceDistance * 1.15
+  ) {
     return { samples: [nextSample], stable: false };
   }
 
@@ -209,4 +324,24 @@ export function averageFaceDescriptors(samples: number[][]): number[] {
     throw new Error('Rata-rata descriptor wajah tidak valid.');
   }
   return average;
+}
+
+/**
+ * Merata-ratakan kumpulan sampel biometrik 3D menjadi satu template gabungan (128D + 64D 3D Face Mesh).
+ */
+export function averageFace3dBiometricSamples(
+  samples: Face3dBiometricSample[]
+): Face3dBiometricSample {
+  const averagedDescriptor = averageFaceDescriptors(samples.map((s) => s.descriptor));
+  const meshSamples = samples
+    .map((s) => s.mesh3d)
+    .filter((m): m is number[] => Array.isArray(m) && m.length === FACE_MESH_3D_DESCRIPTOR_LENGTH);
+
+  const averagedMesh3d =
+    meshSamples.length > 0 ? averageFaceMesh3dDescriptors(meshSamples) : undefined;
+
+  return {
+    descriptor: averagedDescriptor,
+    mesh3d: averagedMesh3d
+  };
 }
