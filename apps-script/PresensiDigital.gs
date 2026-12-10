@@ -857,6 +857,199 @@ function getPresensiMapelRows() {
     .filter((row) => row.nomorQr !== "" && row.mapel !== "");
 }
 
+function isFirstLessonForClass(kelas, mapel, guru, attendanceDate) {
+  const date = new Date(asText(attendanceDate) + "T12:00:00+07:00");
+  if (isNaN(date.getTime())) return false;
+  const day = Number(Utilities.formatDate(date, ATTENDANCE_TIME_ZONE, "u"));
+  const classKey = normalizeClassKey(kelas);
+  const schedules = getTeachingScheduleRows().filter((schedule) =>
+    normalizeClassKey(schedule.kelas) === classKey &&
+    normalizeScheduleDay(schedule.hari) === day
+  );
+  if (schedules.length === 0) return false;
+
+  const firstStart = Math.min.apply(null, schedules.map((schedule) =>
+    parseScheduleMinutes(schedule.jamMulai)
+  ));
+  return schedules.some((schedule) =>
+    parseScheduleMinutes(schedule.jamMulai) === firstStart &&
+    schedule.mapel.toLowerCase() === asText(mapel).toLowerCase() &&
+    schedule.guru.toLowerCase() === asText(guru).toLowerCase()
+  );
+}
+
+function syncFirstLessonAttendanceToDaily(kelas, mapel, guru, attendanceTime, records, metode) {
+  if (!isFirstLessonForClass(kelas, mapel, guru, attendanceTime.tanggal)) return 0;
+
+  const sheet = getSpreadsheet().getSheetByName(SHEET_PRESENSI);
+  if (!sheet || sheet.getLastRow() < 1) {
+    throw new Error("Sheet '" + SHEET_PRESENSI + "' tidak tersedia untuk sinkronisasi presensi harian.");
+  }
+  const values = sheet.getDataRange().getDisplayValues();
+  const headerIndex = findHeaderRowIndex(values, ["nomorqr", "nama", "tanggal"]);
+  if (headerIndex < 0) throw new Error("Header sheet Presensi tidak ditemukan.");
+
+  const headers = values[headerIndex].map((header) =>
+    asText(header).toLowerCase().replace(/[^a-z0-9]/g, "")
+  );
+  const columns = {
+    id: headers.indexOf("id"),
+    tanggal: headers.indexOf("tanggal"),
+    jam: headers.indexOf("jam"),
+    nomorQr: pickColumnIndex(headers, QR_HEADER_CANDIDATES),
+    nama: pickColumnIndex(headers, NAMA_HEADER_CANDIDATES),
+    kelas: pickColumnIndex(headers, KELAS_HEADER_CANDIDATES),
+    status: headers.indexOf("status"),
+    metode: headers.indexOf("metode"),
+    keterangan: headers.indexOf("keterangan")
+  };
+  const requiredColumns = ["tanggal", "jam", "nomorQr", "nama", "kelas", "status", "metode", "keterangan"];
+  if (requiredColumns.some((key) => columns[key] < 0)) {
+    throw new Error("Header sheet Presensi tidak memiliki kolom wajib untuk sinkronisasi.");
+  }
+
+  const width = values[headerIndex].length;
+  const rowsToAppend = [];
+  let syncedCount = 0;
+  records.forEach((record) => {
+    const qr = asText(record.nomorQr).toLowerCase();
+    let existingIndex = -1;
+    for (let rowIndex = headerIndex + 1; rowIndex < values.length; rowIndex++) {
+      if (
+        asText(values[rowIndex][columns.nomorQr]).toLowerCase() === qr &&
+        normalizeDate(values[rowIndex][columns.tanggal]) === attendanceTime.tanggal
+      ) {
+        existingIndex = rowIndex;
+        break;
+      }
+    }
+
+    const status = resolveAttendanceStatus(asText(record.status), attendanceTime.jam);
+    const keterangan = "Sinkronisasi presensi mapel pertama (" + mapel + ").";
+    if (existingIndex >= 0) {
+      const existing = values[existingIndex];
+      if (
+        asText(existing[columns.status]) !== "Alpa" ||
+        asText(existing[columns.metode]).toLowerCase() !== "otomatis"
+      ) {
+        return;
+      }
+      sheet.getRange(existingIndex + 1, columns.jam + 1).setValue(attendanceTime.jam);
+      sheet.getRange(existingIndex + 1, columns.status + 1).setValue(status);
+      sheet.getRange(existingIndex + 1, columns.metode + 1).setValue(metode);
+      sheet.getRange(existingIndex + 1, columns.keterangan + 1).setValue(keterangan);
+      syncedCount++;
+      return;
+    }
+
+    const row = new Array(width).fill("");
+    if (columns.id >= 0) row[columns.id] = "P-" + Utilities.getUuid().replace(/-/g, "");
+    row[columns.tanggal] = attendanceTime.tanggal;
+    row[columns.jam] = attendanceTime.jam;
+    row[columns.nomorQr] = record.nomorQr;
+    row[columns.nama] = record.nama;
+    row[columns.kelas] = record.kelas || kelas;
+    row[columns.status] = status;
+    row[columns.metode] = metode;
+    row[columns.keterangan] = keterangan;
+    rowsToAppend.push(row);
+  });
+
+  if (rowsToAppend.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, width).setValues(rowsToAppend);
+    syncedCount += rowsToAppend.length;
+  }
+  return syncedCount;
+}
+
+function saveOnlineSubjectAttendance(session, student, attendanceTime) {
+  const duplicate = getPresensiMapelRows().some((record) =>
+    record.nomorQr.toLowerCase() === student.nomorQr.toLowerCase() &&
+    record.tanggal === attendanceTime.tanggal &&
+    record.mapel.toLowerCase() === asText(session.mapel).toLowerCase() &&
+    normalizeClassKey(record.kelas) === normalizeClassKey(session.kelas)
+  );
+  const dailyRecord = {
+    nomorQr: student.nomorQr,
+    nama: student.nama,
+    kelas: student.kelas || session.kelas,
+    status: "Hadir"
+  };
+  if (duplicate) {
+    const dailySynced = syncFirstLessonAttendanceToDaily(
+      session.kelas,
+      session.mapel,
+      session.guru,
+      attendanceTime,
+      [dailyRecord],
+      "Daring"
+    );
+    return {
+      success: true,
+      duplicate: true,
+      nama: student.nama,
+      nomorQr: student.nomorQr,
+      status: "Hadir",
+      dailySynced: dailySynced > 0,
+      message: student.nama + " sudah tercatat pada presensi mapel ini hari ini." +
+        (dailySynced > 0 ? " Presensi harian juga tersinkron." : "")
+    };
+  }
+
+  const spreadsheet = getSpreadsheet();
+  const sheet = spreadsheet.getSheetByName(SHEET_PRESENSI_MAPEL)
+    || spreadsheet.insertSheet(SHEET_PRESENSI_MAPEL);
+  const headers = ["id", "tanggal", "jam", "nomorQr", "nama", "kelas", "mapel", "guru", "status", "metode", "keterangan"];
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  }
+  const sheetHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0]
+    .map((header) => asText(header).toLowerCase().replace(/[^a-z0-9]/g, ""));
+  const columnIndexes = headers.map((header) => sheetHeaders.indexOf(header.toLowerCase()));
+  if (columnIndexes.some((index) => index < 0)) {
+    return {
+      success: false,
+      message: "Header sheet '" + SHEET_PRESENSI_MAPEL + "' tidak sesuai. Gunakan kolom: " + headers.join(", ") + "."
+    };
+  }
+
+  const values = {
+    id: "MP-" + Utilities.getUuid(),
+    tanggal: attendanceTime.tanggal,
+    jam: attendanceTime.jam,
+    nomorQr: student.nomorQr,
+    nama: student.nama,
+    kelas: student.kelas || session.kelas,
+    mapel: session.mapel,
+    guru: session.guru,
+    status: "Hadir",
+    metode: "Daring",
+    keterangan: "Presensi mapel melalui tautan daring"
+  };
+  const row = new Array(sheetHeaders.length).fill("");
+  headers.forEach((header, index) => {
+    row[columnIndexes[index]] = values[header];
+  });
+  sheet.getRange(sheet.getLastRow() + 1, 1, 1, sheetHeaders.length).setValues([row]);
+  const dailySynced = syncFirstLessonAttendanceToDaily(
+    session.kelas,
+    session.mapel,
+    session.guru,
+    attendanceTime,
+    [dailyRecord],
+    "Daring"
+  );
+  return {
+    success: true,
+    nama: student.nama,
+    nomorQr: student.nomorQr,
+    status: "Hadir",
+    dailySynced: dailySynced > 0,
+    message: "Presensi " + session.mapel + " berhasil dicatat." +
+      (dailySynced > 0 ? " Presensi harian juga tersinkron." : "")
+  };
+}
+
 function getAttendanceDateTime(date) {
   const value = date || new Date();
   return {
@@ -1248,18 +1441,38 @@ function doPost(e) {
         if (expiresAt <= Date.now()) {
           return outputJson({ success: false, message: "Tenggat presensi harus berada di masa mendatang." });
         }
+        let kelas = asText(body.kelas) || DEFAULT_KELAS;
+        let mapel = "";
+        let guru = "";
+        let attendanceMode = "harian";
+        if (isTeacherRole(role)) {
+          const requestedMapel = asText(body.mapel).toLowerCase();
+          const schedules = getTeacherScheduleForSession(userSession) || [];
+          const schedule = schedules.find((item) =>
+            item.mapel.toLowerCase() === requestedMapel &&
+            normalizeClassKey(item.kelas) === normalizeClassKey(kelas)
+          );
+          if (!schedule) {
+            return outputJson({ success: false, message: "Guru hanya dapat membuat tautan untuk mapel dan kelas yang ditugaskan kepadanya." });
+          }
+          kelas = schedule.kelas;
+          mapel = schedule.mapel;
+          guru = schedule.guru;
+          attendanceMode = "perMapel";
+        }
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
         let sessionToken;
-        let kelas;
         try {
           if (removeExpiredOnlineAttendanceSessions() >= 40) {
             return outputJson({ success: false, message: "Terlalu banyak sesi aktif. Tutup sesi yang tidak digunakan, lalu coba lagi." });
           }
           sessionToken = "pds_" + Utilities.getUuid().replace(/-/g, "") + Utilities.getUuid().replace(/-/g, "");
-          kelas = asText(body.kelas) || DEFAULT_KELAS;
           const session = {
             kelas: kelas,
+            mapel: mapel,
+            guru: guru,
+            attendanceMode: attendanceMode,
             createdBy: asText(userSession.username),
             createdAt: Date.now(),
             startsAt: startsAt,
@@ -1278,6 +1491,9 @@ function doPost(e) {
           attendanceSession: {
             token: sessionToken,
             kelas: kelas,
+            mapel: mapel,
+            guru: guru,
+            attendanceMode: attendanceMode,
             startsAt: startsAt,
             expiresAt: expiresAt,
             active: true,
@@ -1295,6 +1511,9 @@ function doPost(e) {
           success: true,
           attendanceSession: {
             kelas: session.kelas,
+            mapel: asText(session.mapel),
+            guru: asText(session.guru),
+            attendanceMode: session.attendanceMode === "perMapel" ? "perMapel" : "harian",
             startsAt: Number(session.startsAt || session.createdAt || 0),
             expiresAt: session.expiresAt,
             active: true,
@@ -1957,6 +2176,8 @@ function doPost(e) {
 
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
+        let dailySynced = 0;
+        let duplicateCount = 0;
         try {
           const existingRows = sheetMapel.getDataRange().getDisplayValues();
           const qrColumn = sheetHeaders.indexOf("nomorqr");
@@ -1972,22 +2193,52 @@ function doPost(e) {
             )
           );
           if (duplicateRecords.length > 0) {
-            return outputJson({
-              success: false,
-              message: "Sebagian siswa sudah tercatat pada mapel ini hari ini. Gunakan satu metode absensi untuk setiap pertemuan."
-            });
+            duplicateCount = duplicateRecords.length;
+            dailySynced = syncFirstLessonAttendanceToDaily(
+              kelas,
+              mapel,
+              guru,
+              attendanceTime,
+              duplicateRecords,
+              "Mapel"
+            );
+          } else {
+            const firstRow = sheetMapel.getLastRow() + 1;
+            sheetMapel.getRange(firstRow, 1, rowsToAppend.length, sheetHeaders.length).setValues(rowsToAppend);
+            dailySynced = syncFirstLessonAttendanceToDaily(
+              kelas,
+              mapel,
+              guru,
+              attendanceTime,
+              validatedRecords,
+              "Mapel"
+            );
           }
-          const firstRow = sheetMapel.getLastRow() + 1;
-          sheetMapel.getRange(firstRow, 1, rowsToAppend.length, sheetHeaders.length).setValues(rowsToAppend);
         } finally {
           lock.releaseLock();
+        }
+
+        if (duplicateCount > 0) {
+          if (dailySynced > 0) notifyRealtimeClassDataChanged();
+          return outputJson({
+            success: dailySynced > 0,
+            duplicate: true,
+            dailySynced: dailySynced,
+            message: dailySynced > 0
+              ? "Data presensi mapel yang sudah tercatat berhasil disinkronkan ke presensi harian untuk " + dailySynced + " siswa."
+              : "Sebagian siswa sudah tercatat pada mapel ini hari ini. Gunakan satu metode absensi untuk setiap pertemuan."
+          });
         }
 
         notifyRealtimeClassDataChanged();
         return outputJson({
           success: true,
           saved: rowsToAppend.length,
-          message: "Presensi " + mapel + " berhasil dikonfirmasi untuk " + rowsToAppend.length + " siswa."
+          dailySynced: dailySynced,
+          message: "Presensi " + mapel + " berhasil dikonfirmasi untuk " + rowsToAppend.length +
+            " siswa." + (dailySynced > 0
+              ? " Presensi harian tersinkron untuk " + dailySynced + " siswa."
+              : "")
         });
       }
 
@@ -2055,6 +2306,8 @@ function doPost(e) {
 
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
+        let dailySynced = 0;
+        let duplicate = false;
         try {
           const existingRows = sheetMapel.getDataRange().getDisplayValues();
           const currentHeaders = existingRows[0].map((header) => asText(header).toLowerCase().replace(/[^a-z0-9]/g, ""));
@@ -2062,22 +2315,67 @@ function doPost(e) {
           const dateCol = currentHeaders.indexOf("tanggal");
           const subjectCol = currentHeaders.indexOf("mapel");
           const classCol = currentHeaders.indexOf("kelas");
-          const duplicate = existingRows.slice(1).some((existing) =>
+          duplicate = existingRows.slice(1).some((existing) =>
             asText(existing[qrCol]).toLowerCase() === student.nomorQr.toLowerCase() &&
             normalizeDate(existing[dateCol]) === attendanceTime.tanggal &&
             asText(existing[subjectCol]).toLowerCase() === schedule.mapel.toLowerCase() &&
             asText(existing[classCol]).toLowerCase() === schedule.kelas.toLowerCase()
           );
           if (duplicate) {
-            return outputJson({ success: true, duplicate: true, nama: student.nama, message: student.nama + " sudah tercatat pada presensi mapel ini hari ini." });
+            dailySynced = syncFirstLessonAttendanceToDaily(
+              schedule.kelas,
+              schedule.mapel,
+              schedule.guru,
+              attendanceTime,
+              [{
+                nomorQr: student.nomorQr,
+                nama: student.nama,
+                kelas: student.kelas || schedule.kelas,
+                status: "Hadir"
+              }],
+              "Barcode"
+            );
+          } else {
+            sheetMapel.getRange(sheetMapel.getLastRow() + 1, 1, 1, sheetHeaders.length).setValues([row]);
+            dailySynced = syncFirstLessonAttendanceToDaily(
+              schedule.kelas,
+              schedule.mapel,
+              schedule.guru,
+              attendanceTime,
+              [{
+                nomorQr: student.nomorQr,
+                nama: student.nama,
+                kelas: student.kelas || schedule.kelas,
+                status: "Hadir"
+              }],
+              "Barcode"
+            );
           }
-          sheetMapel.getRange(sheetMapel.getLastRow() + 1, 1, 1, sheetHeaders.length).setValues([row]);
         } finally {
           lock.releaseLock();
         }
 
+        if (duplicate) {
+          if (dailySynced > 0) notifyRealtimeClassDataChanged();
+          return outputJson({
+            success: true,
+            duplicate: true,
+            dailySynced: dailySynced > 0,
+            nama: student.nama,
+            message: student.nama + " sudah tercatat pada presensi mapel ini hari ini." +
+              (dailySynced > 0 ? " Presensi harian juga tersinkron." : "")
+          });
+        }
+
         notifyRealtimeClassDataChanged();
-        return outputJson({ success: true, nama: student.nama, status: "Hadir", message: student.nama + " berhasil dicatat hadir dengan barcode." });
+        return outputJson({
+          success: true,
+          nama: student.nama,
+          status: "Hadir",
+          dailySynced: dailySynced > 0,
+          message: student.nama + " berhasil dicatat hadir dengan barcode." +
+            (dailySynced > 0 ? " Presensi harian juga tersinkron." : "")
+        });
       }
 
       case "getGaleriWajahKelas": {
@@ -2324,53 +2622,85 @@ function doPost(e) {
         );
         if (!verification.success) return outputJson(verification);
         const siswa = verification.siswa;
+        const attendanceSession = getOnlineAttendanceSession(sessionToken);
+        if (!attendanceSession) {
+          return outputJson({ success: false, message: "Sesi presensi sudah ditutup atau kedaluwarsa." });
+        }
 
         const attendanceTime = getAttendanceDateTime();
         const tanggal = attendanceTime.tanggal;
         const jam = attendanceTime.jam;
         const status = resolveAttendanceStatus("Hadir", jam);
-        if (isSchoolDay(new Date()) && isAfterAlpaCutoff(jam)) createAutomaticAlpaRecords(tanggal);
+        if (
+          attendanceSession.attendanceMode !== "perMapel" &&
+          isSchoolDay(new Date()) &&
+          isAfterAlpaCutoff(jam)
+        ) {
+          createAutomaticAlpaRecords(tanggal);
+        }
 
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
         let alreadyRecorded = false;
         let updatedAutomaticAlpa = false;
+        let subjectAttendanceResult = null;
         try {
           const currentSession = getOnlineAttendanceSession(sessionToken);
           if (!currentSession) {
             return outputJson({ success: false, message: "Sesi presensi sudah ditutup atau kedaluwarsa." });
           }
-          alreadyRecorded = getPresensiRows().some((record) =>
-            record.nomorQr.toLowerCase() === siswa.nomorQr.toLowerCase() &&
-            normalizeDate(record.tanggal) === tanggal
-          );
-          if (alreadyRecorded) {
-            updatedAutomaticAlpa = updateAutomaticAlpaRecord(
-              getSpreadsheet().getSheetByName(SHEET_PRESENSI),
-              siswa.nomorQr,
-              tanggal,
-              jam,
-              status,
-              "Daring",
-              status === "Terlambat"
-                ? "Presensi daring dengan pencocokan wajah setelah batas pukul 08.00"
-                : "Presensi daring dengan pencocokan wajah"
+          if (currentSession.attendanceMode === "perMapel") {
+            if (!currentSession.mapel || !currentSession.guru) {
+              return outputJson({ success: false, message: "Sesi presensi mapel tidak memiliki jadwal yang valid." });
+            }
+            subjectAttendanceResult = saveOnlineSubjectAttendance(
+              currentSession,
+              siswa,
+              attendanceTime
             );
+            if (!subjectAttendanceResult.success) return outputJson(subjectAttendanceResult);
           } else {
-            getSpreadsheet().getSheetByName(SHEET_PRESENSI).appendRow([
-              "P-" + Utilities.getUuid().replace(/-/g, ""),
-              tanggal,
-              jam,
-              siswa.nomorQr,
-              siswa.nama,
-              siswa.kelas,
-              status,
-              "Daring",
-              "Presensi daring dengan pencocokan wajah"
-            ]);
+            alreadyRecorded = getPresensiRows().some((record) =>
+              record.nomorQr.toLowerCase() === siswa.nomorQr.toLowerCase() &&
+              normalizeDate(record.tanggal) === tanggal
+            );
+            if (alreadyRecorded) {
+              updatedAutomaticAlpa = updateAutomaticAlpaRecord(
+                getSpreadsheet().getSheetByName(SHEET_PRESENSI),
+                siswa.nomorQr,
+                tanggal,
+                jam,
+                status,
+                "Daring",
+                status === "Terlambat"
+                  ? "Presensi daring dengan pencocokan wajah setelah batas pukul 08.00"
+                  : "Presensi daring dengan pencocokan wajah"
+              );
+            } else {
+              getSpreadsheet().getSheetByName(SHEET_PRESENSI).appendRow([
+                "P-" + Utilities.getUuid().replace(/-/g, ""),
+                tanggal,
+                jam,
+                siswa.nomorQr,
+                siswa.nama,
+                siswa.kelas,
+                status,
+                "Daring",
+                "Presensi daring dengan pencocokan wajah"
+              ]);
+            }
           }
         } finally {
           lock.releaseLock();
+        }
+
+        if (subjectAttendanceResult) {
+          if (subjectAttendanceResult.duplicate) {
+            if (subjectAttendanceResult.dailySynced) notifyRealtimeClassDataChanged();
+            return outputJson(subjectAttendanceResult);
+          }
+          notifyRealtimeClassDataChanged();
+          return outputJson(subjectAttendanceResult);
         }
 
         if (alreadyRecorded && !updatedAutomaticAlpa) {

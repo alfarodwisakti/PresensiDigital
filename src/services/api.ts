@@ -12,7 +12,7 @@ import {
 } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzRC41gVgDVHl4bqVbI2zyWWyWNCn8ApHU9j61feS4ilLsbVRIDe5ZswXPb_cWwa-ed5w/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbx157FD2NZXaBg1bE_60g6FP1N9gBhLDz_oWqogj-zNH7rQlK9ungWS__pw3wLkYObZ2A/exec";
 
 export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
@@ -39,14 +39,18 @@ export interface OnlineAttendanceSession {
   expiresAt: number;
   active: boolean;
   available: boolean;
+  attendanceMode: 'perMapel' | 'harian';
+  mapel?: string;
+  guru?: string;
 }
 
 export async function createOnlineAttendanceSession(
   kelas: string,
   startsAt: number,
-  expiresAt: number
+  expiresAt: number,
+  mapel?: string
 ): Promise<ApiResponse<OnlineAttendanceSession>> {
-  return callAPI("buatSesiPresensiDaring", { kelas, startsAt, expiresAt });
+  return callAPI("buatSesiPresensiDaring", { kelas, startsAt, expiresAt, mapel });
 }
 
 export async function closeOnlineAttendanceSession(token: string): Promise<ApiResponse> {
@@ -67,7 +71,12 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
         available:
           typeof response.attendanceSession.available === "boolean"
             ? response.attendanceSession.available
-            : true
+            : true,
+        attendanceMode:
+          response.attendanceSession.attendanceMode === "perMapel" ||
+          Boolean(response.attendanceSession.mapel)
+            ? "perMapel"
+            : "harian"
       }
     };
   }

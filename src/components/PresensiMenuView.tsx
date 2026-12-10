@@ -107,7 +107,7 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
       )}
 
       {section === 'daily' && <PresensiView />}
-      {section === 'online' && <PresensiDaringView />}
+      {section === 'online' && <PresensiDaringView userRole={userRole} />}
       {section === 'subject' && (
         <PresensiMapelView guruNama={guruNama} userRole={userRole} />
       )}

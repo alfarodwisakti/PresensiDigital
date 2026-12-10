@@ -4,17 +4,31 @@ import {
   closeOnlineAttendanceSession,
   createOnlineAttendanceSession,
   DEFAULT_KELAS,
+  getTeacherSchedule,
+  isTeacherRole,
   getOnlineAttendanceSession
 } from '../services/api';
+import type { TeachingSchedule } from '../types';
 
 interface ActiveSession {
   token: string;
   kelas: string;
   startsAt: number;
   expiresAt: number;
+  attendanceMode: 'perMapel' | 'harian';
+  mapel?: string;
+  guru?: string;
+}
+
+interface PresensiDaringViewProps {
+  userRole: string;
 }
 
 const ACTIVE_SESSION_STORAGE_KEY = 'presensi_online_active_session';
+
+function getScheduleKey(schedule: TeachingSchedule): string {
+  return `${schedule.mapel.trim().toLowerCase()}|${schedule.kelas.trim().toLowerCase()}`;
+}
 
 function toWibDateTimeInput(timestamp: number): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -59,7 +73,8 @@ function readStoredSession(): ActiveSession | null {
     }
     return {
       ...stored,
-      startsAt: typeof stored.startsAt === 'number' ? stored.startsAt : Date.now()
+      startsAt: typeof stored.startsAt === 'number' ? stored.startsAt : Date.now(),
+      attendanceMode: stored.attendanceMode === 'perMapel' ? 'perMapel' : 'harian'
     };
   } catch {
     sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -67,8 +82,13 @@ function readStoredSession(): ActiveSession | null {
   }
 }
 
-export const PresensiDaringView: React.FC = () => {
+export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole }) => {
+  const isTeacher = isTeacherRole(userRole);
   const [session, setSession] = useState<ActiveSession | null>(readStoredSession);
+  const [teacherSchedules, setTeacherSchedules] = useState<TeachingSchedule[]>([]);
+  const [selectedScheduleKey, setSelectedScheduleKey] = useState('');
+  const [loadingSchedules, setLoadingSchedules] = useState(isTeacher);
+  const [scheduleError, setScheduleError] = useState('');
   const [startsAtInput, setStartsAtInput] = useState(() =>
     toWibDateTimeInput(Date.now() + 5 * 60 * 1000)
   );
@@ -78,6 +98,48 @@ export const PresensiDaringView: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
+  const selectedSchedule =
+    teacherSchedules.find((schedule) => getScheduleKey(schedule) === selectedScheduleKey) || null;
+
+  useEffect(() => {
+    if (!isTeacher) return;
+    let active = true;
+    void getTeacherSchedule()
+      .then((result) => {
+        if (!active) return;
+        if (!result.success || !Array.isArray(result.data)) {
+          setTeacherSchedules([]);
+          setScheduleError(result.message || 'Jadwal mengajar Guru tidak dapat dimuat.');
+          return;
+        }
+        const uniqueSchedules = result.data.filter(
+          (schedule, index, schedules) =>
+            schedules.findIndex((candidate) => getScheduleKey(candidate) === getScheduleKey(schedule)) ===
+            index
+        );
+        setTeacherSchedules(uniqueSchedules);
+        setSelectedScheduleKey((current) =>
+          uniqueSchedules.some((schedule) => getScheduleKey(schedule) === current)
+            ? current
+            : uniqueSchedules[0]
+              ? getScheduleKey(uniqueSchedules[0])
+              : ''
+        );
+        setScheduleError('');
+      })
+      .catch(() => {
+        if (active) {
+          setTeacherSchedules([]);
+          setScheduleError('Tidak dapat menghubungi server untuk memuat jadwal Guru.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingSchedules(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isTeacher]);
 
   useEffect(() => {
     if (!session) return;
@@ -98,7 +160,12 @@ export const PresensiDaringView: React.FC = () => {
           ...session,
           kelas: result.attendanceSession.kelas,
           startsAt: result.attendanceSession.startsAt,
-          expiresAt: result.attendanceSession.expiresAt
+          expiresAt: result.attendanceSession.expiresAt,
+          attendanceMode:
+            result.attendanceSession.attendanceMode ||
+            (result.attendanceSession.mapel ? 'perMapel' : 'harian'),
+          mapel: result.attendanceSession.mapel,
+          guru: result.attendanceSession.guru
         };
         setSession(refreshed);
         sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(refreshed));
@@ -145,6 +212,14 @@ export const PresensiDaringView: React.FC = () => {
     : '';
 
   const handleCreate = async () => {
+    if (isTeacher && !selectedSchedule) {
+      setNotice({
+        message: 'Tidak ada jadwal mapel dan kelas yang ditugaskan ke akun Guru ini.',
+        error: true
+      });
+      return;
+    }
+
     const startsAt = parseWibDateTimeInput(startsAtInput);
     const expiresAt = parseWibDateTimeInput(expiresAtInput);
     if (startsAt === null || expiresAt === null) {
@@ -164,7 +239,12 @@ export const PresensiDaringView: React.FC = () => {
     setNotice(null);
     setCopied(false);
     try {
-      const result = await createOnlineAttendanceSession(DEFAULT_KELAS, startsAt, expiresAt);
+      const result = await createOnlineAttendanceSession(
+        selectedSchedule?.kelas || DEFAULT_KELAS,
+        startsAt,
+        expiresAt,
+        selectedSchedule?.mapel
+      );
       if (!result.success || !result.attendanceSession?.token) {
         setNotice({ message: result.message || 'Gagal membuat tautan sesi.', error: true });
         return;
@@ -176,19 +256,31 @@ export const PresensiDaringView: React.FC = () => {
         });
         return;
       }
+      if (isTeacher && result.attendanceSession.attendanceMode !== 'perMapel') {
+        setNotice({
+          message: 'Backend Apps Script belum mendukung presensi daring per mapel. Deploy versi terbaru lalu buat sesi baru.',
+          error: true
+        });
+        return;
+      }
       const nextSession = {
         token: result.attendanceSession.token,
         kelas: result.attendanceSession.kelas,
-        startsAt: result.attendanceSession.startsAt || session.startsAt,
-        expiresAt: result.attendanceSession.expiresAt
+        startsAt: result.attendanceSession.startsAt,
+        expiresAt: result.attendanceSession.expiresAt,
+        attendanceMode:
+          result.attendanceSession.attendanceMode ||
+          (result.attendanceSession.mapel ? 'perMapel' : 'harian'),
+        mapel: result.attendanceSession.mapel,
+        guru: result.attendanceSession.guru
       };
       setSession(nextSession);
       sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(nextSession));
       setNotice({
         message:
           startsAt > Date.now()
-            ? `Tautan berhasil dibuat. Presensi dibuka ${formatWibDateTime(startsAt)} WIB.`
-            : 'Tautan sesi 3D Face Mesh berhasil dibuat dan dapat digunakan sekarang.',
+            ? `Tautan ${selectedSchedule ? `${selectedSchedule.mapel} · ${selectedSchedule.kelas}` : `kelas ${DEFAULT_KELAS}`} berhasil dibuat. Dibuka ${formatWibDateTime(startsAt)} WIB.`
+            : `Tautan ${selectedSchedule ? `${selectedSchedule.mapel} · ${selectedSchedule.kelas}` : `kelas ${DEFAULT_KELAS}`} berhasil dibuat dan dapat digunakan sekarang.`,
         error: false
       });
     } catch {
@@ -239,7 +331,9 @@ export const PresensiDaringView: React.FC = () => {
           Presensi Kelas Daring
         </h1>
         <p className="mt-1 text-xs text-slate-600 sm:text-sm">
-          Atur tanggal dan jam mulai serta tenggat presensi daring kelas {DEFAULT_KELAS} (WIB).
+          {isTeacher
+            ? 'Pilih jadwal mapel dan kelas yang ditugaskan, lalu atur waktu sesi (WIB).'
+            : `Atur tanggal dan jam mulai serta tenggat presensi daring kelas ${DEFAULT_KELAS} (WIB).`}
         </p>
       </header>
 
@@ -270,6 +364,45 @@ export const PresensiDaringView: React.FC = () => {
             </li>
           </ul>
         </div>
+
+        {!session && isTeacher && (
+          <div className="space-y-2">
+            <label
+              htmlFor="online-attendance-schedule"
+              className="block text-xs font-bold text-slate-800"
+            >
+              Jadwal mapel dan kelas Guru
+            </label>
+            <select
+              id="online-attendance-schedule"
+              value={selectedScheduleKey}
+              onChange={(event) => setSelectedScheduleKey(event.target.value)}
+              disabled={loadingSchedules || teacherSchedules.length === 0}
+              className="control-input min-h-[44px] w-full px-3.5 py-2.5 text-sm font-medium"
+            >
+              {teacherSchedules.length === 0 && (
+                <option value="">
+                  {loadingSchedules ? 'Memuat jadwal...' : 'Tidak ada jadwal Guru'}
+                </option>
+              )}
+              {teacherSchedules.map((schedule) => (
+                <option key={getScheduleKey(schedule)} value={getScheduleKey(schedule)}>
+                  {schedule.mapel} · Kelas {schedule.kelas}
+                </option>
+              ))}
+            </select>
+            {scheduleError && (
+              <p role="alert" className="text-xs font-semibold text-rose-800">
+                {scheduleError}
+              </p>
+            )}
+            {!loadingSchedules && !scheduleError && teacherSchedules.length === 0 && (
+              <p role="alert" className="text-xs font-semibold text-amber-800">
+                Belum ada jadwal mapel/kelas untuk Guru ini. Hubungi Admin untuk memperbarui jadwal.
+              </p>
+            )}
+          </div>
+        )}
 
         {!session && (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -303,7 +436,11 @@ export const PresensiDaringView: React.FC = () => {
           <button
             type="button"
             onClick={handleCreate}
-            disabled={busy || Boolean(session)}
+            disabled={
+              busy ||
+              Boolean(session) ||
+              (isTeacher && (loadingSchedules || !selectedSchedule))
+            }
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-bold text-white shadow-2xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-45"
           >
             {busy && !session ? (
@@ -311,7 +448,7 @@ export const PresensiDaringView: React.FC = () => {
             ) : (
               <Link2 aria-hidden="true" className="h-4 w-4" />
             )}
-            <span>Buat Tautan Sesi</span>
+            <span>{isTeacher ? 'Buat Tautan Presensi Mapel' : 'Buat Tautan Sesi'}</span>
           </button>
 
           {session && (
@@ -334,7 +471,13 @@ export const PresensiDaringView: React.FC = () => {
         {session && (
           <div className="surface-subcard space-y-3 p-4">
             <div className="text-xs text-slate-700 sm:text-sm">
-              Sesi kelas <strong className="text-slate-900">{session.kelas}</strong> · Mulai{' '}
+              {session.attendanceMode === 'perMapel' && (
+                <>
+                  Mapel <strong className="text-slate-900">{session.mapel}</strong> · Guru{' '}
+                  <strong className="text-slate-900">{session.guru}</strong> ·{' '}
+                </>
+              )}
+              Kelas <strong className="text-slate-900">{session.kelas}</strong> · Mulai{' '}
               <span className="font-mono font-bold text-sky-800">
                 {formatWibDateTime(session.startsAt)} WIB
               </span>{' '}
@@ -347,7 +490,9 @@ export const PresensiDaringView: React.FC = () => {
               htmlFor="online-attendance-link"
               className="block text-xs font-bold text-slate-800"
             >
-              Tautan Sesi Presensi
+              {session.attendanceMode === 'perMapel'
+                ? 'Tautan Presensi Mapel'
+                : 'Tautan Presensi Harian'}
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input

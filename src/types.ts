@@ -125,6 +125,9 @@ export interface ApiResponse<T = any> {
     expiresAt: number;
     active: boolean;
     available: boolean;
+    attendanceMode?: 'perMapel' | 'harian';
+    mapel?: string;
+    guru?: string;
   };
   nama?: string;
   nomorQr?: string;

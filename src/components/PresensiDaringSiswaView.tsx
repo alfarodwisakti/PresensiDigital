@@ -113,7 +113,12 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         const response = await getOnlineAttendanceSession(token);
         if (!mounted) return;
         if (response.success && response.attendanceSession?.active) {
-          setSession(response.attendanceSession);
+          setSession({
+            ...response.attendanceSession,
+            attendanceMode:
+              response.attendanceSession.attendanceMode ||
+              (response.attendanceSession.mapel ? 'perMapel' : 'harian')
+          });
           setSessionNow(Date.now());
         } else {
           setError(response.message || 'Tautan sesi tidak valid atau sudah kedaluwarsa.');
@@ -265,7 +270,12 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             .then((response) => {
               if (!active) return;
               if (response.success && response.attendanceSession?.active) {
-                setSession(response.attendanceSession);
+                setSession({
+                  ...response.attendanceSession,
+                  attendanceMode:
+                    response.attendanceSession.attendanceMode ||
+                    (response.attendanceSession.mapel ? 'perMapel' : 'harian')
+                });
                 setSessionNow(Date.now());
               } else {
                 setError(response.message || 'Sesi presensi tidak dapat dibuka.');
@@ -573,6 +583,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               Presensi Daring 3D Mesh
             </h1>
             <p className="text-xs font-medium text-slate-600">
+              {session?.mapel ? `${session.mapel} · ` : ''}
               Kelas {session?.kelas || '8.G'} · SMP Negeri 18 Padang
             </p>
           </div>
@@ -604,6 +615,11 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         ) : session ? (
           <>
             <p className="text-xs text-slate-600">
+              {session.mapel && (
+                <>
+                  Mapel <strong className="text-slate-900">{session.mapel}</strong> ·{' '}
+                </>
+              )}
               Sesi kelas <strong className="text-slate-900">{session.kelas}</strong> · Mulai{' '}
               {sessionStartTime} WIB · Tenggat {sessionDeadline} WIB.
             </p>
@@ -764,7 +780,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                 <h2 id="attendance-welcome-title" className="text-xl font-extrabold text-slate-900">
                   Verifikasi Presensi Daring
                 </h2>
-                <p className="text-sm text-slate-600">Kelas {session.kelas} · SMPN 18 Padang</p>
+                <p className="text-sm text-slate-600">
+                  {session.mapel ? `${session.mapel} · ` : ''}
+                  Kelas {session.kelas} · SMPN 18 Padang
+                </p>
               </div>
             </div>
             <p className="text-sm leading-relaxed text-slate-700">
