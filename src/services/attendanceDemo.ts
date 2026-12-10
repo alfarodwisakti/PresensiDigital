@@ -1,4 +1,4 @@
-import type { Siswa, TeachingSchedule } from '../types';
+import type { RekapMapelData, Siswa, SubjectCourseOption, TeachingSchedule } from '../types';
 
 export interface DemoClockValue {
   date: string;
@@ -86,4 +86,109 @@ export function isScheduleActiveAt(
   return dayNumbers[schedule.hari.trim().toLowerCase()] === selectedDay &&
     nowMinutes >= startMinutes - 15 &&
     nowMinutes < endMinutes;
+}
+
+export function getDemoRekapMapel(
+  guruNama: string,
+  isAdmin: boolean,
+  requestedGuru?: string,
+  requestedMapel?: string
+): RekapMapelData {
+  const teacherCourses: SubjectCourseOption[] = isAdmin
+    ? [
+        { guru: 'Budi Santoso, S.Pd', mapel: 'MATEMATIKA', kelas: '8.G' },
+        { guru: 'Budi Santoso, S.Pd', mapel: 'INFORMATIKA', kelas: '8.G' },
+        { guru: 'Siti Rahma, M.Pd', mapel: 'IPA', kelas: '8.G' },
+        { guru: 'Rina Marlina, S.Pd', mapel: 'BAHASA INDONESIA', kelas: '8.G' }
+      ]
+    : getDemoSchedules(guruNama).map((s) => ({
+        guru: s.guru,
+        mapel: s.mapel,
+        kelas: s.kelas
+      }));
+
+  const selectedCourse =
+    teacherCourses.find(
+      (c) =>
+        (!requestedGuru || c.guru.toLowerCase() === requestedGuru.toLowerCase()) &&
+        (!requestedMapel || c.mapel.toLowerCase() === requestedMapel.toLowerCase())
+    ) ||
+    teacherCourses[0] ||
+    null;
+
+  if (!selectedCourse) {
+    return {
+      courses: [],
+      selectedCourse: null,
+      totalPertemuan: 0,
+      totalHadir: 0,
+      totalIzin: 0,
+      totalSakit: 0,
+      totalAlpa: 0,
+      perSiswa: [],
+      riwayatPertemuan: []
+    };
+  }
+
+  const demoStudents = getDemoStudents(selectedCourse.kelas);
+  const perSiswa = demoStudents.map((s, idx) => {
+    const hadir = idx === 2 ? 2 : 3;
+    const izin = idx === 2 ? 1 : 0;
+    return {
+      nomorQr: s.nomorQr,
+      nama: s.nama,
+      hadir,
+      izin,
+      sakit: 0,
+      alpa: 0,
+      totalPertemuan: 3,
+      persenHadir: Math.round((hadir / 3) * 100)
+    };
+  });
+
+  return {
+    courses: teacherCourses,
+    selectedCourse,
+    totalPertemuan: 3,
+    totalHadir: 8,
+    totalIzin: 1,
+    totalSakit: 0,
+    totalAlpa: 0,
+    perSiswa,
+    riwayatPertemuan: [
+      {
+        tanggal: '2026-12-09',
+        mapel: selectedCourse.mapel,
+        guru: selectedCourse.guru,
+        kelas: selectedCourse.kelas,
+        hadir: 3,
+        izin: 0,
+        sakit: 0,
+        alpa: 0,
+        total: 3
+      },
+      {
+        tanggal: '2026-12-02',
+        mapel: selectedCourse.mapel,
+        guru: selectedCourse.guru,
+        kelas: selectedCourse.kelas,
+        hadir: 2,
+        izin: 1,
+        sakit: 0,
+        alpa: 0,
+        total: 3
+      },
+      {
+        tanggal: '2026-11-25',
+        mapel: selectedCourse.mapel,
+        guru: selectedCourse.guru,
+        kelas: selectedCourse.kelas,
+        hadir: 3,
+        izin: 0,
+        sakit: 0,
+        alpa: 0,
+        total: 3
+      }
+    ]
+  };
 }

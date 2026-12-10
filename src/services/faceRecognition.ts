@@ -368,12 +368,13 @@ export async function computeFaceDescriptorFromRgbBuffer(
 export async function extractAlignedFace3dSampleOptimized(
   video: HTMLVideoElement,
   face: DetectedFaceBox
-): Promise<
-  | { ok: true; sample: Face3dBiometricSample }
-  | { ok: false; status: string }
-> {
+): Promise<{
+  ok: boolean;
+  sample?: Face3dBiometricSample;
+  status: string;
+}> {
   const workerResult = await processAlignedFaceFrame(video, face);
-  if (!workerResult.ok) {
+  if (!workerResult.ok || !workerResult.rgbInt32 || !workerResult.chipSize) {
     return {
       ok: false,
       status: workerResult.status || 'Perbaiki pencahayaan dan tahan posisi wajah.'
@@ -388,6 +389,7 @@ export async function extractAlignedFace3dSampleOptimized(
 
   return {
     ok: true,
+    status: '',
     sample: {
       descriptor,
       mesh3d: workerResult.mesh3d

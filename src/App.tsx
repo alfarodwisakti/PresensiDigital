@@ -276,7 +276,12 @@ export default function App() {
                   />
                 </PresensiErrorBoundary>
               )}
-              {currentTab === 'rekap' && <RekapView userRole={user?.role} />}
+              {currentTab === 'rekap' && (
+                <RekapView
+                  userRole={user?.role}
+                  guruNama={user?.nama || user?.username || 'Guru'}
+                />
+              )}
               {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
               {currentTab === 'siswa' && <SiswaView />}
               {currentTab === 'random-call' && <RandomCallView />}

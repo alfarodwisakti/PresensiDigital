@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   AlertCircle,
   BarChart3,
+  BookOpenCheck,
   Calendar,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Download,
   HelpCircle,
@@ -12,7 +14,8 @@ import {
   WifiOff,
   XCircle
 } from 'lucide-react';
-import { callAPI, DEFAULT_KELAS } from '../services/api';
+import { callAPI, DEFAULT_KELAS, isTeacherRole } from '../services/api';
+import { RekapMapelSection } from './RekapMapelSection';
 import {
   downloadDailyAttendancePdf,
   downloadWeeklyAttendancePdf
@@ -23,6 +26,7 @@ import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/sup
 
 interface RekapViewProps {
   userRole?: string;
+  guruNama?: string;
 }
 
 function parseLocalDate(value: string): Date {
@@ -46,7 +50,12 @@ function getIsoWeek(date: Date): number {
   );
 }
 
-export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
+export const RekapView: React.FC<RekapViewProps> = ({ userRole, guruNama = 'Guru' }) => {
+  const isTeacher = isTeacherRole(userRole);
+  const isAdmin = (userRole || '').toLowerCase() === 'admin';
+  const [rekapMode, setRekapMode] = useState<'daily' | 'subject'>(() =>
+    isTeacher ? 'subject' : 'daily'
+  );
   const formatDateInput = (date: Date) => {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -96,6 +105,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
   };
 
   useEffect(() => {
+    if (isTeacher || rekapMode !== 'daily') return;
     void loadRekap();
 
     const channel = supabase
@@ -113,7 +123,7 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
     return () => {
       if (channel && supabase) void supabase.removeChannel(channel);
     };
-  }, [tglMulai, tglSelesai]);
+  }, [tglMulai, tglSelesai, isTeacher, rekapMode]);
 
   const setPreset = (type: 'today' | '7days' | 'month') => {
     const now = new Date();
@@ -282,8 +292,81 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
     );
   };
 
+  if (isTeacher) {
+    return (
+      <div className="mx-auto max-w-6xl">
+        <RekapMapelSection userRole={userRole} guruNama={guruNama} />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {isAdmin && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Jenis laporan rekapitulasi"
+            className="liquid-glass inline-flex rounded-[18px] p-1.5"
+          >
+            <button
+              id="tabRekapDaily"
+              type="button"
+              role="tab"
+              aria-selected={rekapMode === 'daily'}
+              aria-controls="panelRekapActive"
+              tabIndex={rekapMode === 'daily' ? 0 : -1}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  setRekapMode('subject');
+                  document.getElementById('tabRekapSubject')?.focus();
+                }
+              }}
+              onClick={() => setRekapMode('daily')}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 py-2 text-xs transition-colors sm:text-sm ${
+                rekapMode === 'daily'
+                  ? 'bg-sky-700 font-bold text-white shadow-2xs'
+                  : 'font-semibold text-slate-700 hover:bg-white/80 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardList aria-hidden="true" className="h-4 w-4" />
+              <span>Rekap Harian Kelas</span>
+            </button>
+            <button
+              id="tabRekapSubject"
+              type="button"
+              role="tab"
+              aria-selected={rekapMode === 'subject'}
+              aria-controls="panelRekapActive"
+              tabIndex={rekapMode === 'subject' ? 0 : -1}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  setRekapMode('daily');
+                  document.getElementById('tabRekapDaily')?.focus();
+                }
+              }}
+              onClick={() => setRekapMode('subject')}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 py-2 text-xs transition-colors sm:text-sm ${
+                rekapMode === 'subject'
+                  ? 'bg-sky-700 font-bold text-white shadow-2xs'
+                  : 'font-semibold text-slate-700 hover:bg-white/80 hover:text-slate-900'
+              }`}
+            >
+              <BookOpenCheck aria-hidden="true" className="h-4 w-4" />
+              <span>Rekap Per Mata Pelajaran</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {rekapMode === 'subject' && isAdmin ? (
+        <div id="panelRekapActive" role="tabpanel" aria-labelledby="tabRekapSubject">
+          <RekapMapelSection userRole={userRole} guruNama={guruNama} />
+        </div>
+      ) : (
+        <div id="panelRekapActive" role="tabpanel" aria-labelledby="tabRekapDaily" className="space-y-6">
       {syncError && (
         <div
           role="alert"
@@ -685,6 +768,8 @@ export const RekapView: React.FC<RekapViewProps> = ({ userRole }) => {
           </table>
         </div>
       </div>
+        </div>
+      )}
     </div>
   );
 };

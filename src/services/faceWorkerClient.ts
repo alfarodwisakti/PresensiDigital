@@ -13,17 +13,13 @@ import type {
   WorkerProcessResponse
 } from '../workers/facePipeline.worker';
 
-export type AlignedFaceProcessResult =
-  | {
-      ok: true;
-      chipSize: number;
-      rgbInt32: Int32Array;
-      mesh3d?: number[];
-    }
-  | {
-      ok: false;
-      status?: string;
-    };
+export interface AlignedFaceProcessResult {
+  ok: boolean;
+  chipSize?: number;
+  rgbInt32?: Int32Array;
+  mesh3d?: number[];
+  status?: string;
+}
 
 interface PendingJob {
   resolve: (res: WorkerProcessResponse) => void;

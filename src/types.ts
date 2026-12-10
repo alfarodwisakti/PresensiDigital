@@ -79,6 +79,40 @@ export interface RekapPeriodeData {
   perSiswa: SiswaRekapStat[];
 }
 
+export interface SubjectCourseOption {
+  guru: string;
+  mapel: string;
+  kelas: string;
+}
+
+export interface PertemuanMapelSummary {
+  tanggal: string;
+  mapel: string;
+  guru: string;
+  kelas: string;
+  hadir: number;
+  izin: number;
+  sakit: number;
+  alpa: number;
+  total: number;
+}
+
+export interface SiswaRekapMapelStat extends SiswaRekapStat {
+  totalPertemuan: number;
+}
+
+export interface RekapMapelData {
+  courses: SubjectCourseOption[];
+  selectedCourse: SubjectCourseOption | null;
+  totalPertemuan: number;
+  totalHadir: number;
+  totalIzin: number;
+  totalSakit: number;
+  totalAlpa: number;
+  perSiswa: SiswaRekapMapelStat[];
+  riwayatPertemuan: PertemuanMapelSummary[];
+}
+
 export interface ApiResponse<T = any> {
   success: boolean;
   message?: string;

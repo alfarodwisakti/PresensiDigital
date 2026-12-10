@@ -316,7 +316,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       const extracted = await extractAlignedFace3dSampleOptimized(video, face);
       if (generation !== cameraGenerationRef.current || !scanningRef.current) return 'idle';
 
-      if (!extracted.ok) {
+      if (!extracted.ok || !extracted.sample) {
         samplesRef.current = [];
         setFrameLocked(false);
         setStatus(extracted.status);

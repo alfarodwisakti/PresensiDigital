@@ -126,7 +126,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )
       : isTeacher
         ? navItems.filter(
-            (item) => item.id === 'dashboard' || item.id === 'presensi' || item.id === 'rules'
+            (item) =>
+              item.id === 'dashboard' ||
+              item.id === 'presensi' ||
+              item.id === 'rekap' ||
+              item.id === 'rules'
           )
         : navItems;
 
@@ -136,7 +140,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ? { ...item, label: 'Ruang Guru', shortLabel: 'Guru', desc: 'Jadwal mengajar aktif' }
           : item.id === 'presensi'
             ? { ...item, label: 'Presensi Mapel', shortLabel: 'Mapel', desc: 'Absensi per jadwal' }
-            : item
+            : item.id === 'rekap'
+              ? { ...item, label: 'Rekap Mapel', shortLabel: 'Rekap', desc: 'Rekap mapel Anda' }
+              : item
       )
     : visibleNavItems;
 

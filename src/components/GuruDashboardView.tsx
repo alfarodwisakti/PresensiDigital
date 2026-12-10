@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, ClipboardCheck, Loader2, RefreshCw } from 'lucide-react';
+import { BarChart3, CalendarClock, ClipboardCheck, Loader2, RefreshCw } from 'lucide-react';
 import { getTeacherSchedule } from '../services/api';
 import type { TeachingSchedule } from '../types';
 import type { NavTab } from './Sidebar';
@@ -78,17 +78,27 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
             Jadwal mengajar aktif dan akses cepat presensi mata pelajaran Anda.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadSchedule()}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100 sm:text-sm"
-        >
-          <RefreshCw
-            aria-hidden="true"
-            className={`h-4 w-4 ${loading ? 'animate-spin text-sky-700' : 'text-slate-700'}`}
-          />
-          <span>Perbarui Jadwal</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('rekap')}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white shadow-2xs transition hover:bg-sky-800 active:bg-sky-900 sm:text-sm"
+          >
+            <BarChart3 aria-hidden="true" className="h-4 w-4" />
+            <span>Lihat Rekap Mapel Saya</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadSchedule()}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100 sm:text-sm"
+          >
+            <RefreshCw
+              aria-hidden="true"
+              className={`h-4 w-4 ${loading ? 'animate-spin text-sky-700' : 'text-slate-700'}`}
+            />
+            <span>Perbarui Jadwal</span>
+          </button>
+        </div>
       </header>
 
       {demoClock && (

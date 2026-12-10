@@ -205,7 +205,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         const extracted = await extractAlignedFace3dSampleOptimized(video, faceBox);
         if (!mountedRef.current || !scanningRef.current) return 'idle';
 
-        if (!extracted.ok) {
+        if (!extracted.ok || !extracted.sample) {
           setFrameFits(false);
           setStatus(extracted.status);
           return 'tracking';

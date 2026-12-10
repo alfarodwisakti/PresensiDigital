@@ -1,4 +1,15 @@
-import { Siswa, PresensiRecord, UserSession, ApiResponse, RekapHarianData, RekapPeriodeData, StatusPresensi, SiswaRekapStat, TeachingSchedule } from '../types';
+import {
+  Siswa,
+  PresensiRecord,
+  UserSession,
+  ApiResponse,
+  RekapHarianData,
+  RekapPeriodeData,
+  RekapMapelData,
+  StatusPresensi,
+  SiswaRekapStat,
+  TeachingSchedule
+} from '../types';
 
 export const DEFAULT_KELAS = "8.G";
 const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbyidped8WjQnDuDv4qm4BML-yp55x6B6vlDZ6b3NEUz8_RJM0BvLV-YD1-VMa8mKYSSfg/exec";
@@ -42,6 +53,32 @@ export async function getOnlineAttendanceSession(token: string): Promise<ApiResp
 
 export async function getTeacherSchedule(): Promise<ApiResponse<TeachingSchedule[]>> {
   return callAPI("getJadwalGuru");
+}
+
+export interface GetRekapMapelParams {
+  mulai: string;
+  selesai: string;
+  kelas?: string;
+  guru?: string;
+  mapel?: string;
+}
+
+export async function getSubjectAttendanceRecap(
+  params: GetRekapMapelParams
+): Promise<ApiResponse<RekapMapelData>> {
+  const response = await callAPI("getRekapMapel", params);
+  if (
+    !response.success &&
+    (response.message?.includes("Action getRekapMapel belum diimplementasi") ||
+      response.message === "Aksi tidak dikenali.")
+  ) {
+    return {
+      ...response,
+      message:
+        "Backend Apps Script belum memuat fitur Rekap Mata Pelajaran. Deploy versi terbaru PresensiDigital.gs pada Google Apps Script."
+    };
+  }
+  return response;
 }
 
 export async function verifyOnlineAttendance(
@@ -484,7 +521,7 @@ export async function callAPI(action: string, payload: Record<string, any> = {})
 
   // CATATAN PENTING (penyebab "data siswa tidak muncul"):
   // Google Apps Script Web App TIDAK mengizinkan header Content-Type
-  // "application/json" — fetch dengan header tersebut akan memicu preflight
+  // "application/json": fetch dengan header tersebut akan memicu preflight
   // CORS (OPTIONS) yang selalu ditolak Apps Script, sehingga request gagal
   // sebelum sampai ke server. Gunakan "text/plain" (simple request) dan biarkan
   // doPost mem-parse body sebagai string JSON di sisi server.
@@ -509,7 +546,7 @@ export async function callAPI(action: string, payload: Record<string, any> = {})
       }
       if (json && json.success && action === "getDaftarSiswa" && Array.isArray(json.data)) {
         // Cache lokal HANYA untuk mempercepat tampilan (autocomplete dsb).
-        // Bukan sumber data utama — semua aksi tetap wajib lewat server.
+        // Bukan sumber data utama; semua aksi tetap wajib lewat server.
         saveLocalSiswa(json.data);
       }
       return json;
@@ -519,7 +556,7 @@ export async function callAPI(action: string, payload: Record<string, any> = {})
      // (localStorage) di perangkat itu sendiri kalau server tidak merespon
      // dengan status OK. Akibatnya data presensi/rekap yang "berhasil"
      // tersimpan sebenarnya HANYA ada di satu perangkat/browser itu saja,
-     // dan tidak pernah sampai ke Google Sheet bersama — perangkat/akun lain
+     // dan tidak pernah sampai ke Google Sheet bersama, sehingga perangkat/akun lain
      // tidak akan pernah melihatnya. Sekarang kegagalan dilaporkan apa
      // adanya supaya tidak ada data yang "hilang" secara diam-diam.
      return {

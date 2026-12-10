@@ -418,7 +418,7 @@ export function analyzeFaceMesh3d(
  * Aman dipanggil baik di Main Thread maupun di dalam Web Worker.
  */
 export function computeFaceMesh3dDescriptor(
-  normalizedLandmarks: readonly Array<{ x: number; y: number; z: number }>,
+  normalizedLandmarks: ReadonlyArray<{ x: number; y: number; z: number }>,
   frameWidth: number,
   frameHeight: number,
   blendshapes?: FaceBlendshapeSummary

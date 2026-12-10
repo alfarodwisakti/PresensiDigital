@@ -658,6 +658,28 @@ function getPresensiRows() {
   }));
 }
 
+function getPresensiMapelRows() {
+  const ss = getSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_PRESENSI_MAPEL);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+
+  return readSheetRows(SHEET_PRESENSI_MAPEL)
+    .map((row) => ({
+      id: asText(row.id),
+      tanggal: normalizeDate(row.tanggal),
+      jam: normalizeTime(row.jam),
+      nomorQr: asText(row.nomorQr || row["nomorqr"] || row["noqr"]),
+      nama: asText(row.nama),
+      kelas: asText(row.kelas) || DEFAULT_KELAS,
+      mapel: asText(row.mapel || row.matapelajaran),
+      guru: asText(row.guru),
+      status: asText(row.status),
+      metode: asText(row.metode || "Observasi"),
+      keterangan: asText(row.keterangan)
+    }))
+    .filter((row) => row.nomorQr !== "" && row.mapel !== "");
+}
+
 function getAttendanceDateTime(date) {
   const value = date || new Date();
   return {
@@ -1375,6 +1397,193 @@ function doPost(e) {
           return { nomorQr: s.nomorQr, nama: s.nama, hadir, izin, sakit, alpa, persenHadir };
         });
         return outputJson({ success: true, data: { totalHadir, totalIzin, totalSakit, totalAlpa, perSiswa } });
+      }
+
+      // === REKAP PER MATA PELAJARAN (Guru & Admin) ===
+      case "getRekapMapel": {
+        const userSession = getAuthenticatedSession(body.token);
+        if (!userSession) {
+          return outputJson({
+            success: false,
+            message: "Sesi pengguna tidak valid atau telah berakhir. Silakan login ulang."
+          });
+        }
+        const role = asText(userSession.role).toLowerCase();
+        const teacherRole = isTeacherRole(role);
+        if (!teacherRole && role !== "admin") {
+          return outputJson({
+            success: false,
+            message: "Rekap mata pelajaran hanya tersedia untuk akun Guru atau Admin."
+          });
+        }
+
+        const tglAwal = normalizeDate(body.mulai || body.tanggalAwal || body.dari);
+        const tglAkhir = normalizeDate(body.selesai || body.tanggalAkhir || body.sampai);
+
+        let allowedSchedules = [];
+        try {
+          allowedSchedules = getTeacherScheduleForSession(userSession) || [];
+        } catch (scheduleErr) {
+          allowedSchedules = [];
+        }
+
+        const allMapelRows = getPresensiMapelRows();
+        const account = teacherRole ? getTeacherAccount(userSession) : null;
+        const teacherAliases = teacherRole
+          ? [asText(userSession.nama), asText(account && account.nama), asText(userSession.username)]
+              .filter(Boolean)
+              .map((n) => n.toLowerCase())
+          : [];
+
+        // Kumpulkan daftar kombinasi unik (guru, mapel, kelas) yang berhak dilihat pengguna ini
+        const courseMap = {};
+        const registerCourse = function (guruName, mapelName, kelasName) {
+          const g = asText(guruName);
+          const m = asText(mapelName);
+          const k = asText(kelasName) || DEFAULT_KELAS;
+          if (!g || !m) return;
+          if (teacherRole && teacherAliases.indexOf(g.toLowerCase()) < 0) return;
+          const key = g.toLowerCase() + "|" + m.toLowerCase() + "|" + normalizeClassKey(k);
+          if (!courseMap[key]) {
+            courseMap[key] = { guru: g, mapel: m, kelas: k };
+          }
+        };
+
+        allowedSchedules.forEach(function (sch) {
+          registerCourse(sch.guru, sch.mapel, sch.kelas);
+        });
+        allMapelRows.forEach(function (row) {
+          registerCourse(row.guru, row.mapel, row.kelas);
+        });
+
+        const courses = Object.keys(courseMap)
+          .map(function (k) { return courseMap[k]; })
+          .sort(function (a, b) {
+            return (a.guru + "|" + a.mapel + "|" + a.kelas).localeCompare(
+              b.guru + "|" + b.mapel + "|" + b.kelas
+            );
+          });
+
+        if (courses.length === 0) {
+          return outputJson({
+            success: true,
+            data: {
+              courses: [],
+              selectedCourse: null,
+              totalPertemuan: 0,
+              totalHadir: 0,
+              totalIzin: 0,
+              totalSakit: 0,
+              totalAlpa: 0,
+              perSiswa: [],
+              riwayatPertemuan: []
+            }
+          });
+        }
+
+        const reqGuru = asText(body.guru).toLowerCase();
+        const reqMapel = asText(body.mapel).toLowerCase();
+        const reqKelas = normalizeClassKey(body.kelas || "");
+
+        let selectedCourse = courses.find(function (c) {
+          const matchGuru = !reqGuru || c.guru.toLowerCase() === reqGuru;
+          const matchMapel = !reqMapel || c.mapel.toLowerCase() === reqMapel;
+          const matchKelas = !reqKelas || normalizeClassKey(c.kelas) === reqKelas;
+          return matchGuru && matchMapel && matchKelas;
+        });
+        if (!selectedCourse) {
+          selectedCourse = courses[0];
+        }
+
+        const scopedRecords = allMapelRows.filter(function (r) {
+          if (r.guru.toLowerCase() !== selectedCourse.guru.toLowerCase()) return false;
+          if (r.mapel.toLowerCase() !== selectedCourse.mapel.toLowerCase()) return false;
+          if (normalizeClassKey(r.kelas) !== normalizeClassKey(selectedCourse.kelas)) return false;
+          if (tglAwal && r.tanggal < tglAwal) return false;
+          if (tglAkhir && r.tanggal > tglAkhir) return false;
+          return true;
+        });
+
+        // Kelompokkan riwayat per tanggal pertemuan
+        const meetingMap = {};
+        scopedRecords.forEach(function (r) {
+          const d = r.tanggal;
+          if (!meetingMap[d]) {
+            meetingMap[d] = {
+              tanggal: d,
+              mapel: selectedCourse.mapel,
+              guru: selectedCourse.guru,
+              kelas: selectedCourse.kelas,
+              hadir: 0,
+              izin: 0,
+              sakit: 0,
+              alpa: 0,
+              total: 0
+            };
+          }
+          if (r.status === "Hadir" || r.status === "Terlambat") meetingMap[d].hadir++;
+          else if (r.status === "Izin") meetingMap[d].izin++;
+          else if (r.status === "Sakit") meetingMap[d].sakit++;
+          else if (r.status === "Alpa") meetingMap[d].alpa++;
+          meetingMap[d].total++;
+        });
+
+        const riwayatPertemuan = Object.keys(meetingMap)
+          .sort()
+          .reverse()
+          .map(function (d) { return meetingMap[d]; });
+        const totalPertemuan = riwayatPertemuan.length;
+
+        const daftarSiswa = getDaftarSiswa(selectedCourse.kelas);
+        let totalHadir = 0;
+        let totalIzin = 0;
+        let totalSakit = 0;
+        let totalAlpa = 0;
+
+        const perSiswa = daftarSiswa.map(function (s) {
+          const milik = scopedRecords.filter(function (r) {
+            return r.nomorQr.toLowerCase() === s.nomorQr.toLowerCase();
+          });
+          const hadir = milik.filter(function (r) {
+            return r.status === "Hadir" || r.status === "Terlambat";
+          }).length;
+          const izin = milik.filter(function (r) { return r.status === "Izin"; }).length;
+          const sakit = milik.filter(function (r) { return r.status === "Sakit"; }).length;
+          const alpa = milik.filter(function (r) { return r.status === "Alpa"; }).length;
+
+          totalHadir += hadir;
+          totalIzin += izin;
+          totalSakit += sakit;
+          totalAlpa += alpa;
+
+          const denom = milik.length > 0 ? milik.length : totalPertemuan;
+          const persenHadir = denom > 0 ? Math.round((hadir / denom) * 100) : 0;
+          return {
+            nomorQr: s.nomorQr,
+            nama: s.nama,
+            hadir: hadir,
+            izin: izin,
+            sakit: sakit,
+            alpa: alpa,
+            totalPertemuan: milik.length,
+            persenHadir: persenHadir
+          };
+        });
+
+        return outputJson({
+          success: true,
+          data: {
+            courses: courses,
+            selectedCourse: selectedCourse,
+            totalPertemuan: totalPertemuan,
+            totalHadir: totalHadir,
+            totalIzin: totalIzin,
+            totalSakit: totalSakit,
+            totalAlpa: totalAlpa,
+            perSiswa: perSiswa,
+            riwayatPertemuan: riwayatPertemuan
+          }
+        });
       }
 
       case "getAdminUsers": {

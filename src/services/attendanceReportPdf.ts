@@ -332,3 +332,46 @@ export function downloadWeeklyAttendancePdf(options: WeeklyPdfOptions): void {
 
   doc.save(`Rekap-Presensi-Mingguan_${options.startDate}-sd-${options.endDate}.pdf`);
 }
+
+export interface SubjectPdfOptions {
+  startDate: string;
+  endDate: string;
+  className: string;
+  academicYear: string;
+  subjectName: string;
+  teacherName: string;
+  totalMeetings: number;
+  students: SiswaRekapStat[];
+}
+
+function drawSubjectPageHeader(doc: jsPDF, options: SubjectPdfOptions): number {
+  const metadata = `Mata Pelajaran: ${options.subjectName}    Guru: ${options.teacherName}    Pertemuan: ${options.totalMeetings}    Periode: ${options.startDate} s.d. ${options.endDate}`;
+  const titleY = drawTitle(
+    doc,
+    'REKAP PRESENSI MATA PELAJARAN',
+    options.className,
+    options.academicYear,
+    metadata
+  );
+  const tableX = (pageWidth - dailyWidths.reduce((sum, width) => sum + width, 0)) / 2;
+  return drawAttendanceTableHeader(doc, tableX, titleY, 'Jumlah Kehadiran Mapel');
+}
+
+export function downloadSubjectAttendancePdf(options: SubjectPdfOptions): void {
+  const doc = createPdf();
+  const tableX = (pageWidth - dailyWidths.reduce((sum, width) => sum + width, 0)) / 2;
+  let y = drawSubjectPageHeader(doc, options);
+
+  options.students.forEach((student, index) => {
+    if (y + 4.6 > pageHeight - bottomMargin) {
+      doc.addPage();
+      y = drawSubjectPageHeader(doc, options);
+    }
+    y += drawWeeklyStudentRow(doc, tableX, y, student, index + 1, options.className);
+  });
+
+  const safeSubject = options.subjectName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+  doc.save(
+    `Rekap-Mapel_${safeSubject || 'Mapel'}_${options.className}_${options.startDate}-sd-${options.endDate}.pdf`
+  );
+}

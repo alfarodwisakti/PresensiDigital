@@ -347,7 +347,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       const extracted = await extractAlignedFace3dSampleOptimized(video, faceBox);
       if (!scanningRef.current) return 'idle';
 
-      if (!extracted.ok) {
+      if (!extracted.ok || !extracted.sample) {
         setScanStatus(extracted.status);
         return 'tracking';
       }
