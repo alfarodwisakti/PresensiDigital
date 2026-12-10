@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box,
   Check,
@@ -51,6 +51,23 @@ import {
 const VERIFICATION_REQUIRED_SAMPLES = 3;
 const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.25;
 const VERIFICATION_MAX_MESH3D_DISTANCE = 0.42;
+const MAX_TIMEOUT_DELAY_MS = 2_147_000_000;
+
+function scheduleAt(timestamp: number, callback: () => void): () => void {
+  let timer: number | undefined;
+  const checkTime = () => {
+    const remaining = timestamp - Date.now();
+    if (remaining > 0) {
+      timer = window.setTimeout(checkTime, Math.min(remaining, MAX_TIMEOUT_DELAY_MS));
+    } else {
+      callback();
+    }
+  };
+  timer = window.setTimeout(checkTime, Math.min(Math.max(0, timestamp - Date.now()), MAX_TIMEOUT_DELAY_MS));
+  return () => {
+    if (timer !== undefined) window.clearTimeout(timer);
+  };
+}
 
 interface PresensiDaringSiswaViewProps {
   token: string;
@@ -58,6 +75,7 @@ interface PresensiDaringSiswaViewProps {
 
 export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = ({ token }) => {
   const [session, setSession] = useState<OnlineAttendanceSession | null>(null);
+  const [sessionNow, setSessionNow] = useState(Date.now());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [welcomeAcknowledged, setWelcomeAcknowledged] = useState(false);
@@ -96,6 +114,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         if (!mounted) return;
         if (response.success && response.attendanceSession?.active) {
           setSession(response.attendanceSession);
+          setSessionNow(Date.now());
         } else {
           setError(response.message || 'Tautan sesi tidak valid atau sudah kedaluwarsa.');
         }
@@ -217,7 +236,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     });
   };
 
-  const stopCamera = () => {
+  const stopCamera = useCallback(() => {
     scanningRef.current = false;
     if (loopHandleRef.current) {
       loopHandleRef.current.stop();
@@ -232,7 +251,48 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     samplesRef.current = [];
     setIsScanning(false);
     setCameraStarting(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    let cancelStartTimer: (() => void) | undefined;
+    if (!session.available) {
+      cancelStartTimer = scheduleAt(
+        Math.max(session.startsAt + 1000, Date.now() + 5000),
+        () => {
+          void getOnlineAttendanceSession(token)
+            .then((response) => {
+              if (!active) return;
+              if (response.success && response.attendanceSession?.active) {
+                setSession(response.attendanceSession);
+                setSessionNow(Date.now());
+              } else {
+                setError(response.message || 'Sesi presensi tidak dapat dibuka.');
+              }
+            })
+            .catch(() => {
+              if (active) setError('Tidak dapat memeriksa jadwal sesi. Muat ulang halaman.');
+            });
+        }
+      );
+    }
+    const cancelEndTimer = scheduleAt(session.expiresAt, () => {
+      if (!active) return;
+      stopCamera();
+      setVerifiedAttendance(null);
+      setCompleted(false);
+      setSubmission(null);
+      setSession(null);
+      setError('Tenggat waktu presensi daring telah berakhir.');
+      setSessionNow(Date.now());
+    });
+    return () => {
+      active = false;
+      cancelStartTimer?.();
+      cancelEndTimer();
+    };
+  }, [session, stopCamera, token]);
 
   const verifyAttendance = async (sample: Face3dBiometricSample) => {
     if (attendanceRequestRef.current) return;
@@ -461,29 +521,29 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   };
 
   const showResultDialog = Boolean(submission?.error || verifiedAttendance || completed);
-  const cameraViewActive = Boolean(session) && welcomeAcknowledged && !showResultDialog;
-  const attendanceDate = new Intl.DateTimeFormat('id-ID', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Asia/Jakarta'
-  }).format(new Date());
+  const sessionWithinWindow = Boolean(
+    session && session.available && sessionNow < session.expiresAt
+  );
+  const sessionBeforeStart = Boolean(session && !session.available);
+  const cameraViewActive = sessionWithinWindow && welcomeAcknowledged && !showResultDialog;
+  const formatSessionTime = (timestamp: number) =>
+    new Intl.DateTimeFormat('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Asia/Jakarta'
+    }).format(new Date(timestamp));
+  const sessionStartTime = session ? formatSessionTime(session.startsAt) : '';
   const sessionDeadline = session
-    ? new Intl.DateTimeFormat('id-ID', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: 'Asia/Jakarta'
-      }).format(new Date(session.expiresAt))
+    ? formatSessionTime(session.expiresAt)
     : '';
 
   useEffect(() => {
-    if (session && welcomeAcknowledged && !showResultDialog) void startFaceScan();
-  }, [session, welcomeAcknowledged, cameraRestartKey, showResultDialog]);
+    if (sessionWithinWindow && welcomeAcknowledged && !showResultDialog) void startFaceScan();
+  }, [sessionWithinWindow, welcomeAcknowledged, cameraRestartKey, showResultDialog]);
 
   const isLockedState =
     scanStatus.startsWith('Wajah tertangkap') ||
@@ -544,9 +604,15 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         ) : session ? (
           <>
             <p className="text-xs text-slate-600">
-              Sesi kelas <strong className="text-slate-900">{session.kelas}</strong> aktif sampai{' '}
-              {new Date(session.expiresAt).toLocaleString('id-ID')}.
+              Sesi kelas <strong className="text-slate-900">{session.kelas}</strong> · Mulai{' '}
+              {sessionStartTime} WIB · Tenggat {sessionDeadline} WIB.
             </p>
+
+            {sessionBeforeStart && (
+              <p role="status" className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+                Presensi belum dibuka. Silakan kembali mulai {sessionStartTime} WIB.
+              </p>
+            )}
 
             {cameraViewActive && (
               <div className="space-y-4">
@@ -682,7 +748,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         ) : null}
       </section>
 
-      {session && !welcomeAcknowledged && !showResultDialog && (
+      {sessionWithinWindow && !welcomeAcknowledged && !showResultDialog && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 px-4 py-8">
           <section
             role="dialog"
@@ -710,14 +776,14 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
             <div className="surface-subcard space-y-3 p-4">
               <p className="text-sm text-slate-700">
                 <span className="block text-xs font-bold text-slate-600">
-                  Hari &amp; tanggal presensi
+                  Mulai presensi
                 </span>
                 <strong className="mt-0.5 block text-base capitalize text-slate-900">
-                  {attendanceDate}
+                  {sessionStartTime} WIB
                 </strong>
               </p>
               <p className="text-sm text-slate-700">
-                <span className="block text-xs font-bold text-slate-600">Batas waktu sesi</span>
+                <span className="block text-xs font-bold text-slate-600">Tenggat presensi</span>
                 <strong className="mt-0.5 block text-base capitalize text-slate-900">
                   {sessionDeadline} WIB
                 </strong>

@@ -4,17 +4,45 @@ import {
   closeOnlineAttendanceSession,
   createOnlineAttendanceSession,
   DEFAULT_KELAS,
-  formatTanggal,
   getOnlineAttendanceSession
 } from '../services/api';
 
 interface ActiveSession {
   token: string;
   kelas: string;
+  startsAt: number;
   expiresAt: number;
 }
 
 const ACTIVE_SESSION_STORAGE_KEY = 'presensi_online_active_session';
+
+function toWibDateTimeInput(timestamp: number): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date(timestamp));
+  const value = (type: string) => parts.find((part) => part.type === type)?.value || '';
+  return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}`;
+}
+
+function parseWibDateTimeInput(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  const timestamp = Date.parse(`${value}:00+07:00`);
+  return Number.isFinite(timestamp) && toWibDateTimeInput(timestamp) === value ? timestamp : null;
+}
+
+function formatWibDateTime(timestamp: number): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Jakarta'
+  }).format(new Date(timestamp));
+}
 
 function readStoredSession(): ActiveSession | null {
   try {
@@ -29,7 +57,10 @@ function readStoredSession(): ActiveSession | null {
       sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
       return null;
     }
-    return stored;
+    return {
+      ...stored,
+      startsAt: typeof stored.startsAt === 'number' ? stored.startsAt : Date.now()
+    };
   } catch {
     sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
     return null;
@@ -38,6 +69,12 @@ function readStoredSession(): ActiveSession | null {
 
 export const PresensiDaringView: React.FC = () => {
   const [session, setSession] = useState<ActiveSession | null>(readStoredSession);
+  const [startsAtInput, setStartsAtInput] = useState(() =>
+    toWibDateTimeInput(Date.now() + 5 * 60 * 1000)
+  );
+  const [expiresAtInput, setExpiresAtInput] = useState(() =>
+    toWibDateTimeInput(Date.now() + 2 * 60 * 60 * 1000)
+  );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -60,6 +97,7 @@ export const PresensiDaringView: React.FC = () => {
         const refreshed = {
           ...session,
           kelas: result.attendanceSession.kelas,
+          startsAt: result.attendanceSession.startsAt,
           expiresAt: result.attendanceSession.expiresAt
         };
         setSession(refreshed);
@@ -79,15 +117,27 @@ export const PresensiDaringView: React.FC = () => {
 
   useEffect(() => {
     if (!session) return;
-    const timer = window.setTimeout(() => {
+    let timer: number | undefined;
+    let active = true;
+    const checkExpiration = () => {
+      const remaining = session.expiresAt - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(checkExpiration, Math.min(remaining, 2_147_000_000));
+        return;
+      }
+      if (!active) return;
       sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
       setSession(null);
       setNotice({
         message: 'Sesi sudah kedaluwarsa. Buat sesi baru untuk melanjutkan.',
         error: true
       });
-    }, Math.max(0, session.expiresAt - Date.now()));
-    return () => window.clearTimeout(timer);
+    };
+    checkExpiration();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [session?.token, session?.expiresAt]);
 
   const sessionUrl = session
@@ -95,23 +145,52 @@ export const PresensiDaringView: React.FC = () => {
     : '';
 
   const handleCreate = async () => {
+    const startsAt = parseWibDateTimeInput(startsAtInput);
+    const expiresAt = parseWibDateTimeInput(expiresAtInput);
+    if (startsAt === null || expiresAt === null) {
+      setNotice({ message: 'Tanggal dan jam mulai/tenggat belum valid.', error: true });
+      return;
+    }
+    if (expiresAt <= startsAt) {
+      setNotice({ message: 'Tenggat harus setelah waktu mulai.', error: true });
+      return;
+    }
+    if (expiresAt <= Date.now()) {
+      setNotice({ message: 'Tenggat presensi harus berada di masa mendatang.', error: true });
+      return;
+    }
+
     setBusy(true);
     setNotice(null);
     setCopied(false);
     try {
-      const result = await createOnlineAttendanceSession(DEFAULT_KELAS);
+      const result = await createOnlineAttendanceSession(DEFAULT_KELAS, startsAt, expiresAt);
       if (!result.success || !result.attendanceSession?.token) {
         setNotice({ message: result.message || 'Gagal membuat tautan sesi.', error: true });
+        return;
+      }
+      if (!Number.isFinite(result.attendanceSession.startsAt)) {
+        setNotice({
+          message: 'Backend Apps Script belum mendukung jadwal sesi. Deploy versi terbaru lalu buat sesi baru.',
+          error: true
+        });
         return;
       }
       const nextSession = {
         token: result.attendanceSession.token,
         kelas: result.attendanceSession.kelas,
+        startsAt: result.attendanceSession.startsAt || session.startsAt,
         expiresAt: result.attendanceSession.expiresAt
       };
       setSession(nextSession);
       sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(nextSession));
-      setNotice({ message: 'Tautan sesi 3D Face Mesh berhasil dibuat.', error: false });
+      setNotice({
+        message:
+          startsAt > Date.now()
+            ? `Tautan berhasil dibuat. Presensi dibuka ${formatWibDateTime(startsAt)} WIB.`
+            : 'Tautan sesi 3D Face Mesh berhasil dibuat dan dapat digunakan sekarang.',
+        error: false
+      });
     } catch {
       setNotice({ message: 'Tidak dapat menghubungi server presensi.', error: true });
     } finally {
@@ -160,7 +239,7 @@ export const PresensiDaringView: React.FC = () => {
           Presensi Kelas Daring
         </h1>
         <p className="mt-1 text-xs text-slate-600 sm:text-sm">
-          Buat tautan sesi khusus kelas {DEFAULT_KELAS} dengan pemindaian wajah 3D Face Mesh (berlaku 2 jam).
+          Atur tanggal dan jam mulai serta tenggat presensi daring kelas {DEFAULT_KELAS} (WIB).
         </p>
       </header>
 
@@ -191,6 +270,34 @@ export const PresensiDaringView: React.FC = () => {
             </li>
           </ul>
         </div>
+
+        {!session && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-bold text-slate-800">
+              Mulai presensi (WIB)
+              <input
+                type="datetime-local"
+                required
+                value={startsAtInput}
+                onChange={(event) => setStartsAtInput(event.target.value)}
+                className="control-input mt-1.5 min-h-[44px] w-full px-3.5 py-2.5 text-sm font-medium"
+              />
+            </label>
+            <label className="text-xs font-bold text-slate-800">
+              Tenggat presensi (WIB)
+              <input
+                type="datetime-local"
+                required
+                value={expiresAtInput}
+                onChange={(event) => setExpiresAtInput(event.target.value)}
+                className="control-input mt-1.5 min-h-[44px] w-full px-3.5 py-2.5 text-sm font-medium"
+              />
+            </label>
+            <p className="text-xs text-slate-600 sm:col-span-2">
+              Rentang dapat melewati tengah malam. Tautan hanya bisa digunakan di antara waktu mulai dan tenggat.
+            </p>
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-3">
           <button
@@ -227,17 +334,20 @@ export const PresensiDaringView: React.FC = () => {
         {session && (
           <div className="surface-subcard space-y-3 p-4">
             <div className="text-xs text-slate-700 sm:text-sm">
-              Sesi kelas <strong className="text-slate-900">{session.kelas}</strong> · Dibuat{' '}
-              {formatTanggal()} · Berakhir{' '}
+              Sesi kelas <strong className="text-slate-900">{session.kelas}</strong> · Mulai{' '}
               <span className="font-mono font-bold text-sky-800">
-                {new Date(session.expiresAt).toLocaleString('id-ID')}
+                {formatWibDateTime(session.startsAt)} WIB
+              </span>{' '}
+              · Tenggat{' '}
+              <span className="font-mono font-bold text-sky-800">
+                {formatWibDateTime(session.expiresAt)} WIB
               </span>
             </div>
             <label
               htmlFor="online-attendance-link"
               className="block text-xs font-bold text-slate-800"
             >
-              Tautan Sesi Aktif
+              Tautan Sesi Presensi
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input

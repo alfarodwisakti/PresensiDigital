@@ -11,7 +11,6 @@ const SUBJECT_ATTENDANCE_EARLY_MINUTES = 15;
 const LATE_AFTER = "08:00:00";
 const ALPA_AFTER = "14:15:00";
 const ONLINE_ATTENDANCE_SESSION_PREFIX = "PRESENSI_DARING_SESSION_";
-const ONLINE_ATTENDANCE_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 // Threshold jarak Euclidean 1:N untuk face-api.js (dlib ResNet-34 raw 128D descriptor).
 // Nilai 0.6 terlalu longgar untuk pencocokan 1:N satu kelas (~32 siswa sebaya) sehingga memicu
 // salah cocok (false positive). 0.48 + margin pemisah ke kandidat ke-2 menjaga presisi tinggi.
@@ -682,6 +681,11 @@ function verifyOnlineAttendanceCandidate(sessionToken, faceDescriptor, faceMesh3
   if (!onlineSession) {
     return { success: false, message: "Tautan presensi tidak valid, sudah ditutup, atau kedaluwarsa." };
   }
+  const startsAt = Number(onlineSession.startsAt || onlineSession.createdAt || 0);
+  if (Date.now() < startsAt) {
+    const formattedStart = Utilities.formatDate(new Date(startsAt), ATTENDANCE_TIME_ZONE, "dd/MM/yyyy HH:mm");
+    return { success: false, message: "Presensi daring belum dibuka. Sesi dimulai pada " + formattedStart + " WIB." };
+  }
   return verifyFaceAttendanceCandidate(onlineSession.kelas, faceDescriptor, faceMesh3d);
 }
 
@@ -1236,22 +1240,29 @@ function doPost(e) {
         if (role !== "admin" && !isTeacherRole(role)) {
           return outputJson({ success: false, message: "Hanya Admin atau Guru yang dapat membuat sesi presensi daring." });
         }
+        const startsAt = Number(body.startsAt);
+        const expiresAt = Number(body.expiresAt);
+        if (!Number.isFinite(startsAt) || !Number.isFinite(expiresAt) || startsAt >= expiresAt) {
+          return outputJson({ success: false, message: "Atur tanggal dan jam mulai sebelum tenggat." });
+        }
+        if (expiresAt <= Date.now()) {
+          return outputJson({ success: false, message: "Tenggat presensi harus berada di masa mendatang." });
+        }
         const lock = LockService.getScriptLock();
         lock.waitLock(10000);
         let sessionToken;
-        let expiresAt;
         let kelas;
         try {
           if (removeExpiredOnlineAttendanceSessions() >= 40) {
             return outputJson({ success: false, message: "Terlalu banyak sesi aktif. Tutup sesi yang tidak digunakan, lalu coba lagi." });
           }
           sessionToken = "pds_" + Utilities.getUuid().replace(/-/g, "") + Utilities.getUuid().replace(/-/g, "");
-          expiresAt = Date.now() + ONLINE_ATTENDANCE_SESSION_TTL_MS;
           kelas = asText(body.kelas) || DEFAULT_KELAS;
           const session = {
             kelas: kelas,
             createdBy: asText(userSession.username),
             createdAt: Date.now(),
+            startsAt: startsAt,
             expiresAt: expiresAt,
             closed: false
           };
@@ -1267,8 +1278,10 @@ function doPost(e) {
           attendanceSession: {
             token: sessionToken,
             kelas: kelas,
+            startsAt: startsAt,
             expiresAt: expiresAt,
-            active: true
+            active: true,
+            available: Date.now() >= startsAt
           }
         });
       }
@@ -1282,8 +1295,10 @@ function doPost(e) {
           success: true,
           attendanceSession: {
             kelas: session.kelas,
+            startsAt: Number(session.startsAt || session.createdAt || 0),
             expiresAt: session.expiresAt,
-            active: true
+            active: true,
+            available: Date.now() >= Number(session.startsAt || session.createdAt || 0)
           }
         });
       }

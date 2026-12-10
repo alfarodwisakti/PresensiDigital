@@ -5,6 +5,7 @@ import {
   Compass,
   Dices,
   GraduationCap,
+  Globe,
   LayoutGrid,
   LogOut,
   ScanFace,
@@ -75,6 +76,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       mobilePrimary: true
     },
     {
+      id: 'presensi-daring',
+      label: 'Presensi Daring',
+      shortLabel: 'Daring',
+      icon: Globe,
+      desc: 'Buat tautan sesi kapan pun'
+    },
+    {
       id: 'rekap',
       label: 'Analitik & Rekap',
       shortLabel: 'Rekap',
@@ -114,10 +122,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const isTeacher = isTeacherRole(user?.role);
-  const isPresensiTab =
-    currentTab === 'presensi' ||
-    currentTab === 'presensi-daring' ||
-    currentTab === 'presensi-mapel';
 
   const visibleNavItems =
     user?.role === 'Pengunjung'
@@ -129,6 +133,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             (item) =>
               item.id === 'dashboard' ||
               item.id === 'presensi' ||
+              item.id === 'presensi-daring' ||
               item.id === 'rekap' ||
               item.id === 'rules'
           )
@@ -146,7 +151,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )
     : visibleNavItems;
 
-  const isItemActive = (id: NavTab) => (id === 'presensi' ? isPresensiTab : currentTab === id);
+  const isItemActive = (id: NavTab) => {
+    if (id === 'presensi') {
+      return (
+        currentTab === 'presensi' ||
+        currentTab === 'presensi-mapel' ||
+        (!isTeacher && currentTab === 'presensi-daring')
+      );
+    }
+    return currentTab === id;
+  };
 
   useEffect(() => {
     activeTabButtonRef.current?.scrollIntoView({

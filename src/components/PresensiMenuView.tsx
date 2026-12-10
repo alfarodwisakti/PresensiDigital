@@ -20,11 +20,10 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
   userRole
 }) => {
   const isTeacher = isTeacherRole(userRole);
-  const section = isTeacher
-    ? 'subject'
-    : activeTab === 'presensi-daring'
+  const section =
+    activeTab === 'presensi-daring'
       ? 'online'
-      : activeTab === 'presensi-mapel'
+      : isTeacher || activeTab === 'presensi-mapel'
         ? 'subject'
         : 'daily';
 
@@ -108,7 +107,7 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
       )}
 
       {section === 'daily' && <PresensiView />}
-      {section === 'online' && !isTeacher && <PresensiDaringView />}
+      {section === 'online' && <PresensiDaringView />}
       {section === 'subject' && (
         <PresensiMapelView guruNama={guruNama} userRole={userRole} />
       )}

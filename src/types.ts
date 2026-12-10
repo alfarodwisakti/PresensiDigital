@@ -121,8 +121,10 @@ export interface ApiResponse<T = any> {
   attendanceSession?: {
     token?: string;
     kelas: string;
+    startsAt: number;
     expiresAt: number;
     active: boolean;
+    available: boolean;
   };
   nama?: string;
   nomorQr?: string;

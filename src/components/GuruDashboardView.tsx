@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, CalendarClock, ClipboardCheck, Loader2, RefreshCw } from 'lucide-react';
+import { BarChart3, CalendarClock, ClipboardCheck, Globe, Loader2, RefreshCw } from 'lucide-react';
 import { getTeacherSchedule } from '../services/api';
 import type { TeachingSchedule } from '../types';
 import type { NavTab } from './Sidebar';
@@ -79,6 +79,14 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('presensi-daring')}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-800 active:bg-emerald-900 sm:text-sm"
+          >
+            <Globe aria-hidden="true" className="h-4 w-4" />
+            <span>Presensi Daring</span>
+          </button>
           <button
             type="button"
             onClick={() => onNavigate('rekap')}

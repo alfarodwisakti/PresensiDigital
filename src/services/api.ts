@@ -12,7 +12,7 @@ import {
 } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbyoef9ert2lP-Y0KT8PhKokIkx0Lpkj7zajcJomxDqZRE8c8t2VpWP6KM0djmMWLL9gRA/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbzRC41gVgDVHl4bqVbI2zyWWyWNCn8ApHU9j61feS4ilLsbVRIDe5ZswXPb_cWwa-ed5w/exec";
 
 export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
@@ -35,12 +35,18 @@ export function resetApiUrl(): void {
 export interface OnlineAttendanceSession {
   token?: string;
   kelas: string;
+  startsAt: number;
   expiresAt: number;
   active: boolean;
+  available: boolean;
 }
 
-export async function createOnlineAttendanceSession(kelas: string): Promise<ApiResponse<OnlineAttendanceSession>> {
-  return callAPI("buatSesiPresensiDaring", { kelas });
+export async function createOnlineAttendanceSession(
+  kelas: string,
+  startsAt: number,
+  expiresAt: number
+): Promise<ApiResponse<OnlineAttendanceSession>> {
+  return callAPI("buatSesiPresensiDaring", { kelas, startsAt, expiresAt });
 }
 
 export async function closeOnlineAttendanceSession(token: string): Promise<ApiResponse> {
@@ -48,7 +54,24 @@ export async function closeOnlineAttendanceSession(token: string): Promise<ApiRe
 }
 
 export async function getOnlineAttendanceSession(token: string): Promise<ApiResponse<OnlineAttendanceSession>> {
-  return callAPI("getSesiPresensiDaring", { sessionToken: token });
+  const response = await callAPI("getSesiPresensiDaring", { sessionToken: token });
+  if (response.success && response.attendanceSession) {
+    const startsAt = Number.isFinite(response.attendanceSession.startsAt)
+      ? response.attendanceSession.startsAt
+      : 0;
+    return {
+      ...response,
+      attendanceSession: {
+        ...response.attendanceSession,
+        startsAt,
+        available:
+          typeof response.attendanceSession.available === "boolean"
+            ? response.attendanceSession.available
+            : true
+      }
+    };
+  }
+  return response;
 }
 
 export async function getTeacherSchedule(): Promise<ApiResponse<TeachingSchedule[]>> {
