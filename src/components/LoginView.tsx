@@ -406,6 +406,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               </button>
             </form>
           </div>
+
+          <p className="text-center text-[11px] font-medium text-slate-500">
+            Website by Alfaro
+          </p>
         </section>
       </div>
     </main>
