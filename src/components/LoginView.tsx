@@ -177,8 +177,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         options: {
           redirectTo: new URL('/', window.location.origin).href,
           queryParams: {
-            access_type: 'offline',
-            prompt: 'consent'
+            access_type: 'offline'
           }
         }
       });

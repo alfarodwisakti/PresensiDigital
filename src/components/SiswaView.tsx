@@ -37,10 +37,7 @@ export const SiswaView: React.FC = () => {
   const [faceRegistered, setFaceRegistered] = useState(false);
   const [faceMeshRegistered, setFaceMeshRegistered] = useState(false);
   const [faceDescriptorChanged, setFaceDescriptorChanged] = useState(false);
-  const [faceConsent, setFaceConsent] = useState(false);
   const [showFaceCamera, setShowFaceCamera] = useState(false);
-  const [quickEnrollmentTarget, setQuickEnrollmentTarget] = useState<Siswa | null>(null);
-  const [quickEnrollmentConsent, setQuickEnrollmentConsent] = useState(false);
   const [quickEnrollmentSaving, setQuickEnrollmentSaving] = useState(false);
   const quickEnrollmentTargetRef = useRef<Siswa | null>(null);
 
@@ -61,20 +58,13 @@ export const SiswaView: React.FC = () => {
 
   // R-32 Close dialogs via Escape
   useEffect(() => {
-    if (!deleteTarget && !quickEnrollmentTarget) return;
+    if (!deleteTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (deleteTarget && !deleting) setDeleteTarget(null);
-        if (quickEnrollmentTarget) {
-          quickEnrollmentTargetRef.current = null;
-          setQuickEnrollmentTarget(null);
-          setQuickEnrollmentConsent(false);
-        }
-      }
+      if (e.key === 'Escape' && !deleting) setDeleteTarget(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [deleteTarget, deleting, quickEnrollmentTarget]);
+  }, [deleteTarget, deleting]);
 
   const getFaceSaveVerificationError = (
     students: Siswa[] | null,
@@ -127,11 +117,6 @@ export const SiswaView: React.FC = () => {
 
     if (!cleanQr || !cleanNama) {
       setFormError('Nomor QR dan Nama Lengkap wajib diisi.');
-      return;
-    }
-
-    if (faceDescriptorChanged && faceDescriptor && !faceConsent) {
-      setFormError('Persetujuan siswa dan orang tua/wali diperlukan untuk menyimpan data wajah.');
       return;
     }
 
@@ -202,7 +187,6 @@ export const SiswaView: React.FC = () => {
     setFaceRegistered(Boolean(s.faceRegistered));
     setFaceMeshRegistered(Boolean(s.faceMeshRegistered));
     setFaceDescriptorChanged(false);
-    setFaceConsent(false);
     requestAnimationFrame(() => {
       studentFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -219,7 +203,6 @@ export const SiswaView: React.FC = () => {
     setFaceRegistered(false);
     setFaceMeshRegistered(false);
     setFaceDescriptorChanged(false);
-    setFaceConsent(false);
     setShowFaceCamera(false);
   };
 
@@ -237,7 +220,6 @@ export const SiswaView: React.FC = () => {
       }
 
       quickEnrollmentTargetRef.current = null;
-      setQuickEnrollmentTarget(null);
       setQuickEnrollmentSaving(true);
       showToast(`Pemindaian liveness 3D ${student.nama} selesai. Menyimpan data...`);
       try {
@@ -269,20 +251,7 @@ export const SiswaView: React.FC = () => {
 
   const openQuickEnrollment = (student: Siswa) => {
     quickEnrollmentTargetRef.current = student;
-    setQuickEnrollmentTarget(student);
-    setQuickEnrollmentConsent(false);
-  };
-
-  const startQuickEnrollmentCamera = () => {
-    if (!quickEnrollmentTarget || !quickEnrollmentConsent) return;
-    setQuickEnrollmentTarget(null);
     setShowFaceCamera(true);
-  };
-
-  const cancelQuickEnrollment = () => {
-    quickEnrollmentTargetRef.current = null;
-    setQuickEnrollmentTarget(null);
-    setQuickEnrollmentConsent(false);
   };
 
   const handleDeleteConfirm = async () => {
@@ -559,7 +528,7 @@ export const SiswaView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowFaceCamera(true)}
-                  disabled={!faceConsent || saving}
+                  disabled={saving}
                   className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-800 transition hover:bg-sky-100 disabled:opacity-45"
                 >
                   <Camera aria-hidden="true" className="h-4 w-4 text-sky-700" />
@@ -583,18 +552,6 @@ export const SiswaView: React.FC = () => {
                 )}
               </div>
             </div>
-
-            <label className="mt-3.5 flex items-start gap-2.5 text-xs leading-relaxed text-slate-700">
-              <input
-                type="checkbox"
-                checked={faceConsent}
-                onChange={(event) => setFaceConsent(event.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-400 text-sky-700 focus:ring-sky-700"
-              />
-              <span>
-                Saya telah memperoleh persetujuan siswa dan orang tua/wali untuk merekam serta menyimpan vektor biometrik wajah.
-              </span>
-            </label>
           </div>
 
           <div className="flex items-center gap-3 pt-1">
@@ -825,55 +782,6 @@ export const SiswaView: React.FC = () => {
                 className="min-h-[42px] rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800"
               >
                 {deleting ? 'Menghapus...' : 'Ya, Hapus'}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* Quick Enrollment Consent Modal */}
-      {quickEnrollmentTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="quick-face-consent-title"
-            className="surface-card w-full max-w-md space-y-4 p-6 shadow-xl"
-          >
-            <div>
-              <h2 id="quick-face-consent-title" className="text-lg font-extrabold text-slate-900">
-                Rekam 3D Face Mesh {quickEnrollmentTarget.nama}
-              </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Perekaman memakai verifikasi keaktifan 3D (putar wajah melingkar seperti Face ID) secara lokal di perangkat. Saat presensi harian maupun daring nantinya siswa cukup menatap kamera tanpa perlu liveness. Foto tidak pernah disimpan.
-              </p>
-            </div>
-            <label className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-800">
-              <input
-                type="checkbox"
-                checked={quickEnrollmentConsent}
-                onChange={(event) => setQuickEnrollmentConsent(event.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-slate-400 text-sky-700 focus:ring-sky-700"
-              />
-              <span>
-                Persetujuan siswa dan orang tua/wali sudah diperoleh untuk menyimpan data biometrik wajah.
-              </span>
-            </label>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={cancelQuickEnrollment}
-                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={startQuickEnrollmentCamera}
-                disabled={!quickEnrollmentConsent}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-bold text-white hover:bg-sky-800 disabled:opacity-45"
-              >
-                <Camera aria-hidden="true" className="h-4 w-4" /> Buka Kamera 3D
               </button>
             </div>
           </section>
