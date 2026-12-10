@@ -747,6 +747,90 @@ function getPresensiRows() {
   }));
 }
 
+// === JALUR CEPAT PRESENSI WAJAH ===
+// Roster ringan (tanpa vektor wajah) di-cache 10 menit agar presensi tidak membaca seluruh sheet Siswa.
+const ROSTER_CACHE_TTL_SEC = 600;
+
+function rosterCacheKey(kelas) {
+  return "ROSTER_BASIC_" + normalizeClassKey(kelas || DEFAULT_KELAS);
+}
+
+function getRosterBasic(kelas) {
+  const cache = CacheService.getScriptCache();
+  const key = rosterCacheKey(kelas);
+  const hit = cache.get(key);
+  if (hit) {
+    try { return JSON.parse(hit); } catch (error) { /* lanjut baca sheet */ }
+  }
+  const list = getDaftarSiswa(kelas).map(function (s) {
+    return { nomorQr: s.nomorQr, nama: s.nama, kelas: s.kelas, noOrtu: s.noOrtu };
+  });
+  try { cache.put(key, JSON.stringify(list), ROSTER_CACHE_TTL_SEC); } catch (error) { /* abaikan */ }
+  return list;
+}
+
+function invalidateRosterCache(kelas) {
+  const cache = CacheService.getScriptCache();
+  cache.remove(rosterCacheKey(DEFAULT_KELAS));
+  if (kelas) cache.remove(rosterCacheKey(kelas));
+}
+
+function getAttendanceOperatorSession(token) {
+  const session = getAuthenticatedSession(token);
+  if (!session) return null;
+  const role = asText(session.role).toLowerCase();
+  return (role === "admin" || isTeacherRole(role)) ? session : null;
+}
+
+// Hanya membaca ~500 baris terakhir sheet Presensi (bukan seluruh riwayat) untuk cek presensi hari ini.
+function findAttendanceRecordTail(nomorQr, tanggal) {
+  const sheet = getSpreadsheet().getSheetByName(SHEET_PRESENSI);
+  if (!sheet) return { missingSheet: true };
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) return null;
+
+  const top = sheet.getRange(1, 1, Math.min(30, lastRow), lastCol).getDisplayValues();
+  const headerIdx = findHeaderRowIndex(top, ["nomorqr", "nama", "tanggal"]);
+  const target = asText(nomorQr).toLowerCase();
+
+  if (headerIdx < 0) {
+    const rows = getPresensiRows();
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].nomorQr.toLowerCase() === target && normalizeDate(rows[i].tanggal) === tanggal) {
+        return { status: rows[i].status, metode: rows[i].metode };
+      }
+    }
+    return null;
+  }
+
+  const headers = top[headerIdx].map(function (h) {
+    return asText(h).toLowerCase().replace(/[^a-z0-9]/g, "");
+  });
+  const colTanggal = headers.indexOf("tanggal");
+  const colQr = pickColumnIndex(headers, QR_HEADER_CANDIDATES);
+  const colStatus = headers.indexOf("status");
+  const colMetode = headers.indexOf("metode");
+  if (colTanggal < 0 || colQr < 0) return null;
+
+  const startRow = Math.max(headerIdx + 2, lastRow - 499);
+  const count = lastRow - startRow + 1;
+  if (count <= 0) return null;
+  const rows = sheet.getRange(startRow, 1, count, lastCol).getDisplayValues();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (
+      asText(rows[i][colQr]).toLowerCase() === target &&
+      normalizeDate(rows[i][colTanggal]) === tanggal
+    ) {
+      return {
+        status: colStatus >= 0 ? asText(rows[i][colStatus]) : "",
+        metode: colMetode >= 0 ? asText(rows[i][colMetode]) : ""
+      };
+    }
+  }
+  return null;
+}
+
 function getPresensiMapelRows() {
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_PRESENSI_MAPEL);
@@ -1352,6 +1436,7 @@ function doPost(e) {
           if (!savedDescriptor) return outputJson({ success: false, message: "Descriptor wajah belum berhasil disimpan ke Sheet Siswa." });
         }
         notifyRealtimeClassDataChanged();
+        invalidateRosterCache(kelas);
         return outputJson({ success: true, message: "Siswa berhasil ditambahkan." });
       }
 
@@ -1449,6 +1534,7 @@ function doPost(e) {
               SpreadsheetApp.flush();
             }
             notifyRealtimeClassDataChanged();
+            invalidateRosterCache(body.kelas);
             return outputJson({ success: true, message: "Data siswa berhasil diperbarui." });
           }
         }
@@ -1471,6 +1557,7 @@ function doPost(e) {
           if (asText(values[i][qrCol]).toLowerCase() === nomorQr) {
             sheetSiswa.deleteRow(i + 1);
             notifyRealtimeClassDataChanged();
+            invalidateRosterCache(body.kelas);
             return outputJson({ success: true, message: "Data siswa berhasil dihapus." });
           }
         }
@@ -1976,6 +2063,146 @@ function doPost(e) {
 
         notifyRealtimeClassDataChanged();
         return outputJson({ success: true, nama: student.nama, status: "Hadir", message: student.nama + " berhasil dicatat hadir dengan barcode." });
+      }
+
+      case "getGaleriWajahKelas": {
+        // Galeri wajah dikirim sekali ke perangkat Admin/Guru agar pencocokan 1:N berjalan lokal (<5 ms).
+        const operator = getAttendanceOperatorSession(body.token);
+        if (!operator) {
+          return outputJson({ success: false, message: "Sesi Admin/Guru tidak valid atau telah berakhir. Silakan login ulang." });
+        }
+        const kelasGaleri = asText(body.kelas) || DEFAULT_KELAS;
+        const galeri = getDaftarSiswa(kelasGaleri, true)
+          .filter(function (s) { return s.faceDescriptor; })
+          .map(function (s) {
+            return {
+              nomorQr: s.nomorQr,
+              nama: s.nama,
+              kelas: s.kelas,
+              faceDescriptor: s.faceDescriptor,
+              faceMesh3d: s.faceMesh3d || null,
+              facePoseGallery: s.facePoseGallery || null
+            };
+          });
+        return outputJson({
+          success: true,
+          data: galeri,
+          thresholds: {
+            match: getFaceMatchThreshold(),
+            minMargin: ONLINE_FACE_MATCH_MIN_MARGIN,
+            maxRatio: ONLINE_FACE_MATCH_MAX_RATIO,
+            hybridMaxAppearance: ONLINE_FACE_HYBRID_MAX_APPEARANCE,
+            mesh3dMax: ONLINE_FACE_MESH3D_MAX_DISTANCE
+          }
+        });
+      }
+
+      case "simpanPresensiWajahTerverifikasi": {
+        // Wajah sudah dicocokkan di perangkat Admin/Guru; server hanya mencatat (jalur cepat ~1 detik).
+        const operator = getAttendanceOperatorSession(body.token);
+        if (!operator) {
+          return outputJson({ success: false, message: "Sesi Admin/Guru tidak valid atau telah berakhir. Silakan login ulang." });
+        }
+        const kelasCepat = asText(body.kelas) || DEFAULT_KELAS;
+        const qrCepat = asText(body.nomorQr).toLowerCase();
+        if (!qrCepat) return outputJson({ success: false, message: "Nomor QR siswa kosong." });
+        const siswaCepat = getRosterBasic(kelasCepat).filter(function (s) {
+          return s.nomorQr.toLowerCase() === qrCepat;
+        })[0];
+        if (!siswaCepat) {
+          return outputJson({ success: false, message: "Siswa tidak ditemukan pada kelas " + kelasCepat + ". Muat ulang data siswa." });
+        }
+
+        const waktuCepat = getAttendanceDateTime();
+        const tanggalCepat = waktuCepat.tanggal;
+        const jamCepat = waktuCepat.jam;
+        const statusCepat = resolveAttendanceStatus("Hadir", jamCepat);
+        const metodeCepat = "Wajah";
+        const ketCepat = "Presensi wajah harian";
+
+        const lockCepat = LockService.getScriptLock();
+        lockCepat.waitLock(10000);
+        let sudahAda = null;
+        let diperbaruiAlpa = false;
+        try {
+          sudahAda = findAttendanceRecordTail(siswaCepat.nomorQr, tanggalCepat);
+          if (sudahAda && sudahAda.missingSheet) {
+            return outputJson({ success: false, message: "Sheet '" + SHEET_PRESENSI + "' tidak ditemukan." });
+          }
+          if (
+            sudahAda &&
+            statusCepat === "Terlambat" &&
+            sudahAda.status === "Alpa" &&
+            asText(sudahAda.metode).toLowerCase() === "otomatis"
+          ) {
+            diperbaruiAlpa = updateAutomaticAlpaRecord(
+              getSpreadsheet().getSheetByName(SHEET_PRESENSI),
+              siswaCepat.nomorQr, tanggalCepat, jamCepat, statusCepat, metodeCepat, ketCepat
+            );
+          }
+          if (!sudahAda) {
+            getSpreadsheet().getSheetByName(SHEET_PRESENSI).appendRow([
+              "P-" + Utilities.getUuid().replace(/-/g, ""),
+              tanggalCepat,
+              jamCepat,
+              siswaCepat.nomorQr,
+              siswaCepat.nama,
+              siswaCepat.kelas,
+              statusCepat,
+              metodeCepat,
+              ketCepat
+            ]);
+          }
+        } finally {
+          lockCepat.releaseLock();
+        }
+
+        if (sudahAda && !diperbaruiAlpa) {
+          return outputJson({
+            success: true,
+            duplicate: true,
+            nama: siswaCepat.nama,
+            nomorQr: siswaCepat.nomorQr,
+            status: sudahAda.status || statusCepat,
+            message: siswaCepat.nama + " sudah presensi hari ini; presensi tidak dicatat ulang."
+          });
+        }
+        return outputJson({
+          success: true,
+          nama: siswaCepat.nama,
+          nomorQr: siswaCepat.nomorQr,
+          status: statusCepat,
+          tanggal: tanggalCepat,
+          jam: jamCepat,
+          message: "Wajah cocok dan presensi berhasil dicatat."
+        });
+      }
+
+      case "pascaPresensiWajah": {
+        // Dipanggil di latar belakang setelah presensi tercatat: notifikasi realtime + WhatsApp orang tua.
+        const operator = getAttendanceOperatorSession(body.token);
+        if (!operator) {
+          return outputJson({ success: false, message: "Sesi Admin/Guru tidak valid." });
+        }
+        const kelasPasca = asText(body.kelas) || DEFAULT_KELAS;
+        const qrPasca = asText(body.nomorQr).toLowerCase();
+        const siswaPasca = getRosterBasic(kelasPasca).filter(function (s) {
+          return s.nomorQr.toLowerCase() === qrPasca;
+        })[0];
+        if (!siswaPasca) return outputJson({ success: false, message: "Siswa tidak ditemukan." });
+
+        notifyRealtimeClassDataChanged();
+        const noOrtuPasca = asText(siswaPasca.noOrtu || "");
+        const waPasca = noOrtuPasca
+          ? kirimWaOrtu(
+              siswaPasca.nama,
+              asText(body.status) || "Hadir",
+              noOrtuPasca,
+              asText(body.jam).substring(0, 5),
+              asText(body.tanggal)
+            )
+          : { success: false, message: "Nomor WhatsApp wali murid belum diisi di data siswa." };
+        return outputJson({ success: true, whatsapp: waPasca });
       }
 
       case "simpanPresensiWajahHarian": {

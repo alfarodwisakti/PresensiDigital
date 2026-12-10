@@ -17,6 +17,7 @@ import { LoginView } from './components/LoginView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
 import { DevClockPanel } from './components/DevClockPanel';
 import { getSession, clearSession, saveSession, isTeacherRole } from './services/api';
+import { preloadFaceEngines } from './services/facePreload';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
 
@@ -205,6 +206,11 @@ export default function App() {
 
     setIsReady(true);
   }, []);
+
+  useEffect(() => {
+    if (!isReady || !user || attendanceToken !== null || currentTab !== 'presensi') return;
+    preloadFaceEngines();
+  }, [attendanceToken, currentTab, isReady, user]);
 
   const handleLogout = async () => {
     if (supabase) {
