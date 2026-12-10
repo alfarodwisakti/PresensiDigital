@@ -12,7 +12,7 @@ import {
 } from '../types';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycby-y1DL68okysLRkt-5RXo5beyt13-_IMt-y_rpEPTqKY8-cPnCo48PgTajhEaJ0tk5TA/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbyoef9ert2lP-Y0KT8PhKokIkx0Lpkj7zajcJomxDqZRE8c8t2VpWP6KM0djmMWLL9gRA/exec";
 
 export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
