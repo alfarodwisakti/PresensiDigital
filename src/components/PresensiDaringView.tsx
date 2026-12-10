@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Globe, Link2, Loader2, ShieldCheck, XCircle } from 'lucide-react';
+import QRCode from 'qrcode';
+import { Check, Copy, Globe, Link2, Loader2, MessageCircle, QrCode, ShieldCheck, XCircle } from 'lucide-react';
 import {
   closeOnlineAttendanceSession,
   createOnlineAttendanceSession,
@@ -98,6 +99,8 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [qrCodeDataUrl, setQrCodeDataUrl] = useState('');
+  const [qrCodeError, setQrCodeError] = useState('');
   const selectedSchedule =
     teacherSchedules.find((schedule) => getScheduleKey(schedule) === selectedScheduleKey) || null;
 
@@ -210,6 +213,39 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
   const sessionUrl = session
     ? `${window.location.origin}${window.location.pathname}#presensiDaring=${encodeURIComponent(session.token)}`
     : '';
+  const shareSubject = session?.attendanceMode === 'perMapel'
+    ? `Mapel ${session.mapel || 'yang dijadwalkan'}`
+    : `kelas ${session?.kelas || DEFAULT_KELAS}`;
+  const shareMessage = session
+    ? `Ananda semua silahkan lakukan Presensi kehadiran ${shareSubject} pada hari ini melalui scan wajah pada Link dibawah ini Tenggat waktu Jam : ${formatWibDateTime(session.expiresAt)} WIB\n${sessionUrl}`
+    : '';
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
+
+  useEffect(() => {
+    let active = true;
+    setQrCodeDataUrl('');
+    setQrCodeError('');
+    if (!sessionUrl) return () => {
+      active = false;
+    };
+
+    void QRCode.toDataURL(sessionUrl, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 240,
+      color: { dark: '#0f172a', light: '#ffffff' }
+    })
+      .then((dataUrl) => {
+        if (active) setQrCodeDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (active) setQrCodeError('QR tidak dapat dibuat. Tautan tetap bisa dibagikan atau disalin.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [sessionUrl]);
 
   const handleCreate = async () => {
     if (isTeacher && !selectedSchedule) {
@@ -513,6 +549,41 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
                 )}
                 <span>{copied ? 'Tersalin' : 'Salin Tautan'}</span>
               </button>
+              <a
+                href={whatsappShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-800 active:bg-emerald-900"
+              >
+                <MessageCircle aria-hidden="true" className="h-4 w-4" />
+                <span>Bagikan via WhatsApp</span>
+              </a>
+            </div>
+            <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start">
+              {qrCodeDataUrl ? (
+                <img
+                  src={qrCodeDataUrl}
+                  alt={`QR tautan presensi ${shareSubject}`}
+                  className="h-48 w-48 rounded-lg border border-slate-200 p-2"
+                />
+              ) : (
+                <div
+                  role={qrCodeError ? 'alert' : 'status'}
+                  className="flex h-48 w-48 shrink-0 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs font-medium text-slate-600"
+                >
+                  {qrCodeError ? (
+                    <span>{qrCodeError}</span>
+                  ) : (
+                    <>
+                      <QrCode aria-hidden="true" className="h-7 w-7 text-sky-700" />
+                      <span>Membuat QR tautan...</span>
+                    </>
+                  )}
+                </div>
+              )}
+              <p className="text-center text-xs leading-relaxed text-slate-600 sm:pt-2 sm:text-left">
+                Siswa dapat memindai QR ini untuk membuka tautan presensi {shareSubject.toLowerCase()}.
+              </p>
             </div>
           </div>
         )}
