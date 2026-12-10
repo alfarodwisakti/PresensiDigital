@@ -7,6 +7,7 @@ export interface Siswa {
   noOrtu?: string;
   faceRegistered?: boolean;
   faceMeshRegistered?: boolean;
+  facePoseRegistered?: boolean;
 }
 
 export type StatusPresensi = 'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa';

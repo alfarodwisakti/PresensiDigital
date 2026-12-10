@@ -15,13 +15,14 @@ const ONLINE_ATTENDANCE_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 // Threshold jarak Euclidean 1:N untuk face-api.js (dlib ResNet-34 raw 128D descriptor).
 // Nilai 0.6 terlalu longgar untuk pencocokan 1:N satu kelas (~32 siswa sebaya) sehingga memicu
 // salah cocok (false positive). 0.48 + margin pemisah ke kandidat ke-2 menjaga presisi tinggi.
-const ONLINE_FACE_MATCH_THRESHOLD = 0.48;
-const ONLINE_FACE_MATCH_MIN_MARGIN = 0.06;
-const ONLINE_FACE_MATCH_MAX_RATIO = 0.86;
-const TYPICAL_RAW_FACE_DESCRIPTOR_NORM = 1.35;
+const ONLINE_FACE_MATCH_THRESHOLD = 0.44;
+const ONLINE_FACE_MATCH_MIN_MARGIN = 0.045;
+const ONLINE_FACE_MATCH_MAX_RATIO = 0.89;
+const ONLINE_FACE_DUPLICATE_ENROLL_THRESHOLD = 0.385;
+const TYPICAL_RAW_FACE_DESCRIPTOR_NORM = 1.36;
 const FACE_MESH_3D_DESCRIPTOR_LENGTH = 64;
-const ONLINE_FACE_MESH3D_MAX_DISTANCE = 0.88;
-const ONLINE_FACE_HYBRID_MAX_APPEARANCE = 0.52;
+const ONLINE_FACE_MESH3D_MAX_DISTANCE = 0.78;
+const ONLINE_FACE_HYBRID_MAX_APPEARANCE = 0.45;
 
 // --- KONFIGURASI WHATSAPP GATEWAY ---
 // CATATAN DEPLOY: Web App Apps Script menjalankan SALINAN kode pada saat
@@ -392,7 +393,7 @@ function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
     let nama = asText(row.nama || row["namasiswa"] || row["namalengkap"] || "");
     if (!nama) {
       sampleKeys.forEach(function (k) {
-        if (k === "nomorqr" || k === "noqr" || k === "nis" || k === "nisn" || k === "kode" || k === "id" || k === "kelas" || k === "barcode" || k === "facedescriptor" || k === "facemesh3d") return;
+        if (k === "nomorqr" || k === "noqr" || k === "nis" || k === "nisn" || k === "kode" || k === "id" || k === "kelas" || k === "barcode" || k === "facedescriptor" || k === "facemesh3d" || k === "faceposegallery") return;
         const cell = asText(row[k]);
         if (cell && isNaN(Number(cell)) && cell !== kelas && cell.length > nama.length) nama = cell;
       });
@@ -400,6 +401,7 @@ function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
 
     const parsedDescriptor = parseFaceDescriptor(row.facedescriptor);
     const parsedMesh3d = parseFaceMesh3dDescriptor(row.facemesh3d);
+    const parsedPoseGallery = parseFacePoseGallery(row.faceposegallery);
     const student = {
       nomorQr: nomorQr,
       barcode: barcode || nomorQr,
@@ -407,11 +409,13 @@ function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
       kelas: kelas,
       noOrtu: noOrtu,
       faceRegistered: Boolean(parsedDescriptor),
-      faceMeshRegistered: Boolean(parsedMesh3d)
+      faceMeshRegistered: Boolean(parsedMesh3d),
+      facePoseRegistered: Boolean(parsedPoseGallery && parsedPoseGallery.length > 1)
     };
     if (includeFaceDescriptors) {
       student.faceDescriptor = parsedDescriptor;
       student.faceMesh3d = parsedMesh3d;
+      student.facePoseGallery = parsedPoseGallery;
     }
     return student;
   }).filter(function (s) {
@@ -462,6 +466,28 @@ function parseFaceMesh3dDescriptor(value) {
   var norm = Math.sqrt(sumSquares);
   if (!isFinite(norm) || norm <= 1e-6) return null;
   return descriptor.map(function (v) { return v / norm; });
+}
+
+function parseFacePoseGallery(value) {
+  if (value == null || asText(value) === "") return null;
+  var gallery;
+  if (Array.isArray(value)) {
+    gallery = value;
+  } else {
+    try {
+      gallery = JSON.parse(asText(value));
+    } catch (error) {
+      return null;
+    }
+  }
+  if (!Array.isArray(gallery) || gallery.length === 0 || gallery.length > 10) return null;
+  var validVectors = [];
+  for (var i = 0; i < gallery.length; i++) {
+    var parsed = parseFaceDescriptor(gallery[i]);
+    if (!parsed) return null;
+    validVectors.push(parsed);
+  }
+  return validVectors.length > 0 ? validVectors : null;
 }
 
 function getFaceMesh3dDistance(left, right) {
@@ -524,11 +550,53 @@ function getFaceDescriptorDistance(left, right) {
   }
 
   let squaredDistance = 0;
+  let dotProduct = 0;
   for (let i = 0; i < 128; i++) {
-    const difference = left[i] * leftScale - right[i] * rightScale;
+    const lv = left[i];
+    const rv = right[i];
+    const difference = lv * leftScale - rv * rightScale;
     squaredDistance += difference * difference;
+    dotProduct += lv * rv;
   }
-  return Math.sqrt(squaredDistance);
+  const euclideanDist = Math.sqrt(squaredDistance);
+  const cosSim = Math.max(-1, Math.min(1, dotProduct / (leftNorm * rightNorm)));
+  const angularChordDist = TYPICAL_RAW_FACE_DESCRIPTOR_NORM * Math.sqrt(Math.max(0, 2 * (1 - cosSim)));
+  return 0.5 * euclideanDist + 0.5 * angularChordDist;
+}
+
+function getEffectiveAppearanceDistance(probeDescriptor, candidateDescriptor, candidatePoseGallery) {
+  var masterDist = getFaceDescriptorDistance(probeDescriptor, candidateDescriptor);
+  if (!isFinite(masterDist)) return Infinity;
+  if (Array.isArray(candidatePoseGallery) && candidatePoseGallery.length > 0) {
+    var bestPoseDist = Infinity;
+    for (var i = 0; i < candidatePoseGallery.length; i++) {
+      var d = getFaceDescriptorDistance(probeDescriptor, candidatePoseGallery[i]);
+      if (d < bestPoseDist) bestPoseDist = d;
+    }
+    if (isFinite(bestPoseDist)) {
+      return Math.min(masterDist, 0.35 * masterDist + 0.65 * bestPoseDist);
+    }
+  }
+  return masterDist;
+}
+
+function findConflictingFaceOwner(excludeNomorQr, kelas, faceDescriptor, facePoseGallery) {
+  if (!faceDescriptor) return null;
+  var cleanExclude = asText(excludeNomorQr).toLowerCase();
+  var enrolled = getDaftarSiswa(kelas, true).filter(function (s) {
+    return s.faceDescriptor && s.nomorQr.toLowerCase() !== cleanExclude;
+  });
+  var closest = null;
+  for (var i = 0; i < enrolled.length; i++) {
+    var other = enrolled[i];
+    var distForward = getEffectiveAppearanceDistance(faceDescriptor, other.faceDescriptor, other.facePoseGallery);
+    var distReverse = getEffectiveAppearanceDistance(other.faceDescriptor, faceDescriptor, facePoseGallery);
+    var dist = Math.min(distForward, distReverse);
+    if (dist <= ONLINE_FACE_DUPLICATE_ENROLL_THRESHOLD && (!closest || dist < closest.distance)) {
+      closest = { siswa: other, distance: dist };
+    }
+  }
+  return closest;
 }
 
 function verifyFaceAttendanceCandidate(kelas, faceDescriptor, faceMesh3d) {
@@ -547,19 +615,24 @@ function verifyFaceAttendanceCandidate(kelas, faceDescriptor, faceMesh3d) {
   const threshold = getFaceMatchThreshold();
   const rankedCandidates = enrolledStudents
     .map((student) => {
-      const appearanceDistance = getFaceDescriptorDistance(submittedDescriptor, student.faceDescriptor);
+      const appearanceDistance = getEffectiveAppearanceDistance(
+        submittedDescriptor,
+        student.faceDescriptor,
+        student.facePoseGallery
+      );
       let combinedDistance = appearanceDistance;
       let mesh3dDistance = null;
 
-      if (submittedMesh3d && student.faceMesh3d) {
+      if (appearanceDistance > ONLINE_FACE_HYBRID_MAX_APPEARANCE) {
+        combinedDistance = Infinity;
+      } else if (submittedMesh3d && student.faceMesh3d) {
         mesh3dDistance = getFaceMesh3dDistance(submittedMesh3d, student.faceMesh3d);
-        if (
-          mesh3dDistance > ONLINE_FACE_MESH3D_MAX_DISTANCE ||
-          appearanceDistance > ONLINE_FACE_HYBRID_MAX_APPEARANCE
-        ) {
+        if (mesh3dDistance > ONLINE_FACE_MESH3D_MAX_DISTANCE) {
           combinedDistance = Infinity;
         } else {
-          combinedDistance = 0.78 * appearanceDistance + 0.22 * (mesh3dDistance * 0.52);
+          // Koreksi struktural 3D berpusat-nol: memperkuat pembeda wajah mirip tanpa memberi diskon 0.78x pada orang berbeda
+          const meshDelta = Math.max(-0.015, Math.min(0.065, (mesh3dDistance - 0.30) * 0.14));
+          combinedDistance = Math.max(0, appearanceDistance + meshDelta);
         }
       }
 
@@ -641,6 +714,22 @@ function ensureFaceMesh3dColumn(sheet, headerIndex, headers) {
   }
   sheet.getRange(headerIndex + 1, columnIndex + 1).setValue("Face Mesh 3D");
   headers[columnIndex] = "facemesh3d";
+  return columnIndex;
+}
+
+function ensureFacePoseGalleryColumn(sheet, headerIndex, headers) {
+  var columnIndex = headers.indexOf("faceposegallery");
+  if (columnIndex >= 0) return columnIndex;
+
+  var lastHeaderIndex = headers.length - 1;
+  while (lastHeaderIndex >= 0 && !headers[lastHeaderIndex]) lastHeaderIndex--;
+  columnIndex = lastHeaderIndex + 1;
+
+  if (columnIndex >= sheet.getMaxColumns()) {
+    sheet.insertColumnAfter(sheet.getMaxColumns());
+  }
+  sheet.getRange(headerIndex + 1, columnIndex + 1).setValue("Face Pose Gallery");
+  headers[columnIndex] = "faceposegallery";
   return columnIndex;
 }
 
@@ -1222,12 +1311,23 @@ function doPost(e) {
         if (body.faceMesh3d != null && !faceMesh3d) {
           return outputJson({ success: false, message: "Data geometri 3D Face Mesh tidak valid." });
         }
+        const facePoseGallery = body.facePoseGallery == null ? null : parseFacePoseGallery(body.facePoseGallery);
+        if (faceDescriptor) {
+          const faceConflict = findConflictingFaceOwner(nomorQr, kelas, faceDescriptor, facePoseGallery);
+          if (faceConflict) {
+            return outputJson({
+              success: false,
+              message: "Wajah ini terdeteksi sudah terdaftar atas nama " + faceConflict.siswa.nama + " (" + faceConflict.siswa.nomorQr + "). Pastikan siswa di depan kamera tidak tertukar."
+            });
+          }
+        }
         const sheetValues = sheetSiswa.getDataRange().getDisplayValues();
         const headerIndex = findHeaderRowIndex(sheetValues, QR_HEADER_CANDIDATES.concat(NAMA_HEADER_CANDIDATES));
         if (headerIndex < 0) return outputJson({ success: false, message: "Header kolom siswa tidak ditemukan." });
         const headerRow = sheetValues[headerIndex].map(h => asText(h).toLowerCase().replace(/[^a-z0-9]/g, ""));
         const faceDescriptorCol = ensureFaceDescriptorColumn(sheetSiswa, headerIndex, headerRow);
         const faceMesh3dCol = faceMesh3d ? ensureFaceMesh3dColumn(sheetSiswa, headerIndex, headerRow) : headerRow.indexOf("facemesh3d");
+        const facePoseGalleryCol = facePoseGallery ? ensureFacePoseGalleryColumn(sheetSiswa, headerIndex, headerRow) : headerRow.indexOf("faceposegallery");
         const rowArr = headerRow.map(h => {
           if (h === "nomorqr" || h === "noqr" || h === "nisn" || h === "nis") return nomorQr;
           if (h === "barcode") return asText(body.barcode) || nomorQr;
@@ -1235,12 +1335,16 @@ function doPost(e) {
           if (h === "kelas") return kelas;
           if (h === "facedescriptor") return faceDescriptor ? JSON.stringify(faceDescriptor) : "";
           if (h === "facemesh3d") return faceMesh3d ? JSON.stringify(faceMesh3d) : "";
+          if (h === "faceposegallery") return facePoseGallery ? JSON.stringify(facePoseGallery) : "";
           if (getOrtuHeaderCandidates().indexOf(h.replace(/[^a-z0-9]/g, "")) >= 0) return noOrtu;
           return "";
         });
         rowArr[faceDescriptorCol] = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
         if (faceMesh3dCol >= 0) {
           rowArr[faceMesh3dCol] = faceMesh3d ? JSON.stringify(faceMesh3d) : "";
+        }
+        if (facePoseGalleryCol >= 0) {
+          rowArr[facePoseGalleryCol] = facePoseGallery ? JSON.stringify(facePoseGallery) : "";
         }
         sheetSiswa.appendRow(rowArr);
         if (faceDescriptor) {
@@ -1275,6 +1379,18 @@ function doPost(e) {
         if (hasFaceMesh3d && body.faceMesh3d != null && !faceMesh3d) {
           return outputJson({ success: false, message: "Data geometri 3D Face Mesh tidak valid." });
         }
+        const hasFacePoseGallery = Object.prototype.hasOwnProperty.call(body, "facePoseGallery");
+        const facePoseGallery = body.facePoseGallery == null ? null : parseFacePoseGallery(body.facePoseGallery);
+        if (hasFaceDescriptor && faceDescriptor) {
+          const targetClass = asText(body.kelas) || DEFAULT_KELAS;
+          const faceConflict = findConflictingFaceOwner(nomorQr, targetClass, faceDescriptor, facePoseGallery);
+          if (faceConflict) {
+            return outputJson({
+              success: false,
+              message: "Wajah ini terdeteksi sudah terdaftar atas nama " + faceConflict.siswa.nama + " (" + faceConflict.siswa.nomorQr + "). Pastikan siswa di depan kamera sesuai dengan data yang dipilih."
+            });
+          }
+        }
 
         if (body.noOrtu != null && asText(body.noOrtu) !== "") {
           const cekFormat = normalizeWhatsAppNumber(asText(body.noOrtu));
@@ -1297,18 +1413,28 @@ function doPost(e) {
             if (hasFaceMesh3d && faceMesh3d) {
               faceMesh3dIdx = ensureFaceMesh3dColumn(sheetSiswa, headerIndex, headers);
             }
+            let facePoseGalleryIdx = headers.indexOf("faceposegallery");
+            if (hasFacePoseGallery && facePoseGallery) {
+              facePoseGalleryIdx = ensureFacePoseGalleryColumn(sheetSiswa, headerIndex, headers);
+            }
             if (namaIdx >= 0 && body.nama != null) sheetSiswa.getRange(i + 1, namaIdx + 1).setValue(values[i][namaIdx]);
             if (kelasIdx >= 0 && body.kelas != null) sheetSiswa.getRange(i + 1, kelasIdx + 1).setValue(values[i][kelasIdx]);
             if (ortuIdx >= 0 && body.noOrtu != null) sheetSiswa.getRange(i + 1, ortuIdx + 1).setValue(values[i][ortuIdx]);
             if (hasFaceDescriptor) {
               const serializedDescriptor = faceDescriptor ? JSON.stringify(faceDescriptor) : "";
               sheetSiswa.getRange(i + 1, faceDescriptorIdx + 1).setValue(serializedDescriptor);
-              if (!faceDescriptor && faceMesh3dIdx >= 0) {
-                sheetSiswa.getRange(i + 1, faceMesh3dIdx + 1).setValue("");
+              if (!faceDescriptor) {
+                if (faceMesh3dIdx >= 0) sheetSiswa.getRange(i + 1, faceMesh3dIdx + 1).setValue("");
+                if (facePoseGalleryIdx >= 0) sheetSiswa.getRange(i + 1, facePoseGalleryIdx + 1).setValue("");
               }
               if (hasFaceMesh3d && faceMesh3dIdx >= 0) {
                 sheetSiswa.getRange(i + 1, faceMesh3dIdx + 1).setValue(
                   faceMesh3d ? JSON.stringify(faceMesh3d) : ""
+                );
+              }
+              if (hasFacePoseGallery && facePoseGalleryIdx >= 0) {
+                sheetSiswa.getRange(i + 1, facePoseGalleryIdx + 1).setValue(
+                  facePoseGallery ? JSON.stringify(facePoseGallery) : ""
                 );
               }
               SpreadsheetApp.flush();

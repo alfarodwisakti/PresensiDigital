@@ -43,8 +43,8 @@ import {
 } from '../services/faceWebMlRuntime';
 
 const VERIFICATION_REQUIRED_SAMPLES = 3;
-const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.30;
-const VERIFICATION_MAX_MESH3D_DISTANCE = 0.46;
+const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.25;
+const VERIFICATION_MAX_MESH3D_DISTANCE = 0.42;
 
 interface PresensiDaringSiswaViewProps {
   token: string;

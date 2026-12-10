@@ -29,6 +29,13 @@ export interface FallbackFaceKeypoints {
 export interface Face3dBiometricSample {
   descriptor: number[];
   mesh3d?: number[];
+  poseGallery?: number[][];
+}
+
+export interface MultiPoseEnrollmentResult {
+  descriptor: number[];
+  mesh3d?: number[];
+  poseGallery: number[][];
 }
 
 let faceApiPromise: Promise<typeof FaceApi> | null = null;
@@ -431,22 +438,84 @@ export function releaseFaceRecognitionScratchBuffers(): void {
   }
 }
 
+const TYPICAL_DLIB_RAW_NORM = 1.36;
+
 export function faceDescriptorDistance(left: number[], right: number[]): number {
   if (left.length !== 128 || right.length !== 128) return Infinity;
   let sumSquares = 0;
+  let dot = 0;
+  let leftNormSq = 0;
+  let rightNormSq = 0;
+
   for (let index = 0; index < 128; index += 1) {
-    const diff = left[index] - right[index];
+    const lv = left[index];
+    const rv = right[index];
+    const diff = lv - rv;
     sumSquares += diff * diff;
+    dot += lv * rv;
+    leftNormSq += lv * lv;
+    rightNormSq += rv * rv;
   }
-  return Math.sqrt(sumSquares);
+
+  const leftNorm = Math.sqrt(leftNormSq);
+  const rightNorm = Math.sqrt(rightNormSq);
+  if (!Number.isFinite(leftNorm) || !Number.isFinite(rightNorm) || leftNorm < 1e-6 || rightNorm < 1e-6) {
+    return Infinity;
+  }
+
+  // Normalisasi bila salah satu vektor lama tersimpan sebagai unit-norm (1.0)
+  const leftIsUnit = Math.abs(leftNorm - 1) <= 0.03;
+  const rightIsUnit = Math.abs(rightNorm - 1) <= 0.03;
+  let euclideanDist = Math.sqrt(sumSquares);
+  if (leftIsUnit || rightIsUnit) {
+    const targetNorm = !leftIsUnit ? leftNorm : !rightIsUnit ? rightNorm : TYPICAL_DLIB_RAW_NORM;
+    const ls = targetNorm / leftNorm;
+    const rs = targetNorm / rightNorm;
+    let scaledSq = 0;
+    for (let i = 0; i < 128; i += 1) {
+      const d = left[i] * ls - right[i] * rs;
+      scaledSq += d * d;
+    }
+    euclideanDist = Math.sqrt(scaledSq);
+  }
+
+  // Gabungkan jarak Euclidean dengan jarak sudut kosinus terkalibrasi (kebal fluktuasi kecerahan antar perangkat)
+  const cosSim = Math.max(-1, Math.min(1, dot / (leftNorm * rightNorm)));
+  const angularChordDist = TYPICAL_DLIB_RAW_NORM * Math.sqrt(Math.max(0, 2 * (1 - cosSim)));
+  return 0.5 * euclideanDist + 0.5 * angularChordDist;
 }
 
 export function hybridFace3dDistance(
   left: Face3dBiometricSample,
   right: Face3dBiometricSample
 ): number {
-  const appearanceDist = faceDescriptorDistance(left.descriptor, right.descriptor);
-  if (!Number.isFinite(appearanceDist)) return Infinity;
+  let effectiveAppearance = faceDescriptorDistance(left.descriptor, right.descriptor);
+  if (!Number.isFinite(effectiveAppearance)) return Infinity;
+
+  const gallery =
+    right.poseGallery && right.poseGallery.length > 0
+      ? right.poseGallery
+      : left.poseGallery && left.poseGallery.length > 0
+        ? left.poseGallery
+        : null;
+  const probeDescriptor =
+    right.poseGallery && right.poseGallery.length > 0 ? left.descriptor : right.descriptor;
+
+  if (gallery) {
+    let bestPoseDist = Infinity;
+    for (const poseVec of gallery) {
+      if (Array.isArray(poseVec) && poseVec.length === 128) {
+        const d = faceDescriptorDistance(probeDescriptor, poseVec);
+        if (d < bestPoseDist) bestPoseDist = d;
+      }
+    }
+    if (Number.isFinite(bestPoseDist)) {
+      effectiveAppearance = Math.min(
+        effectiveAppearance,
+        0.35 * effectiveAppearance + 0.65 * bestPoseDist
+      );
+    }
+  }
 
   if (
     left.mesh3d &&
@@ -456,11 +525,13 @@ export function hybridFace3dDistance(
   ) {
     const meshDist = faceMesh3dDistance(left.mesh3d, right.mesh3d);
     if (Number.isFinite(meshDist)) {
-      if (meshDist > 0.88) return Infinity;
-      return 0.78 * appearanceDist + 0.22 * (meshDist * 0.52);
+      if (meshDist > 0.78) return Infinity;
+      // Koreksi struktural berpusat-nol: tidak mengecilkan jarak orang berbeda (mencegah false match)
+      const meshDelta = Math.max(-0.015, Math.min(0.065, (meshDist - 0.30) * 0.14));
+      return Math.max(0, effectiveAppearance + meshDelta);
     }
   }
-  return appearanceDist;
+  return effectiveAppearance;
 }
 
 export function appendConsistentFaceSample(
@@ -534,8 +605,8 @@ export function appendConsistentFace3dSample(
 }
 
 /**
- * Merata-ratakan sampel descriptor wajah TANPA normalisasi L2 ke panjang 1.0
- * agar skala metrik Euclidean ResNet-34 tetap terkalibrasi.
+ * Merata-ratakan sampel descriptor wajah sambil MEMPERTAHANKAN rata-rata panjang L2 asli
+ * sampel inlier (mencegah penyusutan vektor ke titik pusat 0 saat menggabungkan banyak frame/sudut).
  */
 export function averageFaceDescriptors(samples: number[][]): number[] {
   if (samples.length === 0 || samples.some((sample) => sample.length !== 128)) {
@@ -560,15 +631,21 @@ export function averageFaceDescriptors(samples: number[][]): number[] {
     }
   }
 
+  const meanSampleNorm =
+    selectedSamples.reduce((sum, sample) => sum + Math.hypot(...sample), 0) /
+    selectedSamples.length;
+
   const average = selectedSamples[0].map(
     (_, index) =>
       selectedSamples.reduce((sum, sample) => sum + sample[index], 0) / selectedSamples.length
   );
-  const norm = Math.hypot(...average);
-  if (!Number.isFinite(norm) || norm === 0) {
+  const rawAverageNorm = Math.hypot(...average);
+  if (!Number.isFinite(rawAverageNorm) || rawAverageNorm < 1e-6 || !Number.isFinite(meanSampleNorm)) {
     throw new Error('Rata-rata descriptor wajah tidak valid.');
   }
-  return average;
+
+  const scale = meanSampleNorm / rawAverageNorm;
+  return average.map((val) => Number((val * scale).toFixed(5)));
 }
 
 export function averageFace3dBiometricSamples(
@@ -585,5 +662,86 @@ export function averageFace3dBiometricSamples(
   return {
     descriptor: averagedDescriptor,
     mesh3d: averagedMesh3d
+  };
+}
+
+/**
+ * Menyusun profil biometrik Multi-Pose dari pemindaian liveness putar wajah 3D (gaya Face ID):
+ * - Memvalidasi kontinuitas identitas antara pose tengah (frontal) dan setiap sudut tolehan.
+ * - Menghasilkan `descriptor` utama 128D yang seimbang secara simetris (bias yaw/pitch saling meniadakan)
+ *   dengan skala norm L2 asli tetap terjaga.
+ * - Menghasilkan `poseGallery` (hingga 5 vektor referensi sudut: tengah, kiri, kanan, atas, bawah)
+ *   untuk pencocokan presensi instan satu tatapan dari berbagai sudut kamera.
+ */
+export function synthesizeMultiPoseFaceProfile(input: {
+  center: Face3dBiometricSample[];
+  left: Face3dBiometricSample[];
+  right: Face3dBiometricSample[];
+  up: Face3dBiometricSample[];
+  down: Face3dBiometricSample[];
+}): MultiPoseEnrollmentResult {
+  if (input.center.length === 0) {
+    throw new Error('Sampel wajah menghadap lurus (tengah) belum terekam.');
+  }
+
+  const frontalProfile = averageFace3dBiometricSamples(input.center);
+  const frontalDescriptor = frontalProfile.descriptor;
+  const frontalNorm = Math.hypot(...frontalDescriptor);
+  if (!Number.isFinite(frontalNorm) || frontalNorm < 0.5) {
+    throw new Error('Vektor utama wajah frontal tidak valid.');
+  }
+
+  const quantize4 = (vec: number[]) => vec.map((v) => Number(v.toFixed(4)));
+  const poseGallery: number[][] = [quantize4(frontalDescriptor)];
+  const directionalAnchors: number[][] = [];
+
+  const buckets = [input.left, input.right, input.up, input.down];
+  for (const bucket of buckets) {
+    if (bucket.length === 0) continue;
+    const anchor = averageFaceDescriptors(bucket.map((s) => s.descriptor));
+    const distToFrontal = faceDescriptorDistance(frontalDescriptor, anchor);
+    // Tolak bila terjadi pergantian orang/foto di tengah putaran liveness
+    if (!Number.isFinite(distToFrontal) || distToFrontal > 0.56) {
+      throw new Error(
+        'Konsistensi identitas berubah saat memutar wajah. Pastikan hanya satu wajah siswa yang sama di depan kamera.'
+      );
+    }
+    directionalAnchors.push(anchor);
+    poseGallery.push(quantize4(anchor));
+  }
+
+  let masterDescriptor = frontalDescriptor;
+  if (directionalAnchors.length > 0) {
+    const dirMean = frontalDescriptor.map(
+      (_, idx) =>
+        directionalAnchors.reduce((sum, vec) => sum + vec[idx], 0) / directionalAnchors.length
+    );
+    const blended = frontalDescriptor.map((val, idx) => 0.64 * val + 0.36 * dirMean[idx]);
+    const blendedNorm = Math.hypot(...blended);
+    if (Number.isFinite(blendedNorm) && blendedNorm > 1e-6) {
+      const scale = frontalNorm / blendedNorm;
+      masterDescriptor = blended.map((v) => Number((v * scale).toFixed(5)));
+    }
+  }
+
+  // Prioritaskan sampel frontal + seluruh sudut valid untuk tanda tangan kraniofasial 3D Mesh 64D
+  const allMeshCandidates = [
+    ...input.center,
+    ...input.center, // Bobot ganda untuk frontal karena minim distorsi perspektif monokular
+    ...input.left,
+    ...input.right,
+    ...input.up,
+    ...input.down
+  ]
+    .map((s) => s.mesh3d)
+    .filter((m): m is number[] => Array.isArray(m) && m.length === FACE_MESH_3D_DESCRIPTOR_LENGTH);
+
+  const masterMesh3d =
+    allMeshCandidates.length > 0 ? averageFaceMesh3dDescriptors(allMeshCandidates) : undefined;
+
+  return {
+    descriptor: masterDescriptor,
+    mesh3d: masterMesh3d,
+    poseGallery
   };
 }

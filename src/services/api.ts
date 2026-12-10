@@ -351,7 +351,8 @@ function normalizeSiswaRecord(student: any): Siswa {
     kelas: String(student?.kelas ?? student?.Kelas ?? "").trim(),
     noOrtu: noOrtu || undefined,
     faceRegistered: Boolean(student?.faceRegistered),
-    faceMeshRegistered: Boolean(student?.faceMeshRegistered)
+    faceMeshRegistered: Boolean(student?.faceMeshRegistered),
+    facePoseRegistered: Boolean(student?.facePoseRegistered)
   };
 }
 

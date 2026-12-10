@@ -51,7 +51,7 @@ export interface WorkerProcessResponse {
 const DLIB_CHIP_SIZE = 150;
 const DLIB_REL_X = 0.5;
 const DLIB_REL_Y = 0.43;
-const DLIB_REL_SCALE = 0.43;
+const DLIB_REL_SCALE = 0.45;
 
 const RIGID_3D_ANCHOR_INDICES = [
   168, 6, 197, 4, 1, 2, 98, 327, 10, 151, 234, 454
@@ -101,12 +101,13 @@ function getChipContext(): OffscreenCanvasRenderingContext2D {
 
 function drawAlignedChipFromRoi(req: WorkerProcessRequest): Uint8ClampedArray {
   const ctx = getChipContext();
+  const { roiBitmap, roiX, roiY, roiW, roiH, keypoints, faceBox } = req;
+
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, DLIB_CHIP_SIZE, DLIB_CHIP_SIZE);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-
-  const { roiBitmap, roiX, roiY, roiW, roiH, keypoints, pose, faceBox } = req;
+  // Pra-isi latar dengan sampel frame terbentang agar rotasi di dekat tepi frame tidak pernah menghasilkan segitiga hitam (0,0,0) artifisial
+  ctx.drawImage(roiBitmap, 0, 0, roiW, roiH, 0, 0, DLIB_CHIP_SIZE, DLIB_CHIP_SIZE);
 
   if (keypoints) {
     const localLeft = { x: keypoints.leftEye.x - roiX, y: keypoints.leftEye.y - roiY };
@@ -123,23 +124,16 @@ function drawAlignedChipFromRoi(req: WorkerProcessRequest): Uint8ClampedArray {
     const eyeToMouthDist = (leftToMouth + rightToMouth) / 2;
 
     if (eyeDist2d > 8 && eyeToMouthDist > 10) {
+      // Transformasi similaritas 2D isotropik murni sesuai pelatihan asli Dlib ResNet-34 (tanpa distorsi aspek sx != sy)
       const angle = Math.atan2(deltaY, deltaX);
-      const yawRad = ((pose?.yawDeg ?? 0) * Math.PI) / 180;
-      const pitchRad = ((pose?.pitchDeg ?? 0) * Math.PI) / 180;
-      const unforeshortenX = Math.min(1.1, 1 / Math.max(0.88, Math.cos(yawRad)));
-      const unforeshortenY = Math.min(1.1, 1 / Math.max(0.88, Math.cos(pitchRad)));
-
-      const trueEyeToMouth = eyeToMouthDist * unforeshortenY;
-      const baseScale = (DLIB_CHIP_SIZE * DLIB_REL_SCALE) / trueEyeToMouth;
-      const sx = baseScale * unforeshortenX;
-      const sy = baseScale * unforeshortenY;
+      const scale = (DLIB_CHIP_SIZE * DLIB_REL_SCALE) / eyeToMouthDist;
 
       const cosine = Math.cos(angle);
       const sine = Math.sin(angle);
-      const a = sx * cosine;
-      const b = -sy * sine;
-      const c = sx * sine;
-      const d = sy * cosine;
+      const a = scale * cosine;
+      const b = -scale * sine;
+      const c = scale * sine;
+      const d = scale * cosine;
       const refX = (leftEye.x + rightEye.x + mouth.x) / 3;
       const refY = (leftEye.y + rightEye.y + mouth.y) / 3;
       const e = DLIB_CHIP_SIZE * DLIB_REL_X - a * refX - c * refY;

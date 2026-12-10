@@ -393,9 +393,9 @@ export function analyzeFaceMesh3d(
   const noseToEyeRelief = eyeOuterMeanZ - noseTipZ;
   const is3dSurfaceValid =
     Number.isFinite(depthRelief) &&
-    depthRelief >= 0.45 &&
-    depthRelief <= 2.65 &&
-    noseToEyeRelief >= 0.16 &&
+    depthRelief >= 0.36 &&
+    depthRelief <= 3.15 &&
+    noseToEyeRelief >= 0.12 &&
     dot3(ey, { x: 0, y: 1, z: 0 }) > 0.25;
 
   return {
@@ -693,8 +693,10 @@ export function renderFaceMesh3dOverlay(
     const yawRad = (options.analysis.pose.yawDeg * Math.PI) / 180;
     const pitchRad = (options.analysis.pose.pitchDeg * Math.PI) / 180;
     const axisLen = Math.max(18, Math.min(36, drawnW * 0.045));
-    const dirX = (mirrored ? -1 : 1) * Math.sin(yawRad) * axisLen;
-    const dirY = -Math.sin(pitchRad) * axisLen;
+    // ez mengarah ke belakang kepala, sehingga normal depan wajah di citra mentah adalah -sin(yawRad)
+    // dan pada tampilan cermin (mirrored) adalah +sin(yawRad)
+    const dirX = (mirrored ? 1 : -1) * Math.sin(yawRad) * axisLen;
+    const dirY = Math.sin(pitchRad) * axisLen;
 
     ctx.beginPath();
     ctx.moveTo(noseX, noseY);

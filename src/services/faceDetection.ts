@@ -62,13 +62,14 @@ const MP_MOUTH_INDICES = [
 const DLIB_CHIP_SIZE = 150;
 const DLIB_REL_X = 0.5;
 const DLIB_REL_Y = 0.43;
-const DLIB_REL_SCALE = 0.43;
+const DLIB_REL_SCALE = 0.45;
 
 /**
- * Dimensi sisi terpanjang frame khusus inferensi deteksi wajah (misal 1280x720 -> 416x234, 640x480 -> 416x312).
- * Mengurangi beban unggah tekstur GPU ~9.5x tanpa mengurangi kualitas tampilan preview `<video>` HD.
+ * Dimensi sisi terpanjang frame khusus inferensi deteksi wajah (misal 1280x720 -> 640x360).
+ * Menjaga presisi sub-piksel 478 landmark mata/mulut pada jarak berdiri 60-100 cm sekaligus
+ * tetap memangkas beban unggah tekstur GPU hingga 4x dibanding video HD penuh.
  */
-const MAX_DETECTION_INFERENCE_DIM = 416;
+const MAX_DETECTION_INFERENCE_DIM = 640;
 
 /**
  * Throttling jalur cadangan YOLO11: jangan pernah memicu YOLO di setiap frame ruangan kosong!
@@ -116,7 +117,7 @@ function prepareDownscaledInferenceFrame(video: HTMLVideoElement): HTMLCanvasEle
     throw new Error('Gagal menyiapkan buffer inferensi kamera.');
   }
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'low';
+  ctx.imageSmoothingQuality = 'medium';
   ctx.drawImage(video, 0, 0, targetW, targetH);
   return pooledInferenceCanvas;
 }
@@ -344,8 +345,8 @@ export function evaluateFaceFrame(
         fits: false,
         status:
           pose.pitchDeg > 0
-            ? 'Turunkan dagu sedikit agar wajah lurus ke kamera.'
-            : 'Angkat wajah sedikit agar menghadap lurus ke kamera.'
+            ? 'Angkat wajah sedikit agar menghadap lurus ke kamera.'
+            : 'Turunkan dagu sedikit agar wajah lurus ke kamera.'
       };
     }
 
@@ -402,9 +403,9 @@ export function createFaceRecognitionCrop(
   const context = crop.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Gagal menyiapkan area wajah untuk pengenalan.');
   context.setTransform(1, 0, 0, 1, 0, 0);
-  context.clearRect(0, 0, DLIB_CHIP_SIZE, DLIB_CHIP_SIZE);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = 'high';
+  context.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, DLIB_CHIP_SIZE, DLIB_CHIP_SIZE);
 
   const keypoints = face.keypoints;
   if (keypoints) {
@@ -422,22 +423,14 @@ export function createFaceRecognitionCrop(
 
     if (eyeDist2d > 8 && eyeToMouthDist > 10) {
       const angle = Math.atan2(deltaY, deltaX);
-      const yawRad = ((face.mesh3d?.pose.yawDeg ?? 0) * Math.PI) / 180;
-      const pitchRad = ((face.mesh3d?.pose.pitchDeg ?? 0) * Math.PI) / 180;
-      const unforeshortenX = Math.min(1.1, 1 / Math.max(0.88, Math.cos(yawRad)));
-      const unforeshortenY = Math.min(1.1, 1 / Math.max(0.88, Math.cos(pitchRad)));
-
-      const trueEyeToMouth = eyeToMouthDist * unforeshortenY;
-      const baseScale = (DLIB_CHIP_SIZE * DLIB_REL_SCALE) / trueEyeToMouth;
-      const sx = baseScale * unforeshortenX;
-      const sy = baseScale * unforeshortenY;
+      const scale = (DLIB_CHIP_SIZE * DLIB_REL_SCALE) / eyeToMouthDist;
 
       const cosine = Math.cos(angle);
       const sine = Math.sin(angle);
-      const a = sx * cosine;
-      const b = -sy * sine;
-      const c = sx * sine;
-      const d = sy * cosine;
+      const a = scale * cosine;
+      const b = -scale * sine;
+      const c = scale * sine;
+      const d = scale * cosine;
       const refX = (leftEye.x + rightEye.x + mouth.x) / 3;
       const refY = (leftEye.y + rightEye.y + mouth.y) / 3;
       const e = DLIB_CHIP_SIZE * DLIB_REL_X - a * refX - c * refY;

@@ -158,9 +158,10 @@ export async function processAlignedFaceFrame(
 
   const vw = video.videoWidth;
   const vh = video.videoHeight;
-  // Margin 65% di sekitar kotak wajah memastikan rotasi roll hingga 25 derajat tidak memotong tepi chip 150x150
-  const marginX = Math.max(48, face.width * 0.65);
-  const marginY = Math.max(48, face.height * 0.65);
+  // Margin 105% di sekitar kotak wajah memastikan chip Dlib 150x150 beserta rotasi kepala tidak memotong batas ROI
+  const baseSpan = Math.max(face.width, face.height);
+  const marginX = Math.max(72, baseSpan * 1.05);
+  const marginY = Math.max(72, baseSpan * 1.05);
   const roiX = Math.max(0, Math.floor(face.x - marginX));
   const roiY = Math.max(0, Math.floor(face.y - marginY));
   const roiW = Math.min(vw - roiX, Math.ceil(face.width + marginX * 2));

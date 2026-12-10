@@ -42,9 +42,10 @@ import {
 } from '../services/faceWebMlRuntime';
 import type { ApiResponse, MetodePresensi, StatusPresensi } from '../types';
 
-const REQUIRED_FACE_SAMPLES = 2;
-const MAX_SAMPLE_DISTANCE = 0.30;
-const MAX_MESH3D_SAMPLE_DISTANCE = 0.46;
+const REQUIRED_FACE_SAMPLES = 3;
+const MAX_SAMPLE_DISTANCE = 0.24;
+const MAX_MESH3D_SAMPLE_DISTANCE = 0.42;
+const SESSION_ALREADY_ATTENDED_DISTANCE = 0.34;
 
 interface PresensiWajahHarianProps {
   onAttendance: (
@@ -344,7 +345,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
           if (
             attendedFaceSamplesRef.current.some(
               (attended) =>
-                hybridFace3dDistance(attended, averagedSample) <= MAX_SAMPLE_DISTANCE
+                hybridFace3dDistance(attended, averagedSample) <= SESSION_ALREADY_ATTENDED_DISTANCE
             )
           ) {
             setStatus('Siswa ini sudah diproses pada sesi kamera 3D ini.');
