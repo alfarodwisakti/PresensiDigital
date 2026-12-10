@@ -32,6 +32,12 @@ import {
 } from '../services/api';
 import { Siswa, StatusPresensi, MetodePresensi } from '../types';
 import { PresensiWajahHarian } from './PresensiWajahHarian';
+import {
+  prefetchVoiceAnnouncement,
+  speakAttendanceDuplicate,
+  speakAttendanceSuccess,
+  stopVoiceAnnouncement
+} from '../services/voiceService';
 
 interface SessionLogItem {
   nomorQr: string;
@@ -140,21 +146,6 @@ export const PresensiView: React.FC = () => {
     }
   };
 
-  const speak = (text: string) => {
-    try {
-      if (!('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'id-ID';
-      utterance.rate = 1.25;
-      utterance.pitch = 1.1;
-      utterance.volume = 1;
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      // Abaikan
-    }
-  };
-
   const triggerScanFeedback = (feedback: ScanFeedback, durationMs: number = 900) => {
     if (feedbackTimeoutRef.current) {
       clearTimeout(feedbackTimeoutRef.current);
@@ -230,6 +221,7 @@ export const PresensiView: React.FC = () => {
   }, [isFullscreenScan]);
 
   useEffect(() => {
+    void prefetchVoiceAnnouncement();
     const loadStudents = async () => {
       const res = await callAPI('getDaftarSiswa', { kelas: DEFAULT_KELAS });
       if (res.success && Array.isArray(res.data)) {
@@ -268,9 +260,7 @@ export const PresensiView: React.FC = () => {
         clearTimeout(feedbackTimeoutRef.current);
         feedbackTimeoutRef.current = null;
       }
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopVoiceAnnouncement();
     };
   }, []);
 
@@ -324,6 +314,9 @@ export const PresensiView: React.FC = () => {
 
     if (res.success) {
       if (res.duplicate) {
+        if (metode !== 'Wajah') {
+          void speakAttendanceDuplicate(res.nama || payloadNama);
+        }
         showNotification(
           res.message || 'Siswa sudah presensi hari ini. WhatsApp tidak dikirim ulang.',
           true
@@ -345,6 +338,9 @@ export const PresensiView: React.FC = () => {
       }
       const studentName = res.nama || 'Siswa';
       const finalStatus = res.status || statusInput;
+      if (metode !== 'Wajah') {
+        void speakAttendanceSuccess(studentName);
+      }
       const recordedNomorQr = res.nomorQr || nomorQr;
       const attendanceMessage = `Presensi Berhasil: ${studentName} (${recordedNomorQr}), Status: ${finalStatus}`;
       if (res.whatsapp && !res.whatsapp.success) {
@@ -443,7 +439,6 @@ export const PresensiView: React.FC = () => {
             });
 
             if (result.success && result.duplicate) {
-              speak('Hebat!');
               triggerScanFeedback({
                 type: 'duplicate',
                 nama: result.nama,

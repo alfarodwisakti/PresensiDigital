@@ -15,6 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
+import { speakStudentSpinCall } from '../services/voiceService';
 import { Siswa } from '../types';
 import { FaceEnrollmentCamera } from './FaceEnrollmentCamera';
 
@@ -316,6 +317,7 @@ export const SiswaView: React.FC = () => {
 
     const nextPick = siswaList[Math.floor(Math.random() * siswaList.length)];
     setRandomPick(nextPick);
+    void speakStudentSpinCall(nextPick.nama);
     showToast(`Dipanggil: ${nextPick.nama}`, 'success');
   };
 

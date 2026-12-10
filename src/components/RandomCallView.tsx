@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dice5, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { callAPI, DEFAULT_KELAS } from '../services/api';
+import {
+  prefetchVoiceAnnouncement,
+  speakStudentSpinCall,
+  stopVoiceAnnouncement
+} from '../services/voiceService';
 import { Siswa } from '../types';
 
 const SOUND_ENABLED_KEY = 'presensi_random_call_sound';
@@ -33,6 +38,7 @@ export const RandomCallView: React.FC = () => {
   useEffect(
     () => () => {
       if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+      stopVoiceAnnouncement();
     },
     []
   );
@@ -116,26 +122,10 @@ export const RandomCallView: React.FC = () => {
       );
     });
 
-    const speech = window.speechSynthesis;
-    if (student && speech && 'speechSynthesis' in window) {
-      const utterance = new SpeechSynthesisUtterance(normalizeForSpeech(student.nama));
-      utterance.lang = 'id-ID';
-      utterance.rate = 0.9;
-      utterance.pitch = 1.0;
-      utterance.volume = 1;
-
-      const voices = speech.getVoices();
-      const preferredVoice =
-        voices.find((voice) => /id-ID|indonesian|indonesia/i.test(voice.lang)) ||
-        voices.find((voice) => /^id/i.test(voice.lang)) ||
-        voices[0];
-
-      if (preferredVoice) {
-        utterance.voice = preferredVoice;
-      }
-
-      speech.cancel();
-      setTimeout(() => speech.speak(utterance), 150);
+    if (student) {
+      void speakStudentSpinCall(student.nama, {
+        delayMs: 180
+      });
     }
   };
 
@@ -168,6 +158,9 @@ export const RandomCallView: React.FC = () => {
 
     setIsCalling(true);
     setWheelRotation(nextRotation);
+    if (soundEnabled) {
+      void prefetchVoiceAnnouncement();
+    }
     if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
     spinTimeoutRef.current = setTimeout(() => {
       setSelected(nextSelected);
@@ -183,6 +176,7 @@ export const RandomCallView: React.FC = () => {
       clearTimeout(spinTimeoutRef.current);
       spinTimeoutRef.current = null;
     }
+    stopVoiceAnnouncement();
     setIsCalling(false);
     setSelected(null);
     previousSelectedRef.current = null;

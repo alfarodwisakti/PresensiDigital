@@ -41,6 +41,12 @@ import {
   type AdaptiveCameraLoopHandle,
   type CameraActivityHint
 } from '../services/faceWebMlRuntime';
+import {
+  prefetchVoiceAnnouncement,
+  speakAttendanceDuplicate,
+  speakAttendanceSuccess,
+  stopVoiceAnnouncement
+} from '../services/voiceService';
 
 const VERIFICATION_REQUIRED_SAMPLES = 3;
 const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.25;
@@ -181,6 +187,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         void document.exitFullscreen().catch(() => undefined);
       }
       if (audioContextRef.current) void audioContextRef.current.close();
+      stopVoiceAnnouncement();
     },
     []
   );
@@ -282,15 +289,21 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         playFeedbackSound(false);
         return;
       }
+      const confirmedName = response.nama || verifiedAttendance.nama;
       setCompleted(true);
       setSubmission({
         message: response.duplicate
           ? response.message || 'Presensi siswa ini sudah tercatat hari ini.'
-          : `Presensi ${response.nama || verifiedAttendance.nama} berhasil disimpan dengan status ${response.status || 'Hadir'}.`,
+          : `Presensi ${confirmedName} berhasil disimpan dengan status ${response.status || 'Hadir'}.`,
         error: false
       });
       setVerifiedAttendance(null);
       playFeedbackSound(true);
+      if (response.duplicate) {
+        void speakAttendanceDuplicate(confirmedName);
+      } else {
+        void speakAttendanceSuccess(confirmedName);
+      }
     } catch {
       setSubmission({
         message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.',
@@ -392,6 +405,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     cameraStartRequestRef.current = true;
     setCameraStarting(true);
     setSubmission(null);
+    void prefetchVoiceAnnouncement();
     setScanStatus('Menyiapkan kamera dan model 3D Face Mesh...');
     samplesRef.current = [];
     try {

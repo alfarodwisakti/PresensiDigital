@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { callAPI, formatTanggal, getTeacherSchedule } from '../services/api';
+import { speakAttendanceSuccess } from '../services/voiceService';
 import type { Siswa, StatusPresensi, TeachingSchedule } from '../types';
 import {
   getDemoClock,
@@ -363,6 +364,7 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
           )
         );
         setBarcodeLog((previous) => [student.nama, ...previous].slice(0, 5));
+        void speakAttendanceSuccess(student.nama);
         setNotice({
           message: `Simulasi barcode berhasil untuk ${student.nama}; tidak ada data disimpan.`,
           isError: false
@@ -406,7 +408,9 @@ export const PresensiMapelView: React.FC<PresensiMapelViewProps> = ({ guruNama, 
               )
             );
           }
-          setBarcodeLog((previous) => [response.nama || code, ...previous].slice(0, 5));
+          const attendedName = response.nama || student?.nama || code;
+          setBarcodeLog((previous) => [attendedName, ...previous].slice(0, 5));
+          void speakAttendanceSuccess(attendedName);
           setNotice({
             message: response.message || 'Presensi barcode berhasil dicatat.',
             isError: false

@@ -41,6 +41,11 @@ import {
   type CameraActivityHint
 } from '../services/faceWebMlRuntime';
 import type { ApiResponse, MetodePresensi, StatusPresensi } from '../types';
+import {
+  prefetchVoiceAnnouncement,
+  speakAttendanceSuccess,
+  stopVoiceAnnouncement
+} from '../services/voiceService';
 
 const REQUIRED_FACE_SAMPLES = 3;
 const MAX_SAMPLE_DISTANCE = 0.24;
@@ -218,7 +223,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       }
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
       if (audioContextRef.current) void audioContextRef.current.close();
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      stopVoiceAnnouncement();
     },
     []
   );
@@ -255,17 +260,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       console.warn('Suara konfirmasi presensi wajah tidak dapat diputar:', error);
     }
 
-    try {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(`${nama}, presensi berhasil`);
-        utterance.lang = 'id-ID';
-        utterance.rate = 1.15;
-        window.speechSynthesis.speak(utterance);
-      }
-    } catch (error) {
-      console.warn('Suara nama siswa tidak dapat diputar:', error);
-    }
+    void speakAttendanceSuccess(nama);
   };
 
   const processSingleFrame = async (): Promise<CameraActivityHint> => {
@@ -449,6 +444,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     attendedStudentsRef.current.clear();
     attendedFaceSamplesRef.current = [];
     lastUnmatchedAtRef.current = 0;
+    void prefetchVoiceAnnouncement();
     samplesRef.current = [];
 
     try {
