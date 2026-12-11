@@ -35,7 +35,7 @@
 }
 
 html {
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   scroll-padding-top: 6rem;
   scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
 }
