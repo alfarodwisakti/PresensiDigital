@@ -491,11 +491,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         throw new Error('Browser ini tidak mendukung akses kamera.');
       }
 
-      const [landmarker] = await Promise.all([
+      const modelsPromise = Promise.all([
         loadFaceMesh3dLandmarker(),
         loadFaceRecognitionModel()
       ]);
-      landmarkerRef.current = landmarker;
 
       const video = videoRef.current;
       if (!video) throw new Error('Tampilan kamera tidak tersedia.');
@@ -506,6 +505,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       streamRef.current = stream;
       video.srcObject = stream;
       await video.play();
+      setScanStatus('Kamera aktif. Menyiapkan model wajah untuk pemindaian...');
+      const [landmarker] = await modelsPromise;
+      landmarkerRef.current = landmarker;
       scanningRef.current = true;
       setCameraStarting(false);
       setIsScanning(true);
@@ -662,7 +664,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     aria-hidden="true"
                     className={`pointer-events-none absolute inset-0 h-full w-full ${
                       isFullscreen ? '' : 'rounded-full'
-                    } ${isScanning ? '' : 'invisible'}`}
+                    } ${isScanning || cameraStarting ? '' : 'invisible'}`}
                   />
 
                   {isFullscreen && (

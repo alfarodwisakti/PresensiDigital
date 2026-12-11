@@ -173,35 +173,31 @@ input[type="color"] {
  * navigation bar + optional secondary mode switcher or camera HUD).
  */
 .liquid-glass {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.80) 0%,
-    rgba(242, 249, 255, 0.60) 50%,
-    rgba(255, 255, 255, 0.76) 100%
-  );
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  background:
+    radial-gradient(120% 160% at 4% 0%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.34) 38%, transparent 70%),
+    linear-gradient(132deg, rgba(255, 255, 255, 0.70), rgba(224, 242, 254, 0.42) 52%, rgba(255, 255, 255, 0.76));
+  -webkit-backdrop-filter: blur(28px) saturate(195%) brightness(1.04);
+  backdrop-filter: blur(28px) saturate(195%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.88);
   box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.06),
-    0 14px 32px -12px rgba(3, 105, 161, 0.14),
+    0 8px 28px rgba(15, 23, 42, 0.08),
+    0 20px 42px -28px rgba(2, 132, 199, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    inset 0 -1px 0 rgba(3, 105, 161, 0.11);
+    inset 0 -1px 0 rgba(148, 163, 184, 0.18);
 }
 
 /* Dark Optical Liquid Glass strictly for HUD controls floating above live camera video */
 .liquid-glass-dark {
-  background: linear-gradient(
-    135deg,
-    rgba(15, 23, 42, 0.72) 0%,
-    rgba(12, 30, 53, 0.58) 100%
-  );
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background:
+    radial-gradient(130% 150% at 0% 0%, rgba(255, 255, 255, 0.20), transparent 58%),
+    linear-gradient(135deg, rgba(30, 41, 59, 0.76), rgba(8, 24, 43, 0.66));
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
   box-shadow:
-    0 10px 26px -8px rgba(2, 6, 23, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    0 12px 30px -8px rgba(2, 6, 23, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -1px 0 rgba(148, 163, 184, 0.12);
 }
 
 /* Solid Crisp Architectural White Surfaces (No backdrop-filter: keeps R-10 hierarchy sharp) */

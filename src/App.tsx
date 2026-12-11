@@ -232,7 +232,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isReady || !user || attendanceToken !== null || currentTab !== 'presensi') return;
+    if (
+      !isReady ||
+      !user ||
+      attendanceToken !== null ||
+      !['presensi', 'presensi-daring', 'siswa'].includes(currentTab)
+    ) return;
     preloadFaceEngines();
   }, [attendanceToken, currentTab, isReady, user]);
 

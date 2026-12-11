@@ -451,11 +451,10 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Browser ini tidak mendukung akses kamera.');
       }
-      const [landmarker] = await Promise.all([
+      const modelsPromise = Promise.all([
         loadFaceMesh3dLandmarker(),
         loadFaceRecognitionModel()
       ]);
-      landmarkerRef.current = landmarker;
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -470,6 +469,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       if (!video) throw new Error('Pratinjau kamera tidak tersedia.');
       video.srcObject = stream;
       await video.play();
+      setStatus('Kamera aktif. Menyiapkan model wajah untuk pemindaian...');
+      const [landmarker] = await modelsPromise;
+      landmarkerRef.current = landmarker;
       scanningRef.current = true;
       setStarting(false);
       setScanning(true);
@@ -555,7 +557,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
               ? 'absolute inset-0 h-full w-full'
               : 'h-full min-h-[340px] w-full sm:min-h-[380px]'
           } object-cover ${facingMode === 'user' ? '-scale-x-100' : ''} ${
-            scanning ? '' : 'invisible'
+            scanning || starting ? '' : 'invisible'
           }`}
         />
         <canvas
