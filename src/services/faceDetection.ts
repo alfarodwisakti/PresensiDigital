@@ -4,8 +4,10 @@ import {
   type FaceMesh3dAnalysis
 } from './faceMesh3d';
 import {
+  computeFace3dBiometricSample,
   detectFallbackFaceKeypoints,
-  releaseFaceRecognitionScratchBuffers
+  releaseFaceRecognitionScratchBuffers,
+  type Face3dBiometricSample
 } from './faceRecognition';
 import { recordInferenceLatency } from './faceWebMlRuntime';
 import { releaseFaceWorkerBuffers } from './faceWorkerClient';
@@ -95,9 +97,16 @@ function nextTimestamp(landmarker: FaceLandmarker): number {
  * Menurunkan resolusi frame video khusus untuk inferensi deteksi wajah (maks 416px dengan rasio aspek asli)
  * menggunakan satu `<canvas>` terpakai-ulang (zero per-frame DOM allocation).
  */
-function prepareDownscaledInferenceFrame(video: HTMLVideoElement): HTMLCanvasElement {
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
+type FaceDetectionSource = HTMLVideoElement | HTMLImageElement;
+
+function getSourceDimensions(source: FaceDetectionSource): { width: number; height: number } {
+  return 'videoWidth' in source
+    ? { width: source.videoWidth, height: source.videoHeight }
+    : { width: source.naturalWidth, height: source.naturalHeight };
+}
+
+function prepareDownscaledInferenceFrame(source: FaceDetectionSource): HTMLCanvasElement {
+  const { width: vw, height: vh } = getSourceDimensions(source);
   const maxSide = Math.max(vw, vh);
   const scale = maxSide > MAX_DETECTION_INFERENCE_DIM ? MAX_DETECTION_INFERENCE_DIM / maxSide : 1;
   // Pastikan kelipatan genap agar ramah terhadap tekstur GPU / sub-sampling
@@ -118,7 +127,7 @@ function prepareDownscaledInferenceFrame(video: HTMLVideoElement): HTMLCanvasEle
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'medium';
-  ctx.drawImage(video, 0, 0, targetW, targetH);
+  ctx.drawImage(source, 0, 0, targetW, targetH);
   return pooledInferenceCanvas;
 }
 
@@ -170,14 +179,13 @@ function filterSignificantFaces(
 
 function getLandmarkBoxes(
   landmarker: FaceLandmarker,
-  video: HTMLVideoElement
+  source: FaceDetectionSource
 ): DetectedFaceBox[] {
-  const fullWidth = video.videoWidth;
-  const fullHeight = video.videoHeight;
+  const { width: fullWidth, height: fullHeight } = getSourceDimensions(source);
   if (fullWidth <= 0 || fullHeight <= 0) return [];
 
   const t0 = performance.now();
-  const inferenceSurface = prepareDownscaledInferenceFrame(video);
+  const inferenceSurface = prepareDownscaledInferenceFrame(source);
   const result = landmarker.detectForVideo(inferenceSurface, nextTimestamp(landmarker));
   recordInferenceLatency('detect3d', performance.now() - t0);
 
@@ -391,9 +399,11 @@ export function evaluateFaceFrame(
  * (dipakai oleh jalur fallback main-thread; jalur utama menggunakan OffscreenCanvas di Web Worker).
  */
 export function createFaceRecognitionCrop(
-  video: HTMLVideoElement,
+  video: HTMLVideoElement | HTMLImageElement,
   face: DetectedFaceBox
 ): HTMLCanvasElement {
+  const videoWidth = 'videoWidth' in video ? video.videoWidth : video.naturalWidth;
+  const videoHeight = 'videoHeight' in video ? video.videoHeight : video.naturalHeight;
   if (!pooledCropCanvas) {
     pooledCropCanvas = document.createElement('canvas');
     pooledCropCanvas.width = DLIB_CHIP_SIZE;
@@ -405,7 +415,7 @@ export function createFaceRecognitionCrop(
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = 'high';
-  context.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, DLIB_CHIP_SIZE, DLIB_CHIP_SIZE);
+  context.drawImage(video, 0, 0, videoWidth, videoHeight, 0, 0, DLIB_CHIP_SIZE, DLIB_CHIP_SIZE);
 
   const keypoints = face.keypoints;
   if (keypoints) {
@@ -436,21 +446,21 @@ export function createFaceRecognitionCrop(
       const e = DLIB_CHIP_SIZE * DLIB_REL_X - a * refX - c * refY;
       const f = DLIB_CHIP_SIZE * DLIB_REL_Y - b * refX - d * refY;
       context.setTransform(a, b, c, d, e, f);
-      context.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
+      context.drawImage(video, 0, 0, videoWidth, videoHeight);
       context.setTransform(1, 0, 0, 1, 0, 0);
       return crop;
     }
   }
 
   const size = Math.max(face.width, face.height) * 1.18;
-  const sourceSize = Math.min(size, video.videoWidth, video.videoHeight);
+  const sourceSize = Math.min(size, videoWidth, videoHeight);
   const sourceX = Math.max(
     0,
-    Math.min(face.x + face.width / 2 - sourceSize / 2, video.videoWidth - sourceSize)
+    Math.min(face.x + face.width / 2 - sourceSize / 2, videoWidth - sourceSize)
   );
   const sourceY = Math.max(
     0,
-    Math.min(face.y + face.height * 0.53 - sourceSize / 2, video.videoHeight - sourceSize)
+    Math.min(face.y + face.height * 0.53 - sourceSize / 2, videoHeight - sourceSize)
   );
   context.drawImage(
     video,
@@ -594,6 +604,33 @@ export async function detectFacesWithFallback(
   }
 
   return [];
+}
+
+export function detectFacesInImage(
+  image: HTMLImageElement,
+  landmarker: FaceLandmarker
+): DetectedFaceBox[] {
+  if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return [];
+  return getLandmarkBoxes(landmarker, image);
+}
+
+export async function extractFaceSampleFromImage(
+  image: HTMLImageElement,
+  face: DetectedFaceBox
+): Promise<{ ok: boolean; sample?: Face3dBiometricSample; status: string }> {
+  const crop = createFaceRecognitionCrop(image, face);
+  const quality = assessFaceCropQuality(crop);
+  if (!quality.ok) {
+    return {
+      ok: false,
+      status: quality.status || 'Foto wajah kurang jelas. Pilih foto yang terang dan tidak buram.'
+    };
+  }
+  return {
+    ok: true,
+    sample: await computeFace3dBiometricSample(crop, face, image.naturalWidth, image.naturalHeight),
+    status: ''
+  };
 }
 
 /**

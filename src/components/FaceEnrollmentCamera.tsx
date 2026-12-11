@@ -3,6 +3,7 @@ import {
   Box,
   Camera,
   CheckCircle2,
+  ImagePlus,
   Loader2,
   Maximize2,
   Minimize2,
@@ -23,7 +24,9 @@ import {
 } from '../services/faceRecognition';
 import {
   detectFacesWithFallback,
+  detectFacesInImage,
   evaluateFaceFrame,
+  extractFaceSampleFromImage,
   releaseFaceDetectionBuffers
 } from '../services/faceDetection';
 import {
@@ -175,6 +178,10 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
   const [litTicks, setLitTicks] = useState<number[]>([]);
   const [activePointerTick, setActivePointerTick] = useState<number | null>(null);
   const [meshTelemetry, setMeshTelemetry] = useState<FaceMesh3dAnalysis | null>(null);
+  const [mode, setMode] = useState<'camera' | 'upload'>('camera');
+  const [processingImage, setProcessingImage] = useState(false);
+  const [uploadedPreview, setUploadedPreview] = useState('');
+  const uploadedPreviewRef = useRef('');
 
   const playLivenessTone = useCallback((kind: 'step' | 'complete') => {
     try {
@@ -302,6 +309,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
   };
 
   useEffect(() => {
+    let effectActive = true;
     mountedRef.current = true;
     const stopCamera = () => {
       scanningRef.current = false;
@@ -339,7 +347,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
     };
 
     const scanFrame = async (): Promise<CameraActivityHint> => {
-      if (!mountedRef.current || !scanningRef.current || phaseRef.current === 'done') {
+      if (!effectActive || !scanningRef.current || phaseRef.current === 'done') {
         return 'idle';
       }
       const video = videoRef.current;
@@ -355,7 +363,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         const faceBox = faces.length === 1 ? faces[0] : null;
         logFaceWebMlPerfSummary('PerekamanFaceID3D');
 
-        if (!mountedRef.current || !scanningRef.current) return 'idle';
+        if (!effectActive || !scanningRef.current) return 'idle';
 
         if (!faceBox) {
           if (phaseRef.current === 'center') {
@@ -419,7 +427,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         if (!isOrbitPhase) {
           stage = 'mengunci jangkar wajah tengah';
           const extracted = await extractAlignedFace3dSampleOptimized(video, faceBox);
-          if (!mountedRef.current || !scanningRef.current) return 'idle';
+          if (!effectActive || !scanningRef.current) return 'idle';
 
           if (!extracted.ok || !extracted.sample) {
             setFrameFits(false);
@@ -500,7 +508,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         if (existingBucket.length < 2) {
           stage = `memetakan sudut 3D (${currentZone})`;
           const extracted = await extractAlignedFace3dSampleOptimized(video, faceBox);
-          if (!mountedRef.current || !scanningRef.current) return 'idle';
+          if (!effectActive || !scanningRef.current) return 'idle';
 
           if (!extracted.ok || !extracted.sample) {
             setStatus(extracted.status);
@@ -584,6 +592,20 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
 
     const startCamera = async () => {
       try {
+        setLoadingModels(true);
+        setError('');
+        setStatus('Memuat model pengenalan wajah...');
+        if (mode === 'upload') {
+          const [landmarker] = await Promise.all([
+            loadFaceMesh3dLandmarker(),
+            loadFaceRecognitionModel()
+          ]);
+          if (!effectActive) return;
+          landmarkerRef.current = landmarker;
+          setLoadingModels(false);
+          setStatus('Pilih foto berisi satu wajah yang jelas untuk mengambil data wajah.');
+          return;
+        }
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Browser ini tidak mendukung akses kamera.');
         }
@@ -591,7 +613,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
           audio: false,
           video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
         });
-        if (!mountedRef.current) {
+        if (!effectActive) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
@@ -606,7 +628,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
           loadFaceRecognitionModel()
         ]);
         landmarkerRef.current = landmarker;
-        if (!mountedRef.current) return;
+        if (!effectActive) return;
         scanningRef.current = true;
         setLoadingModels(false);
         setStatus('Tahap 1: Hadapkan wajah lurus ke tengah lingkaran pemindai.');
@@ -619,7 +641,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
           onFrame: scanFrame
         });
       } catch (cameraError) {
-        if (!mountedRef.current) return;
+        if (!effectActive) return;
         const detail = cameraError instanceof Error ? cameraError.message : String(cameraError);
         console.error('Gagal menyiapkan kamera atau model 3D Face Mesh:', cameraError);
         setLoadingModels(false);
@@ -632,6 +654,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
     void startCamera();
     return () => {
       mountedRef.current = false;
+      effectActive = false;
       scanningRef.current = false;
       if (loopHandleRef.current) {
         loopHandleRef.current.stop();
@@ -650,7 +673,74 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         void document.exitFullscreen().catch(() => undefined);
       }
     };
-  }, [onCapture, playLivenessTone]);
+  }, [mode, onCapture, playLivenessTone]);
+
+  useEffect(() => () => {
+    if (uploadedPreviewRef.current) URL.revokeObjectURL(uploadedPreviewRef.current);
+  }, []);
+
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Pilih file gambar (JPG, PNG, atau WebP).');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setError('Ukuran gambar maksimal 10 MB.');
+      return;
+    }
+    if (!landmarkerRef.current) {
+      setError('Model pengenalan wajah belum siap. Tunggu sebentar lalu coba lagi.');
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    if (uploadedPreviewRef.current) URL.revokeObjectURL(uploadedPreviewRef.current);
+    uploadedPreviewRef.current = previewUrl;
+    setUploadedPreview(previewUrl);
+    setError('');
+    setProcessingImage(true);
+    setStatus('Memeriksa foto dan mengambil data wajah secara lokal...');
+
+    try {
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('Gambar tidak dapat dibuka.'));
+        image.src = previewUrl;
+      });
+      if (
+        image.naturalWidth > 8192 ||
+        image.naturalHeight > 8192 ||
+        image.naturalWidth * image.naturalHeight > 40000000
+      ) {
+        throw new Error('Resolusi gambar terlalu besar. Gunakan foto maksimal 40 megapiksel.');
+      }
+      const faces = detectFacesInImage(image, landmarkerRef.current);
+      if (faces.length !== 1) {
+        throw new Error(
+          faces.length > 1
+            ? 'Foto harus berisi tepat satu wajah.'
+            : 'Wajah tidak terdeteksi. Gunakan foto wajah yang jelas dan menghadap ke depan.'
+        );
+      }
+
+      const extracted = await extractFaceSampleFromImage(image, faces[0]);
+      if (!extracted.ok || !extracted.sample) {
+        throw new Error(extracted.status || 'Data wajah tidak berhasil diambil dari foto.');
+      }
+      if (!mountedRef.current || mode !== 'upload') return;
+      onCapture(extracted.sample.descriptor, extracted.sample.mesh3d, [extracted.sample.descriptor]);
+    } catch (imageError) {
+      const detail = imageError instanceof Error ? imageError.message : String(imageError);
+      setError(detail);
+      setStatus('Periksa foto, lalu pilih gambar lain atau gunakan kamera.');
+    } finally {
+      setProcessingImage(false);
+    }
+  };
 
   const litTickSet = useMemo(() => new Set(litTicks), [litTicks]);
   const completedOrbitCount =
@@ -726,14 +816,16 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
                 aria-hidden="true"
                 className={`h-5 w-5 ${isFullscreen ? 'text-emerald-400' : 'text-sky-700'}`}
               />
-              Pindai Liveness 3D Wajah
+              Rekam Data Wajah
             </h2>
             <p
               className={`mt-0.5 text-xs ${
                 isFullscreen ? 'text-slate-300' : 'text-slate-600'
               }`}
             >
-              Putar wajah melingkar saat perekaman data (presensi harian tetap instan tanpa liveness)
+              {mode === 'camera'
+                ? 'Kamera dengan verifikasi liveness 3D'
+                : 'Unggah foto untuk mengambil data wajah'}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -774,6 +866,39 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
           </div>
         </div>
 
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setMode('camera')}
+            disabled={processingImage}
+            aria-pressed={mode === 'camera'}
+            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${
+              mode === 'camera'
+                ? 'border-sky-600 bg-sky-50 text-sky-900'
+                : 'border-slate-300 bg-white text-slate-700'
+            }`}
+          >
+            <Camera aria-hidden="true" className="h-4 w-4" />
+            Kamera + Liveness
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('upload')}
+            disabled={processingImage}
+            aria-pressed={mode === 'upload'}
+            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${
+              mode === 'upload'
+                ? 'border-sky-600 bg-sky-50 text-sky-900'
+                : 'border-slate-300 bg-white text-slate-700'
+            }`}
+          >
+            <ImagePlus aria-hidden="true" className="h-4 w-4" />
+            Unggah Foto
+          </button>
+        </div>
+
+        {mode === 'camera' ? (
+          <>
         {/* Face ID 64-Tick Orbital Scanner Viewport */}
         <div
           className={`relative mx-auto flex items-center justify-center ${
@@ -1042,6 +1167,59 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
             </div>
           </div>
         </div>
+          </>
+        ) : (
+          <div className="space-y-3">
+            <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold leading-relaxed text-amber-900">
+              Foto diproses hanya di perangkat ini dan tidak disimpan. Unggah hanya foto siswa yang
+              berizin. Metode foto tidak melakukan verifikasi liveness.
+            </p>
+            <label className="block text-sm font-bold text-slate-800" htmlFor="face-enrollment-image">
+              Pilih foto wajah (JPG, PNG, atau WebP; maksimal 10 MB)
+            </label>
+            <input
+              id="face-enrollment-image"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={loadingModels || processingImage}
+              onChange={(event) => void handleImageUpload(event)}
+              className="block min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-sky-50 file:px-3 file:py-1.5 file:font-bold file:text-sky-800 disabled:opacity-60"
+            />
+            {uploadedPreview && (
+              <img
+                src={uploadedPreview}
+                alt="Pratinjau foto yang dipilih"
+                className="mx-auto max-h-56 max-w-full rounded-xl border border-slate-200 object-contain"
+              />
+            )}
+            <p
+              role={error ? 'alert' : 'status'}
+              aria-live="polite"
+              className={`flex min-h-11 items-center gap-2 rounded-xl border px-4 py-3 text-xs font-bold ${
+                error
+                  ? 'border-rose-300 bg-rose-50 text-rose-900'
+                  : 'border-sky-200 bg-sky-50 text-sky-900'
+              }`}
+            >
+              {processingImage || loadingModels ? (
+                <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />
+              ) : (
+                <ScanFace aria-hidden="true" className="h-4 w-4 shrink-0" />
+              )}
+              <span>{error || status}</span>
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+              >
+                <X aria-hidden="true" className="h-4 w-4" />
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );
