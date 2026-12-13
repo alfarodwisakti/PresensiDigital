@@ -32,7 +32,9 @@ create table if not exists public.presensi8g_attendance (
   nama text not null,
   kelas text not null,
   status text not null check (status in ('Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa')),
-  metode text not null check (metode in ('Scan', 'Manual', 'Daring', 'Otomatis')),
+  metode text not null check (
+    metode in ('Scan', 'Manual', 'Wajah', 'Daring', 'Otomatis', 'Barcode')
+  ),
   keterangan text not null default '',
   created_by uuid references auth.users (id),
   created_at timestamptz not null default now(),
@@ -163,7 +165,9 @@ begin
     raise exception 'Status presensi tidak valid.';
   end if;
 
-  if coalesce(p_metode, 'Scan') not in ('Scan', 'Manual', 'Daring', 'Otomatis') then
+  if coalesce(p_metode, 'Scan') not in (
+    'Scan', 'Manual', 'Wajah', 'Daring', 'Otomatis', 'Barcode'
+  ) then
     raise exception 'Metode presensi tidak valid.';
   end if;
 

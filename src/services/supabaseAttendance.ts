@@ -250,6 +250,15 @@ async function recordAttendance(payload: Record<string, unknown>): Promise<ApiRe
   return response;
 }
 
+function getRealtimeStatus(): ApiResponse {
+  return {
+    success: true,
+    data: {
+      configured: Boolean(supabase)
+    }
+  };
+}
+
 export async function callSupabaseAttendanceAPI(
   action: string,
   payload: Record<string, unknown>
@@ -266,6 +275,8 @@ export async function callSupabaseAttendanceAPI(
       return getDailyReport(payload);
     case 'getRekapPeriode':
       return getPeriodReport(payload);
+    case 'getRealtimeStatus':
+      return getRealtimeStatus();
     case 'simpanPresensi':
       return recordAttendance(payload);
     default:

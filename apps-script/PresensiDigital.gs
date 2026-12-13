@@ -381,7 +381,11 @@ function getDaftarSiswa(kelasFilter, includeFaceDescriptors) {
   // Header ternormalisasi untuk penentuan kolom cadangan bila perlu.
   const sampleKeys = Object.keys(rawRows[0]);
 
-  const rows = rawRows.map(function (row) {
+  const rows = rawRows.filter(function (row) {
+    const activeRaw = row.active !== undefined && row.active !== null ? row.active : row.aktif;
+    const activeValue = asText(activeRaw).toLowerCase();
+    return activeValue !== "false" && activeValue !== "0" && activeValue !== "nonaktif";
+  }).map(function (row) {
     const barcode = asText(row.barcode || "");
     const nomorQr = asText(row.nomorQr || row["nomorqr"] || row["noqr"] || row.nis || row.nisn || row.kode || row.id || barcode);
     const noOrtu = asText(row.noOrtu || row["noortu"] || row["nohportu"] || row.notelp || row.notelepon || row.hportu || row.nohp || row.waortu || "");
@@ -1381,6 +1385,185 @@ function doGet(e) {
   })).setMimeType(ContentService.MimeType.JSON);
 }
 
+function normalizeSyncHeader(value) {
+  return asText(value).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function getSyncSheetContext(sheet, keywords, defaultHeaders) {
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, defaultHeaders.length).setValues([defaultHeaders]);
+  }
+  const values = sheet.getDataRange().getDisplayValues();
+  const headerIndex = findHeaderRowIndex(values, keywords);
+  if (headerIndex < 0) {
+    throw new Error("Header sheet '" + sheet.getName() + "' tidak dapat dikenali untuk sinkronisasi.");
+  }
+  return {
+    values: values,
+    headerIndex: headerIndex,
+    headers: values[headerIndex].map(normalizeSyncHeader)
+  };
+}
+
+function ensureSyncSheetColumn(sheet, context, candidates, label) {
+  let columnIndex = pickColumnIndex(context.headers, candidates);
+  if (columnIndex >= 0) return columnIndex;
+
+  columnIndex = context.headers.length;
+  while (columnIndex > 0 && !context.headers[columnIndex - 1]) columnIndex--;
+  if (columnIndex >= sheet.getMaxColumns()) {
+    sheet.insertColumnAfter(sheet.getMaxColumns());
+  }
+  sheet.getRange(context.headerIndex + 1, columnIndex + 1).setValue(label);
+  context.headers[columnIndex] = normalizeSyncHeader(label);
+  return columnIndex;
+}
+
+function findSyncStudentRow(values, headerIndex, qrColumn, nomorQr) {
+  const target = asText(nomorQr).toLowerCase();
+  for (let rowIndex = headerIndex + 1; rowIndex < values.length; rowIndex++) {
+    if (asText(values[rowIndex][qrColumn]).toLowerCase() === target) return rowIndex + 1;
+  }
+  return -1;
+}
+
+function syncSupabaseStudent(record, eventType) {
+  const sheet = getSpreadsheet().getSheetByName(SHEET_DATA_SISWA);
+  if (!sheet) throw new Error("Sheet '" + SHEET_DATA_SISWA + "' tidak ditemukan.");
+  const context = getSyncSheetContext(
+    sheet,
+    ["nomorqr", "nama"],
+    ["Nomor QR", "Barcode", "Nama", "Kelas", "No Ortu", "Active"]
+  );
+  const qrColumn = pickColumnIndex(context.headers, ["nomorqr", "noqr"]);
+  const nameColumn = pickColumnIndex(context.headers, NAMA_HEADER_CANDIDATES);
+  if (qrColumn < 0 || nameColumn < 0) {
+    throw new Error("Sheet Siswa wajib memiliki kolom Nomor QR dan Nama.");
+  }
+
+  const barcodeColumn = ensureSyncSheetColumn(sheet, context, ["barcode"], "Barcode");
+  const classColumn = ensureSyncSheetColumn(sheet, context, KELAS_HEADER_CANDIDATES, "Kelas");
+  const parentColumn = ensureSyncSheetColumn(sheet, context, getOrtuHeaderCandidates(), "No Ortu");
+  const activeColumn = ensureSyncSheetColumn(sheet, context, ["active", "aktif"], "Active");
+  const width = sheet.getLastColumn();
+  const values = sheet.getDataRange().getDisplayValues();
+  const rowNumber = findSyncStudentRow(values, context.headerIndex, qrColumn, record.nomor_qr);
+  const isActive = eventType !== "DELETE" && record.active !== false;
+  const row = rowNumber > 0
+    ? sheet.getRange(rowNumber, 1, 1, width).getValues()[0]
+    : new Array(width).fill("");
+
+  row[qrColumn] = asText(record.nomor_qr);
+  row[barcodeColumn] = asText(record.barcode || record.nomor_qr);
+  row[nameColumn] = asText(record.nama);
+  row[classColumn] = asText(record.kelas);
+  row[parentColumn] = asText(record.no_ortu);
+  row[activeColumn] = isActive;
+
+  if (rowNumber > 0) {
+    sheet.getRange(rowNumber, 1, 1, width).setValues([row]);
+  } else {
+    sheet.getRange(sheet.getLastRow() + 1, 1, 1, width).setValues([row]);
+  }
+  invalidateRosterCache(asText(record.kelas));
+  return { table: "presensi8g_students", operation: rowNumber > 0 ? "updated" : "inserted" };
+}
+
+function syncSupabaseAttendance(record) {
+  const sheet = getSpreadsheet().getSheetByName(SHEET_PRESENSI);
+  if (!sheet) throw new Error("Sheet '" + SHEET_PRESENSI + "' tidak ditemukan.");
+  const context = getSyncSheetContext(
+    sheet,
+    ["nomorqr", "nama"],
+    ["ID", "Tanggal", "Jam", "Nomor QR", "Nama", "Kelas", "Status", "Metode", "Keterangan", "Supabase ID"]
+  );
+  const qrColumn = pickColumnIndex(context.headers, ["nomorqr", "noqr"]);
+  const nameColumn = pickColumnIndex(context.headers, NAMA_HEADER_CANDIDATES);
+  if (qrColumn < 0 || nameColumn < 0) {
+    throw new Error("Sheet Presensi wajib memiliki kolom Nomor QR dan Nama.");
+  }
+
+  const idColumn = pickColumnIndex(context.headers, ["id"]);
+  const dateColumn = ensureSyncSheetColumn(sheet, context, ["tanggal", "attendancedate"], "Tanggal");
+  const timeColumn = ensureSyncSheetColumn(sheet, context, ["jam", "attendancetime"], "Jam");
+  const classColumn = ensureSyncSheetColumn(sheet, context, KELAS_HEADER_CANDIDATES, "Kelas");
+  const statusColumn = ensureSyncSheetColumn(sheet, context, ["status"], "Status");
+  const methodColumn = ensureSyncSheetColumn(sheet, context, ["metode", "method"], "Metode");
+  const noteColumn = ensureSyncSheetColumn(sheet, context, ["keterangan", "note"], "Keterangan");
+  const supabaseIdColumn = ensureSyncSheetColumn(sheet, context, ["supabaseid"], "Supabase ID");
+  const width = sheet.getLastColumn();
+  const values = sheet.getDataRange().getDisplayValues();
+  let rowNumber = -1;
+  const targetDate = normalizeDate(record.attendance_date);
+  const targetQr = asText(record.nomor_qr).toLowerCase();
+
+  for (let rowIndex = context.headerIndex + 1; rowIndex < values.length; rowIndex++) {
+    const existingId = asText(values[rowIndex][supabaseIdColumn]);
+    const existingQr = asText(values[rowIndex][qrColumn]).toLowerCase();
+    const existingDate = normalizeDate(values[rowIndex][dateColumn]);
+    if (existingId === asText(record.id) ||
+      (existingQr === targetQr && existingDate === targetDate)) {
+      rowNumber = rowIndex + 1;
+      break;
+    }
+  }
+
+  const row = rowNumber > 0
+    ? sheet.getRange(rowNumber, 1, 1, width).getValues()[0]
+    : new Array(width).fill("");
+  if (idColumn >= 0 && !asText(row[idColumn])) row[idColumn] = "SB-" + asText(record.id);
+  row[dateColumn] = targetDate;
+  row[timeColumn] = normalizeTime(record.attendance_time);
+  row[qrColumn] = asText(record.nomor_qr);
+  row[nameColumn] = asText(record.nama);
+  row[classColumn] = asText(record.kelas);
+  row[statusColumn] = asText(record.status);
+  row[methodColumn] = asText(record.metode);
+  row[noteColumn] = asText(record.keterangan);
+  row[supabaseIdColumn] = asText(record.id);
+
+  if (rowNumber > 0) {
+    sheet.getRange(rowNumber, 1, 1, width).setValues([row]);
+  } else {
+    sheet.getRange(sheet.getLastRow() + 1, 1, 1, width).setValues([row]);
+  }
+  return { table: "presensi8g_attendance", operation: rowNumber > 0 ? "updated" : "inserted" };
+}
+
+function syncSupabaseWebhookRecord(body) {
+  const configuredSecret = asText(PropertiesService.getScriptProperties().getProperty("SUPABASE_SYNC_SECRET"));
+  const providedSecret = asText(body.syncSecret);
+  if (configuredSecret.length < 32 || providedSecret !== configuredSecret) {
+    return { success: false, message: "Autentikasi sinkronisasi Supabase gagal." };
+  }
+
+  const table = asText(body.table);
+  const eventType = asText(body.eventType).toUpperCase();
+  const record = eventType === "DELETE" ? body.oldRecord : body.record;
+  if (!record || typeof record !== "object") {
+    return { success: false, message: "Payload sinkronisasi tidak memiliki record." };
+  }
+  if (eventType !== "INSERT" && eventType !== "UPDATE" && eventType !== "DELETE") {
+    return { success: false, message: "Jenis event sinkronisasi tidak didukung." };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    let result;
+    if (table === "presensi8g_students") {
+      result = syncSupabaseStudent(record, eventType);
+    } else if (table === "presensi8g_attendance" && eventType !== "DELETE") {
+      result = syncSupabaseAttendance(record);
+    } else {
+      return { success: false, message: "Tabel atau event sinkronisasi tidak didukung." };
+    }
+    return Object.assign({ success: true }, result);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doPost(e) {
   let response = { success: false, message: "Aksi tidak dikenali." };
 
@@ -1392,6 +1575,9 @@ function doPost(e) {
     if (!action) return outputJson({ success: false, message: "Action tidak ditemukan." });
 
     switch (action) {
+      case "syncFromSupabase":
+        return outputJson(syncSupabaseWebhookRecord(body));
+
       case "login": {
         const users = getAdminUsers();
         const matched = users.find((u) => u.username.toLowerCase() === asText(body.username).toLowerCase() && u.password === asText(body.password));
