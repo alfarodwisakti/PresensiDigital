@@ -13,7 +13,7 @@ import {
 import { callSupabaseAttendanceAPI } from './supabaseAttendance';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbx157FD2NZXaBg1bE_60g6FP1N9gBhLDz_oWqogj-zNH7rQlK9ungWS__pw3wLkYObZ2A/exec";
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycby8k11PjlZ188zE-h6APFkdqucu-O-3MIp18GduMil-s3GfMwGTGLqocAR04kfa9B-uEw/exec";
 
 export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
