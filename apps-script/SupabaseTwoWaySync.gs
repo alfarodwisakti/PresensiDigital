@@ -26,6 +26,13 @@
  * CATATAN KEAMANAN: Service Role Key JANGAN pernah ditulis langsung ke file
  * ini bila repo di-commit. Kosongkan konstanta di bawah dan isi lewat
  * Script Properties (SUPABASE_SECRET_KEY).
+ *
+ * ⚠ MODE DEFAULT = SUPABASE SUMBER UTAMA (Source of Truth):
+ *   Arah default adalah PULL (Supabase -> Sheets). Sheet hanya cerminan DB.
+ *   Push dari sheet ke Supabase (PATCH/POST/DELETE) NONAKTIF kecuali:
+ *     TWS_ALLOW_SHEET_PUSH=true  (untuk onChange / edit manual di sheet)
+ *     TWS_PUSH_TO_SUPABASE=true  (untuk time-driven runTwoWaySync)
+ *   Toggle juga tersedia dari menu 🔄 Supabase Sync di sheet.
  * ============================================================================
  */
 
@@ -296,31 +303,60 @@ function syncSheetsToSupabase() {
 
 /**
  * Trigger utama: jalan setiap ada edit / hapus baris di Google Sheets.
- * Alur: push perubahan sheet ke Supabase (PATCH/POST/DELETE), lalu tarik
- * ulang Supabase ke sheet agar keduanya identik. Token penguncian mencegah
- * onChange dipicu berulangan oleh penulisan balik dari skrip sendiri.
+ * MODE SUPABASE = SUMBER UTAMA: push sheet ke Supabase HANYA jika
+ * Script Properties TWS_ALLOW_SHEET_PUSH=true (default: false).
+ * Jika false, perubahan di sheet tidak dikirim ke Supabase; sheet justru
+ * ditarik ulang dari Supabase sehingga data DB tidak pernah tertimpa.
  */
 function onChange(e) {
   const config = twsGetConfig_();
-  const editingToken = PropertiesService.getScriptProperties().getProperty(config.lockTokenKey);
+  const props = PropertiesService.getScriptProperties();
+  const editingToken = props.getProperty(config.lockTokenKey);
   if (editingToken) {
     Logger.log('TWS: onChange diabaikan (skrip sedang menulis sheet sendiri).');
     return;
   }
   const editedSheet = e && e.range ? e.range.getSheet().getName() : null;
   if (editedSheet && editedSheet !== config.sheetName) return; // hanya sheet target
-  Logger.log('TWS: onChange terdeteksi (' + (e && e.editType ? e.editType : 'unknown') + ') pada ' + (editedSheet || '?'));
-  const pushed = syncSheetsToSupabase();
-  if (pushed.success) syncSupabaseToSheets();
+
+  const allowPush = String(props.getProperty('TWS_ALLOW_SHEET_PUSH') || 'false').toLowerCase() === 'true';
+  Logger.log('TWS: onChange terdeteksi (' + (e && e.editType ? e.editType : 'unknown') + ') pada ' +
+    (editedSheet || '?') + '. Push ke Supabase: ' + (allowPush ? 'AKTIF' : 'NONAKTIF (Supabase = sumber utama)'));
+
+  if (allowPush) {
+    const pushed = syncSheetsToSupabase();
+    if (pushed.success) syncSupabaseToSheets();
+  } else {
+    // Kembalikan sheet ke kondisi Supabase agar user melihat data master yang benar.
+    syncSupabaseToSheets();
+  }
 }
 
-/** Fungsi gabungan untuk Time-driven trigger (misal tiap 5 menit). */
+/**
+ * Fungsi utama untuk Time-driven trigger (misal tiap 1-5 menit).
+ * MODE SUPABASE SEBAGAI SUMBER UTAMA (Source of Truth):
+ *   arah default = PULL -> Supabase menimpa Sheets. Jadi kalau Anda merasa
+ *   "Supabase tidak sinkron", jalankan fungsi ini (atau menu
+ *   "Tarik Supabase → Sheets") — sheet akan disamakan dengan data Supabase.
+ *
+ * Push balik ke Supabase hanya terjadi lewat edit manual di sheet yang
+ * terdeteksi onChange, ATAU bila Script Properties TWS_PUSH_TO_SUPABASE=true
+ * pada jadwal ini (hati-hati: bisa menimpa perubahan terakhir di DB).
+ */
 function runTwoWaySync() {
-  Logger.log('TWS: mulai two-way sync terjadwal ' + new Date().toISOString());
-  const pushed = syncSheetsToSupabase();
-  const pulled = syncSupabaseToSheets();
-  Logger.log('TWS: terjadwal selesai. push=' + JSON.stringify(pushed) + ' pull=' + JSON.stringify(pulled));
-  return { push: pushed, pull: pulled };
+  const props = PropertiesService.getScriptProperties();
+  const pushEnabled = String(props.getProperty('TWS_PUSH_TO_SUPABASE') || 'false').toLowerCase() === 'true';
+  Logger.log('TWS: terjadwal berjalan. Mode: SUPABASE = sumber utama (pull). push=' + pushEnabled);
+  let pushResult = null;
+  if (pushEnabled) pushResult = syncSheetsToSupabase();
+  const pullResult = syncSupabaseToSheets();
+  Logger.log('TWS: terjadwal selesai. push=' + JSON.stringify(pushResult) + ' pull=' + JSON.stringify(pullResult));
+  return { push: pushResult, pull: pullResult };
+}
+
+/** Alias agar jelas arahnya: selalu tarik Supabase -> Sheets. Pasang ini sebagai time-driven trigger. */
+function syncScheduled() {
+  return runTwoWaySync();
 }
 
 // ---------------------------------------------------------------------------
@@ -365,10 +401,27 @@ function testSupabaseConnection() {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('🔄 Supabase Sync')
-    .addItem('Tarik Supabase → Sheets', 'syncSupabaseToSheets')
-    .addItem('Kirim Sheets → Supabase', 'syncSheetsToSupabase')
-    .addItem('Two-Way Sync Sekarang', 'runTwoWaySync')
+    .addItem('Tarik Supabase → Sheets (Utama)', 'syncSupabaseToSheets')
+    .addItem('Kirim Sheets → Supabase (Paksa)', 'syncSheetsToSupabase')
+    .addItem('Sync Terjadwal (Pull) Sekarang', 'runTwoWaySync')
     .addItem('Tes Koneksi', 'testSupabaseConnection')
     .addItem('Pasang Trigger Otomatis', 'setupTwoWaySyncTriggers')
+    .addSeparator()
+    .addItem('Mode: Sheets Boleh Push ke Supabase', 'enableSheetPush_')
+    .addItem('Mode: Supabase Saja yang Boleh Menimpa (Default)', 'disableSheetPush_')
     .addToUi();
+}
+
+/** Aktifkan dua arah penuh (sheet boleh PATCH/POST/DELETE ke Supabase). */
+function enableSheetPush_() {
+  PropertiesService.getScriptProperties().setProperty('TWS_ALLOW_SHEET_PUSH', 'true');
+  Logger.log('TWS: TWS_ALLOW_SHEET_PUSH=true (two-way penuh aktif).');
+  SpreadsheetApp.getActiveSpreadsheet().toast('Edit/hapus di sheet AKAN dikirim ke Supabase.', 'Mode Sync', 5);
+}
+
+/** Matikan push dari sheet — Supabase menjadi sumber utama, sheet hanya dicerminkan. */
+function disableSheetPush_() {
+  PropertiesService.getScriptProperties().setProperty('TWS_ALLOW_SHEET_PUSH', 'false');
+  Logger.log('TWS: TWS_ALLOW_SHEET_PUSH=false (Supabase = source of truth).');
+  SpreadsheetApp.getActiveSpreadsheet().toast('Supabase = sumber utama. Sheet hanya ditarik, tidak menimpa DB.', 'Mode Sync', 5);
 }

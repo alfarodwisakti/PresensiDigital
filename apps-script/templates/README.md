@@ -59,7 +59,16 @@ Tanpa konfigurasi frontend, Script Properties, atau koneksi Realtime, kartu mena
 
 ## Sinkronisasi Dua Arah Supabase ↔ Google Sheets (`SupabaseTwoWaySync.gs`)
 
-File [apps-script/SupabaseTwoWaySync.gs](../SupabaseTwoWaySync.gs) menyediakan two-way sync antara tabel PostgreSQL di Supabase (REST API/PostgREST) dan Google Sheets. Default-nya disesuaikan proyek ini: tabel `presensi8g_students`, sheet `Siswa`, primary key `nomor_qr`, kolom `barcode,nama,kelas,no_ortu,active`.
+File [apps-script/SupabaseTwoWaySync.gs](../SupabaseTwoWaySync.gs) menyediakan sync antara tabel PostgreSQL di Supabase (REST API/PostgREST) dan Google Sheets. Default-nya disesuaikan proyek ini: tabel `presensi8g_students`, sheet `Siswa`, primary key `nomor_qr`, kolom `barcode,nama,kelas,no_ortu,active`.
+
+### ⚠️ Mode Default: SUPABASE = SUMBER UTAMA (Source of Truth)
+
+Secara default skrip berjalan **satu arah: Supabase → Sheets**. Data master selalu di Supabase (diisi dari web/app presensi); Google Sheets hanya cerminan yang otomatis disegarkan. Edit/hapus di sheet TIDAK dikirim ke Supabase kecuali Anda mengaktifkannya lewat Script Properties:
+
+- `TWS_ALLOW_SHEET_PUSH=true` → onChange akan mengirim `PATCH`/`POST`/`DELETE` ke Supabase (two-way penuh). Bisa juga ditoggle dari menu **🔄 Supabase Sync > Mode: Sheets Boleh Push ke Supabase** / **Mode: Supabase Saja yang Boleh Menimpa (Default)**.
+- `TWS_PUSH_TO_SUPABASE=true` → time-driven `runTwoWaySync` juga melakukan push (default hanya pull).
+
+Kalau "Supabase tidak sinkron" (perubahan di web tidak muncul di Sheets), penyebabnya biasanya trigger belum terpasang atau permission belum diberi — ikuti langkah 4 di bawah, lalu jalankan `syncSupabaseToSheets()` manual sekali untuk memastikan.
 
 ### Pemasangan
 
