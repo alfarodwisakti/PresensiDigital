@@ -13,7 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { UserSession } from '../types';
-import { isTeacherRole } from '../services/api';
+import { getDisplayRoleLabel, getEffectiveUiRole, isTeacherRole } from '../services/api';
 
 export type NavTab =
   | 'dashboard'
@@ -120,7 +120,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   ];
 
-  const isTeacher = isTeacherRole(user?.role);
+  const effectiveRole = getEffectiveUiRole(user);
+  const isTeacher = isTeacherRole(effectiveRole);
+  const displayRoleLabel = getDisplayRoleLabel(user);
 
   const visibleNavItems =
     user?.role === 'Pengunjung'
@@ -319,10 +321,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-700 text-xs font-extrabold text-white">
                     {user.nama ? user.nama.charAt(0).toUpperCase() : 'U'}
                   </div>
-                  <div className="max-w-[124px] leading-none">
+                  <div className="max-w-[172px] leading-none">
                     <div className="truncate text-xs font-bold text-slate-900">{user.nama}</div>
-                    <div className="mt-0.5 text-[10px] font-semibold text-sky-800">
-                      {user.role || 'Admin'}
+                    <div className="mt-0.5 truncate text-[10px] font-semibold text-sky-800">
+                      {displayRoleLabel}
                     </div>
                   </div>
                 </div>

@@ -1,3 +1,4 @@
+import { deriveTokenFromSessionCode, generateSessionCode } from './sessionCode';
 import type {
   ApiResponse,
   RekapHarianData,
@@ -608,7 +609,8 @@ async function hashToken(token: string): Promise<string> {
 
 async function createOnlineSession(payload: Record<string, unknown>): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
-  const token = randomFaceSessionToken();
+  const sessionCode = generateSessionCode();
+  const token = await deriveTokenFromSessionCode(sessionCode);
   const startsAt = Number(payload.startsAt);
   const expiresAt = Number(payload.expiresAt);
   if (!Number.isFinite(startsAt) || !Number.isFinite(expiresAt) || startsAt >= expiresAt) {
@@ -623,7 +625,7 @@ async function createOnlineSession(payload: Record<string, unknown>): Promise<Ap
   });
   if (error) return failure(`Gagal membuat sesi di Supabase: ${error.message}`);
   if (!data || typeof data !== 'object') return failure('Respons sesi dari Supabase tidak valid.');
-  return { success: true, attendanceSession: { ...data, token } as ApiResponse['attendanceSession'] };
+  return { success: true, attendanceSession: { ...data, token, sessionCode } as ApiResponse['attendanceSession'] };
 }
 
 async function getOnlineSession(payload: Record<string, unknown>): Promise<ApiResponse> {

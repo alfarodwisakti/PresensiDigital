@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Box,
   Check,
   CircleAlert,
@@ -72,9 +73,10 @@ function scheduleAt(timestamp: number, callback: () => void): () => void {
 
 interface PresensiDaringSiswaViewProps {
   token: string;
+  onBackToLogin?: () => void;
 }
 
-export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = ({ token }) => {
+export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = ({ token, onBackToLogin }) => {
   const [session, setSession] = useState<OnlineAttendanceSession | null>(null);
   const [sessionNow, setSessionNow] = useState(Date.now());
   const [loading, setLoading] = useState(true);
@@ -574,8 +576,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       {/* Liquid Glass Top Capsule (R-10 Element #1 on Student Online Portal) */}
       <div className="liquid-glass mb-4 flex w-full max-w-lg items-center justify-between gap-3 rounded-[20px] px-4 py-3">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-700 text-white">
-            <GraduationCap aria-hidden="true" className="h-5 w-5" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#0A264E] shadow-xs">
+            <img src="/icons/icon-192.png?v=2" alt="Logo Presensi 8.G" className="h-full w-full object-cover" />
           </div>
           <div>
             <h1 className="text-base font-extrabold text-slate-900 sm:text-lg">
@@ -588,16 +590,28 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
           </div>
         </div>
 
-        {cameraViewActive && (
-          <button
-            type="button"
-            onClick={() => void (isFullscreen ? exitFullscreen() : enterFullscreen())}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 transition hover:bg-sky-100"
-          >
-            <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
-            <span>Layar Penuh</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {cameraViewActive && (
+            <button
+              type="button"
+              onClick={() => void (isFullscreen ? exitFullscreen() : enterFullscreen())}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 transition hover:bg-sky-100"
+            >
+              <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
+              <span>Layar Penuh</span>
+            </button>
+          )}
+          {onBackToLogin && (
+            <button
+              type="button"
+              onClick={onBackToLogin}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+            >
+              <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+              <span>Kembali</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <section className="surface-card relative z-10 w-full max-w-lg space-y-5 p-5 sm:p-7">

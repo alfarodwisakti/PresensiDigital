@@ -17,6 +17,50 @@ export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
 }
 
+export interface TeacherAdminViewOverride {
+  roleLabel: string;
+}
+
+/**
+ * Guru tertentu dengan tugas khusus (Wali Kelas & Pembimbing Akademik)
+ * memperoleh tampilan antarmuka penuh seperti Admin sambil tetap berstatus Guru.
+ */
+export function getTeacherAdminViewOverride(
+  user?: { nama?: string; username?: string; role?: string } | null
+): TeacherAdminViewOverride | null {
+  if (!user || !isTeacherRole(user.role)) return null;
+  const normalized = `${user.nama || ''} ${user.username || ''}`
+    .toLowerCase()
+    .replace(/[.,_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (normalized.includes('ade irma')) {
+    return { roleLabel: 'Guru · Wali Kelas' };
+  }
+  if (normalized.includes('desi saputri')) {
+    return { roleLabel: 'Guru · Pembimbing Akademik' };
+  }
+  return null;
+}
+
+export function getEffectiveUiRole(
+  user?: { nama?: string; username?: string; role?: string } | null
+): string {
+  if (!user) return '';
+  if (getTeacherAdminViewOverride(user)) return 'Admin';
+  return user.role || '';
+}
+
+export function getDisplayRoleLabel(
+  user?: { nama?: string; username?: string; role?: string } | null
+): string {
+  if (!user) return '';
+  const override = getTeacherAdminViewOverride(user);
+  if (override) return override.roleLabel;
+  return user.role || 'Admin';
+}
+
 const INITIAL_SISWA: Siswa[] = [];
 
 export interface OnlineAttendanceSession {

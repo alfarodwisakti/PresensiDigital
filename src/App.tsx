@@ -16,7 +16,7 @@ import { RulesView } from './components/RulesView';
 import { LoginView } from './components/LoginView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
 import { DevClockPanel } from './components/DevClockPanel';
-import { getSession, clearSession, saveSession, isTeacherRole } from './services/api';
+import { getSession, clearSession, saveSession, isTeacherRole, getEffectiveUiRole } from './services/api';
 import { preloadFaceEngines } from './services/facePreload';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
@@ -104,7 +104,8 @@ export default function App() {
   const brandClickCount = useRef(0);
   const brandClickTimer = useRef<number | null>(null);
   const attendanceToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
-  const isTeacher = isTeacherRole(user?.role);
+  const effectiveRole = getEffectiveUiRole(user);
+  const isTeacher = isTeacherRole(effectiveRole);
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -311,20 +312,20 @@ export default function App() {
               <div className="page-enter">
                 {currentTab === 'dashboard' && (isTeacher
                   ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
-                  : <DashboardView onNavigate={handleSelectTab} userRole={user?.role} />)}
+                  : <DashboardView onNavigate={handleSelectTab} userRole={effectiveRole} />)}
                 {(currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel') && (
                   <PresensiErrorBoundary>
                     <PresensiMenuView
                       activeTab={currentTab}
                       onSelectTab={handleSelectTab}
                       guruNama={user?.nama || user?.username || 'Guru'}
-                      userRole={user?.role || ''}
+                      userRole={effectiveRole}
                     />
                   </PresensiErrorBoundary>
                 )}
                 {currentTab === 'rekap' && (
                   <RekapView
-                    userRole={user?.role}
+                    userRole={effectiveRole}
                     guruNama={user?.nama || user?.username || 'Guru'}
                   />
                 )}

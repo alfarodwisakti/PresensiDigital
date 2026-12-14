@@ -1,21 +1,61 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Chrome,
+  KeyRound,
+  Loader2,
   Lock,
+  X,
   ScanFace,
   ShieldCheck,
   User
 } from 'lucide-react';
-import { callAPI, DEFAULT_KELAS, saveSession } from '../services/api';
+import { callAPI, DEFAULT_KELAS, getOnlineAttendanceSession, saveSession } from '../services/api';
+import { formatSessionCode, resolveSessionInputToToken } from '../services/sessionCode';
 import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
 import { UserSession } from '../types';
 
 interface LoginViewProps {
   onLoginSuccess: (user: UserSession) => void;
+  onEnterOnlineAttendance?: (token: string) => void;
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
+export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnlineAttendance }) => {
+  const [joinModalOpen, setJoinModalOpen] = useState(false);
+  const [sessionCodeInput, setSessionCodeInput] = useState('');
+  const [joiningSession, setJoiningSession] = useState(false);
+  const [joinError, setJoinError] = useState('');
+
+  const handleJoinOnlineSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setJoinError('');
+    const token = await resolveSessionInputToToken(sessionCodeInput);
+    if (!token) {
+      setJoinError('Masukkan kode sesi 6 karakter dari guru (contoh: 8G4 K9P).');
+      return;
+    }
+
+    setJoiningSession(true);
+    try {
+      const response = await getOnlineAttendanceSession(token);
+      if (!response.success || !response.attendanceSession) {
+        setJoinError(response.message || 'Kode sesi tidak ditemukan atau sudah ditutup guru.');
+        return;
+      }
+      setJoinModalOpen(false);
+      setSessionCodeInput('');
+      if (onEnterOnlineAttendance) {
+        onEnterOnlineAttendance(token);
+      } else {
+        window.location.hash = `presensiDaring=${encodeURIComponent(token)}`;
+      }
+    } catch {
+      setJoinError('Gagal memeriksa kode sesi ke server. Periksa koneksi internet Anda.');
+    } finally {
+      setJoiningSession(false);
+    }
+  };
   const logoUrl = new URL('../../LOGO SMP 18 X KELAS 8G.png', import.meta.url).href;
 
   const [username, setUsername] = useState('');
@@ -316,6 +356,28 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           <div className="space-y-4">
             <button
               type="button"
+              onClick={() => {
+                setJoinError('');
+                setJoinModalOpen(true);
+              }}
+              className="group flex min-h-[50px] w-full items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-[#0A264E] via-sky-800 to-teal-700 px-4 py-3 text-left text-white shadow-sm transition hover:brightness-110 active:scale-[0.99]"
+            >
+              <span className="flex items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/15">
+                  <ScanFace aria-hidden="true" className="h-5 w-5 text-emerald-300" />
+                </span>
+                <span className="leading-tight">
+                  <span className="block text-sm font-extrabold">Presensi Daring Siswa</span>
+                  <span className="block text-[11px] font-medium text-sky-100">
+                    Tanpa login · cukup masukkan kode sesi dari guru
+                  </span>
+                </span>
+              </span>
+              <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0 text-sky-200 transition group-hover:translate-x-0.5" />
+            </button>
+
+            <button
+              type="button"
               onClick={handleSupabaseGoogleLogin}
               disabled={loading}
               className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-slate-400 bg-white px-4 py-3 text-sm font-bold text-slate-900 shadow-2xs transition hover:border-slate-600 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50"
@@ -402,6 +464,104 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           </p>
         </section>
       </div>
+
+      {joinModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!joiningSession) setJoinModalOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="join-session-modal-title"
+            className="relative w-full max-w-md rounded-[24px] border border-slate-200 bg-white p-6 shadow-2xl sm:p-7"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setJoinModalOpen(false)}
+              disabled={joiningSession}
+              aria-label="Tutup popup kode sesi"
+              className="absolute top-4 right-4 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50"
+            >
+              <X aria-hidden="true" className="h-4 w-4" />
+            </button>
+
+            <div className="text-center">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-100 text-sky-800">
+                <KeyRound aria-hidden="true" className="h-6 w-6" />
+              </div>
+              <h2
+                id="join-session-modal-title"
+                className="text-xl font-extrabold tracking-tight text-slate-900"
+              >
+                Masukkan Kode Sesi
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                Ketik 6 karakter kode sesi dari guru untuk langsung melakukan presensi wajah tanpa perlu login.
+              </p>
+            </div>
+
+            <form onSubmit={handleJoinOnlineSession} className="mt-5 space-y-4">
+              <div>
+                <label htmlFor="inputSessionCode" className="sr-only">
+                  Kode Sesi Presensi Daring
+                </label>
+                <input
+                  id="inputSessionCode"
+                  type="text"
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={sessionCodeInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw.includes('pds_') || raw.includes('http')) {
+                      setSessionCodeInput(raw);
+                    } else {
+                      setSessionCodeInput(formatSessionCode(raw));
+                    }
+                    if (joinError) setJoinError('');
+                  }}
+                  placeholder="8G4 K9P"
+                  className="control-input min-h-[56px] w-full rounded-2xl border-2 border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-2xl font-extrabold tracking-[0.22em] text-slate-900 uppercase placeholder:text-slate-400 focus:border-sky-600 focus:bg-white"
+                  required
+                />
+              </div>
+
+              {joinError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900"
+                >
+                  <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+                  <span>{joinError}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={joiningSession || !sessionCodeInput.trim()}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-3 text-sm font-extrabold text-white shadow-xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-50"
+              >
+                {joiningSession ? (
+                  <>
+                    <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+                    <span>Memeriksa Kode Sesi...</span>
+                  </>
+                ) : (
+                  <>
+                    <ScanFace aria-hidden="true" className="h-4 w-4" />
+                    <span>Masuk &amp; Pindai Wajah</span>
+                  </>
+                )}
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
     </main>
   );
 };

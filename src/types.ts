@@ -127,6 +127,7 @@ export interface ApiResponse<T = any> {
   data?: T;
   attendanceSession?: {
     token?: string;
+    sessionCode?: string;
     kelas: string;
     startsAt: number;
     expiresAt: number;

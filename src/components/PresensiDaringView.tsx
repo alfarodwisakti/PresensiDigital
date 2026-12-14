@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, Copy, Globe, Link2, Loader2, MessageCircle, QrCode, ShieldCheck, XCircle } from 'lucide-react';
+import { Check, Copy, Globe, KeyRound, Link2, Loader2, MessageCircle, QrCode, ShieldCheck, XCircle } from 'lucide-react';
+import { formatSessionCode } from '../services/sessionCode';
 import {
   closeOnlineAttendanceSession,
   createOnlineAttendanceSession,
@@ -13,6 +14,7 @@ import type { TeachingSchedule } from '../types';
 
 interface ActiveSession {
   token: string;
+  sessionCode?: string;
   kelas: string;
   startsAt: number;
   expiresAt: number;
@@ -99,6 +101,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState('');
   const [qrCodeError, setQrCodeError] = useState('');
   const selectedSchedule =
@@ -301,6 +304,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
       }
       const nextSession = {
         token: result.attendanceSession.token,
+        sessionCode: result.attendanceSession.sessionCode,
         kelas: result.attendanceSession.kelas,
         startsAt: result.attendanceSession.startsAt,
         expiresAt: result.attendanceSession.expiresAt,
@@ -354,6 +358,21 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
     } catch {
       setNotice({
         message: 'Browser membatasi salin otomatis. Salin tautan secara manual dari kolom teks.',
+        error: true
+      });
+    }
+  };
+
+  const handleCopyCode = async () => {
+    if (!session?.sessionCode) return;
+    try {
+      await navigator.clipboard.writeText(session.sessionCode);
+      setCodeCopied(true);
+      setNotice({ message: `Kode sesi ${formatSessionCode(session.sessionCode)} berhasil disalin.`, error: false });
+      window.setTimeout(() => setCodeCopied(false), 2500);
+    } catch {
+      setNotice({
+        message: 'Browser membatasi salin otomatis. Catat kode sesi secara manual.',
         error: true
       });
     }
@@ -522,6 +541,36 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
                 {formatWibDateTime(session.expiresAt)} WIB
               </span>
             </div>
+            {session.sessionCode && (
+              <div className="rounded-2xl border-2 border-sky-200 bg-gradient-to-br from-sky-50 via-white to-indigo-50/70 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-800">
+                      <KeyRound aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>Kode Sesi Siswa (Tanpa Login)</span>
+                    </div>
+                    <div className="mt-1 font-mono text-3xl font-extrabold tracking-[0.22em] text-slate-900 sm:text-4xl">
+                      {formatSessionCode(session.sessionCode)}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Siswa cukup buka situs web, klik <strong>Presensi Daring Siswa</strong> di halaman login, lalu masukkan kode ini.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-sky-800 active:bg-sky-900"
+                  >
+                    {codeCopied ? (
+                      <Check aria-hidden="true" className="h-4 w-4 text-emerald-300" />
+                    ) : (
+                      <Copy aria-hidden="true" className="h-4 w-4" />
+                    )}
+                    <span>{codeCopied ? 'Kode Tersalin' : 'Salin Kode Sesi'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
             <label
               htmlFor="online-attendance-link"
               className="block text-xs font-bold text-slate-800"
