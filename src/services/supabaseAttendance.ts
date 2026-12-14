@@ -160,9 +160,18 @@ function timeToMinutes(value: string): number {
   return match ? Number(match[1]) * 60 + Number(match[2]) : -1;
 }
 
+function getScheduleOpenMinutes(startsAtMinutes: number): number {
+  // Guru jam pertama (mulai <= 08:00 WIB) dapat membuka presensi sejak pukul 07:00 WIB
+  if (startsAtMinutes <= 8 * 60) {
+    return Math.min(startsAtMinutes - 15, 7 * 60);
+  }
+  return startsAtMinutes - 15;
+}
+
 function scheduleFromRow(row: TeacherScheduleRow, clock = getJakartaClock()): TeachingSchedule {
   const startsAt = timeToMinutes(row.starts_at);
   const endsAt = timeToMinutes(row.ends_at);
+  const openAt = getScheduleOpenMinutes(startsAt);
   return {
     guru: row.teacher,
     mapel: row.mapel,
@@ -172,7 +181,7 @@ function scheduleFromRow(row: TeacherScheduleRow, clock = getJakartaClock()): Te
     jamSelesai: row.ends_at,
     activeNow:
       clock.weekday === row.weekday &&
-      clock.minutes >= startsAt - 15 &&
+      clock.minutes >= openAt &&
       clock.minutes < endsAt
   };
 }

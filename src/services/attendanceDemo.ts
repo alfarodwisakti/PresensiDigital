@@ -83,8 +83,10 @@ export function isScheduleActiveAt(
   const endMinutes = end[0] * 60 + end[1];
   const nowMinutes = now[0] * 60 + now[1];
 
+  const openMinutes =
+    startMinutes <= 8 * 60 ? Math.min(startMinutes - 15, 7 * 60) : startMinutes - 15;
   return dayNumbers[schedule.hari.trim().toLowerCase()] === selectedDay &&
-    nowMinutes >= startMinutes - 15 &&
+    nowMinutes >= openMinutes &&
     nowMinutes < endMinutes;
 }
 
