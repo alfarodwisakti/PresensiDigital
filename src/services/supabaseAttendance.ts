@@ -819,7 +819,7 @@ async function getPublicAttendanceSummary(payload: Record<string, unknown>): Pro
 }
 
 async function invokeStaffAccounts(
-  action: 'list' | 'create' | 'update' | 'delete',
+  action: 'list' | 'create' | 'bulk_create' | 'update' | 'delete',
   payload: Record<string, unknown> = {}
 ): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
@@ -898,6 +898,8 @@ export async function callSupabaseAttendanceAPI(
       return invokeStaffAccounts('list');
     case 'createStaffAccount':
       return invokeStaffAccounts('create', payload);
+    case 'bulkCreateStaffAccounts':
+      return invokeStaffAccounts('bulk_create', payload);
     case 'updateStaffAccount':
       return invokeStaffAccounts('update', payload);
     case 'deleteStaffAccount':

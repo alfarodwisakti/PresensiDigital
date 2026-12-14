@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
+  FileSpreadsheet,
   KeyRound,
   Pencil,
   Play,
@@ -9,6 +12,7 @@ import {
   Shield,
   SlidersHorizontal,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   Volume2,
@@ -34,6 +38,42 @@ import type { StaffAccount } from '../types';
 interface SettingsViewProps {
   canManageStaff?: boolean;
   currentUsername?: string;
+}
+
+interface ParsedImportRow {
+  nama: string;
+  username: string;
+  password: string;
+  role: 'teacher' | 'admin';
+  error?: string;
+}
+
+interface BulkImportSummary {
+  created: number;
+  skipped: number;
+  failed: number;
+  results: Array<{
+    username: string;
+    nama: string;
+    status: 'created' | 'skipped' | 'failed';
+    message?: string;
+  }>;
+}
+
+const USERNAME_REGEX = /^[a-z0-9._-]{3,64}$/;
+
+function pickCellValue(row: Record<string, unknown>, candidates: string[]): string {
+  const entries = Object.entries(row);
+  for (const candidate of candidates) {
+    const found = entries.find(
+      ([key]) => key.trim().toLowerCase().replace(/[^a-z0-9]/g, '') === candidate
+    );
+    if (found && found[1] !== undefined && found[1] !== null) {
+      const value = String(found[1]).trim();
+      if (value) return value;
+    }
+  }
+  return '';
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -64,6 +104,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editRole, setEditRole] = useState<'teacher' | 'admin'>('teacher');
   const [editPassword, setEditPassword] = useState<string>('');
 
+  // Import Massal Data Guru (Excel / CSV)
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importRows, setImportRows] = useState<ParsedImportRow[]>([]);
+  const [importFileName, setImportFileName] = useState<string>('');
+  const [importing, setImporting] = useState<boolean>(false);
+  const [importSummary, setImportSummary] = useState<BulkImportSummary | null>(null);
+
   const normalizedCurrentUsername = currentUsername.trim().toLowerCase();
 
   const loadStaffAccounts = async () => {
@@ -89,6 +136,126 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       void loadStaffAccounts();
     }
   }, [canManageStaff]);
+
+  const handleDownloadTeacherTemplate = () => {
+    const sampleRows = [
+      {
+        Nama: 'Riska Maharani, S.Pd.',
+        Username: 'riska.maharani',
+        Password: 'Riska@8G41',
+        Role: 'teacher'
+      },
+      {
+        Nama: 'Idal, M.Pd.',
+        Username: 'idal',
+        Password: 'Idal@8G27',
+        Role: 'teacher'
+      }
+    ];
+    const worksheet = XLSX.utils.json_to_sheet(sampleRows);
+    worksheet['!cols'] = [{ wch: 28 }, { wch: 20 }, { wch: 16 }, { wch: 12 }];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Guru');
+    XLSX.writeFile(workbook, 'template-import-guru.xlsx');
+  };
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStaffError('');
+    setStaffSuccess('');
+    setImportSummary(null);
+    setImportFileName(file.name);
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        setStaffError('File tidak memiliki lembar kerja (sheet).');
+        setImportRows([]);
+        return;
+      }
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+        workbook.Sheets[firstSheetName],
+        { defval: '' }
+      );
+      if (rawRows.length === 0) {
+        setStaffError('File kosong. Pastikan ada kolom Nama, Username, Password, dan Role.');
+        setImportRows([]);
+        return;
+      }
+
+      const parsed: ParsedImportRow[] = rawRows
+        .map((row) => {
+          const nama = pickCellValue(row, ['nama', 'namalengkap', 'namaguru', 'guru', 'name']);
+          const username = pickCellValue(row, ['username', 'user', 'akun', 'namapengguna']).toLowerCase();
+          const password = pickCellValue(row, ['password', 'katasandi', 'sandi', 'katasandiawal', 'pass']);
+          const rawRole = pickCellValue(row, ['role', 'peran']).toLowerCase();
+          const role: 'teacher' | 'admin' = rawRole === 'admin' ? 'admin' : 'teacher';
+
+          let error: string | undefined;
+          if (!nama) error = 'Nama kosong';
+          else if (!USERNAME_REGEX.test(username)) error = 'Username tidak valid';
+          else if (password.length < 6) error = 'Password < 6 karakter';
+          else if (rawRole && !['teacher', 'guru', 'admin'].includes(rawRole)) {
+            error = 'Role harus teacher/guru/admin';
+          }
+
+          return { nama, username, password, role, error };
+        })
+        .filter((row) => row.nama || row.username || row.password);
+
+      if (parsed.length === 0) {
+        setStaffError('Tidak ada baris data guru yang terbaca dari file.');
+      }
+      setImportRows(parsed);
+    } catch {
+      setStaffError('Gagal membaca file Excel/CSV. Pastikan format file valid.');
+      setImportRows([]);
+    } finally {
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
+  };
+
+  const handleRunBulkImport = async () => {
+    const validRows = importRows.filter((row) => !row.error);
+    if (validRows.length === 0) {
+      setStaffError('Tidak ada baris valid untuk diimpor.');
+      return;
+    }
+
+    setImporting(true);
+    setStaffError('');
+    setStaffSuccess('');
+    setImportSummary(null);
+    try {
+      const res = await callAPI('bulkCreateStaffAccounts', {
+        accounts: validRows.map(({ nama, username, password, role }) => ({
+          nama,
+          username,
+          password,
+          role
+        }))
+      });
+      if (res.success && res.data) {
+        const summary = res.data as BulkImportSummary;
+        setImportSummary(summary);
+        setStaffSuccess(
+          `Impor selesai: ${summary.created} berhasil dibuat, ${summary.skipped} dilewati (sudah ada), ${summary.failed} gagal.`
+        );
+        setImportRows([]);
+        setImportFileName('');
+        await loadStaffAccounts();
+      } else {
+        setStaffError(res.message || 'Gagal mengimpor data guru.');
+      }
+    } catch {
+      setStaffError('Terjadi kesalahan saat mengimpor data guru ke Supabase.');
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,6 +372,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const validImportCount = importRows.filter((row) => !row.error).length;
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <header>
@@ -233,7 +402,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <p className="text-xs text-slate-600">
-            Tambahkan atau perbarui akun Guru dan Admin cukup menggunakan username dan kata sandi. Sistem secara otomatis membuat kredensial di Supabase Auth tanpa perlu menyalin UID.
+            Tambahkan akun Guru dan Admin satu per satu atau impor massal lewat Excel/CSV cukup dengan username dan kata sandi tanpa perlu menyalin UID.
           </p>
 
           {staffError && (
@@ -256,6 +425,126 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
 
+          {/* Import Massal Data Guru (Excel / CSV) */}
+          <div className="surface-subcard space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                <FileSpreadsheet aria-hidden="true" className="h-4 w-4 text-emerald-700" />
+                <span>Import Massal Data Guru (Excel / CSV)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadTeacherTemplate}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:bg-slate-50"
+                >
+                  <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>Unduh Template (.xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => importInputRef.current?.click()}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <Upload aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>Pilih File Excel / CSV</span>
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={(e) => void handleImportFileChange(e)}
+                  className="hidden"
+                />
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-600">
+              Format kolom: <code className="font-mono font-bold">Nama</code>,{' '}
+              <code className="font-mono font-bold">Username</code>,{' '}
+              <code className="font-mono font-bold">Password</code>, dan{' '}
+              <code className="font-mono font-bold">Role</code> (opsional, default{' '}
+              <code className="font-mono">teacher</code>).
+            </p>
+
+            {importRows.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    Pratinjau {importFileName} ({validImportCount}/{importRows.length} baris valid)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportRows([]);
+                        setImportFileName('');
+                      }}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={importing || validImportCount === 0}
+                      onClick={() => void handleRunBulkImport()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      <Upload aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>{importing ? 'Mengimpor...' : `Import ${validImportCount} Akun`}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-56 overflow-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] font-bold text-slate-600">
+                      <tr>
+                        <th className="px-3 py-2">Nama</th>
+                        <th className="px-3 py-2">Username</th>
+                        <th className="px-3 py-2">Peran</th>
+                        <th className="px-3 py-2">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {importRows.map((row, idx) => (
+                        <tr key={`${row.username}-${idx}`}>
+                          <td className="px-3 py-1.5 font-semibold text-slate-900">{row.nama || '-'}</td>
+                          <td className="px-3 py-1.5 font-mono text-slate-700">{row.username || '-'}</td>
+                          <td className="px-3 py-1.5">{row.role === 'admin' ? 'Admin' : 'Guru'}</td>
+                          <td className="px-3 py-1.5">
+                            {row.error ? (
+                              <span className="font-bold text-rose-700">{row.error}</span>
+                            ) : (
+                              <span className="font-bold text-emerald-700">Siap impor</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {importSummary && importSummary.results.some((r) => r.status !== 'created') && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-1">
+                <div className="font-bold">Catatan baris yang dilewati / gagal:</div>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {importSummary.results
+                    .filter((r) => r.status !== 'created')
+                    .map((r, i) => (
+                      <li key={`${r.username}-${i}`}>
+                        <span className="font-mono font-bold">{r.username}</span>: {r.message || r.status}
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          {/* Tambah Satuan */}
           <form onSubmit={handleCreateStaff} className="surface-subcard grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
             <div>
               <label htmlFor="staffNewNama" className="mb-1 block text-xs font-bold text-slate-800">

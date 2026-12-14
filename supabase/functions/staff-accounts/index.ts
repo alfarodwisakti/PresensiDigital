@@ -15,6 +15,20 @@ interface StaffRoleRow {
   created_at?: string;
 }
 
+interface BulkAccountInput {
+  username?: unknown;
+  password?: unknown;
+  nama?: unknown;
+  role?: unknown;
+}
+
+interface BulkAccountResult {
+  username: string;
+  nama: string;
+  status: 'created' | 'skipped' | 'failed';
+  message?: string;
+}
+
 const runtime = (globalThis as typeof globalThis & { Deno: DenoRuntime }).Deno;
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -32,6 +46,13 @@ function respond(status: number, body: Record<string, unknown>): Response {
 
 function normalizeUsername(value: unknown): string {
   return String(value || '').trim().toLowerCase();
+}
+
+function normalizeRole(value: unknown): 'admin' | 'teacher' | null {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (!raw || raw === 'teacher' || raw === 'guru') return 'teacher';
+  if (raw === 'admin') return 'admin';
+  return null;
 }
 
 function internalEmailForUsername(username: string): string {
@@ -86,6 +107,61 @@ async function requireAdminCaller(
   }
 
   return { userId: user.id };
+}
+
+async function createSingleAccount(
+  projectUrl: string,
+  serviceHeaders: Record<string, string>,
+  username: string,
+  password: string,
+  nama: string,
+  role: 'admin' | 'teacher'
+): Promise<{ ok: boolean; message?: string }> {
+  const createAuthRes = await fetch(`${projectUrl}/auth/v1/admin/users`, {
+    method: 'POST',
+    headers: serviceHeaders,
+    body: JSON.stringify({
+      email: internalEmailForUsername(username),
+      password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: nama,
+        username
+      }
+    })
+  });
+
+  const createdUser = await createAuthRes.json() as { id?: string; msg?: string; message?: string };
+  if (!createAuthRes.ok || !createdUser?.id) {
+    return {
+      ok: false,
+      message: createdUser?.msg || createdUser?.message || 'Gagal membuat akun di Supabase Auth.'
+    };
+  }
+
+  const insertRoleRes = await fetch(`${projectUrl}/rest/v1/presensi8g_staff_roles`, {
+    method: 'POST',
+    headers: {
+      ...serviceHeaders,
+      Prefer: 'return=representation'
+    },
+    body: JSON.stringify({
+      user_id: createdUser.id,
+      role,
+      username,
+      display_name: nama
+    })
+  });
+
+  if (!insertRoleRes.ok) {
+    await fetch(`${projectUrl}/auth/v1/admin/users/${encodeURIComponent(createdUser.id)}`, {
+      method: 'DELETE',
+      headers: serviceHeaders
+    });
+    return { ok: false, message: 'Gagal menyimpan role akun petugas.' };
+  }
+
+  return { ok: true };
 }
 
 runtime.serve(async (request: Request) => {
@@ -143,7 +219,7 @@ runtime.serve(async (request: Request) => {
     const username = normalizeUsername(body.username);
     const password = typeof body.password === 'string' ? body.password : '';
     const nama = String(body.nama || '').trim();
-    const role = body.role === 'admin' ? 'admin' : body.role === 'teacher' ? 'teacher' : null;
+    const role = normalizeRole(body.role);
 
     if (!USERNAME_PATTERN.test(username)) {
       return respond(400, {
@@ -173,53 +249,101 @@ runtime.serve(async (request: Request) => {
       return respond(409, { success: false, message: `Username "${username}" sudah digunakan.` });
     }
 
-    const createAuthRes = await fetch(`${projectUrl}/auth/v1/admin/users`, {
-      method: 'POST',
-      headers: serviceHeaders,
-      body: JSON.stringify({
-        email: internalEmailForUsername(username),
-        password,
-        email_confirm: true,
-        user_metadata: {
-          full_name: nama,
-          username
-        }
-      })
-    });
-
-    const createdUser = await createAuthRes.json() as { id?: string; msg?: string; message?: string };
-    if (!createAuthRes.ok || !createdUser?.id) {
-      return respond(400, {
-        success: false,
-        message: createdUser?.msg || createdUser?.message || 'Gagal membuat akun di Supabase Auth.'
-      });
-    }
-
-    const insertRoleRes = await fetch(`${projectUrl}/rest/v1/presensi8g_staff_roles`, {
-      method: 'POST',
-      headers: {
-        ...serviceHeaders,
-        Prefer: 'return=representation'
-      },
-      body: JSON.stringify({
-        user_id: createdUser.id,
-        role,
-        username,
-        display_name: nama
-      })
-    });
-
-    if (!insertRoleRes.ok) {
-      await fetch(`${projectUrl}/auth/v1/admin/users/${encodeURIComponent(createdUser.id)}`, {
-        method: 'DELETE',
-        headers: serviceHeaders
-      });
-      return respond(500, { success: false, message: 'Gagal menyimpan role akun petugas.' });
+    const created = await createSingleAccount(projectUrl, serviceHeaders, username, password, nama, role);
+    if (!created.ok) {
+      return respond(400, { success: false, message: created.message });
     }
 
     return respond(200, {
       success: true,
       data: { username, nama, role }
+    });
+  }
+
+  if (action === 'bulk_create') {
+    const rawList = Array.isArray(body.accounts) ? (body.accounts as BulkAccountInput[]) : [];
+    if (rawList.length === 0) {
+      return respond(400, { success: false, message: 'Daftar akun untuk diimpor kosong.' });
+    }
+    if (rawList.length > 100) {
+      return respond(400, { success: false, message: 'Maksimal 100 akun dalam sekali impor.' });
+    }
+
+    const existingRes = await fetch(
+      `${projectUrl}/rest/v1/presensi8g_staff_roles?select=username`,
+      { headers: serviceHeaders }
+    );
+    if (!existingRes.ok) {
+      return respond(500, { success: false, message: 'Gagal memeriksa daftar username yang sudah ada.' });
+    }
+    const existingRows = await existingRes.json() as Array<{ username: string | null }>;
+    const usedUsernames = new Set(
+      existingRows
+        .map((r) => (r.username || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const results: BulkAccountResult[] = [];
+    let createdCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    for (const item of rawList) {
+      const username = normalizeUsername(item?.username);
+      const password = typeof item?.password === 'string' ? item.password : '';
+      const nama = String(item?.nama || '').trim();
+      const role = normalizeRole(item?.role);
+
+      if (!USERNAME_PATTERN.test(username)) {
+        failedCount += 1;
+        results.push({
+          username: username || '(kosong)',
+          nama: nama || '-',
+          status: 'failed',
+          message: 'Format username tidak valid (3-64 karakter huruf kecil/angka/._-).'
+        });
+        continue;
+      }
+      if (!nama) {
+        failedCount += 1;
+        results.push({ username, nama: '-', status: 'failed', message: 'Nama lengkap kosong.' });
+        continue;
+      }
+      if (password.length < 6) {
+        failedCount += 1;
+        results.push({ username, nama, status: 'failed', message: 'Kata sandi kurang dari 6 karakter.' });
+        continue;
+      }
+      if (!role) {
+        failedCount += 1;
+        results.push({ username, nama, status: 'failed', message: 'Peran harus teacher/guru atau admin.' });
+        continue;
+      }
+      if (usedUsernames.has(username)) {
+        skippedCount += 1;
+        results.push({ username, nama, status: 'skipped', message: 'Username sudah terdaftar.' });
+        continue;
+      }
+
+      const created = await createSingleAccount(projectUrl, serviceHeaders, username, password, nama, role);
+      if (created.ok) {
+        usedUsernames.add(username);
+        createdCount += 1;
+        results.push({ username, nama, status: 'created' });
+      } else {
+        failedCount += 1;
+        results.push({ username, nama, status: 'failed', message: created.message });
+      }
+    }
+
+    return respond(200, {
+      success: true,
+      data: {
+        created: createdCount,
+        skipped: skippedCount,
+        failed: failedCount,
+        results
+      }
     });
   }
 
