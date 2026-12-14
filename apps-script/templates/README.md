@@ -57,32 +57,25 @@ Kartu jumlah siswa, persentase hadir, dan status **LIVE** pada halaman login mem
 
 Tanpa konfigurasi frontend, Script Properties, atau koneksi Realtime, kartu menampilkan `SETUP`/`OFF`, bukan mengklaim data sedang live.
 
-## Sinkronisasi Dua Arah Supabase ↔ Google Sheets (`SupabaseTwoWaySync.gs`)
+## Salinan Google Sheets dari Supabase (`SupabaseToSheets.gs`)
 
-File [apps-script/SupabaseTwoWaySync.gs](../SupabaseTwoWaySync.gs) menyediakan sync antara tabel PostgreSQL di Supabase (REST API/PostgREST) dan Google Sheets. Default-nya disesuaikan proyek ini: tabel `presensi8g_students`, sheet `Siswa`, primary key `nomor_qr`, kolom `barcode,nama,kelas,no_ortu,active`.
+File [apps-script/SupabaseToSheets.gs](../SupabaseToSheets.gs) menyediakan penyalinan **satu arah: Supabase → Google Sheets**. Sesuai keputusan proyek: **Supabase (PostgreSQL) adalah database utama** — semua tambah/edit/hapus data siswa dilakukan lewat aplikasi web. Google Sheets hanyalah **salinan baca-saja** untuk laporan/manual print, dan skrip **tidak pernah** mengirim `PATCH`/`POST`/`DELETE` ke Supabase. Trigger `onChange` dan seluruh logika push two-way sudah dihapus dari skrip lama `SupabaseTwoWaySync.gs` (file tersebut tidak dipakai lagi — hapus juga dari editor Apps Script Anda jika masih ada, beserta trigger `onChange`/`runTwoWaySync` lama di halaman Triggers).
 
-### ⚠️ Mode Default: SUPABASE = SUMBER UTAMA (Source of Truth)
-
-Secara default skrip berjalan **satu arah: Supabase → Sheets**. Data master selalu di Supabase (diisi dari web/app presensi); Google Sheets hanya cerminan yang otomatis disegarkan. Edit/hapus di sheet TIDAK dikirim ke Supabase kecuali Anda mengaktifkannya lewat Script Properties:
-
-- `TWS_ALLOW_SHEET_PUSH=true` → onChange akan mengirim `PATCH`/`POST`/`DELETE` ke Supabase (two-way penuh). Bisa juga ditoggle dari menu **🔄 Supabase Sync > Mode: Sheets Boleh Push ke Supabase** / **Mode: Supabase Saja yang Boleh Menimpa (Default)**.
-- `TWS_PUSH_TO_SUPABASE=true` → time-driven `runTwoWaySync` juga melakukan push (default hanya pull).
-
-Kalau "Supabase tidak sinkron" (perubahan di web tidak muncul di Sheets), penyebabnya biasanya trigger belum terpasang atau permission belum diberi — ikuti langkah 4 di bawah, lalu jalankan `syncSupabaseToSheets()` manual sekali untuk memastikan.
+Default disesuaikan proyek ini: tabel `presensi8g_students`, sheet `Siswa`, urutan kolom `nomor_qr, barcode, nama, kelas, no_ortu, active`.
 
 ### Pemasangan
 
-1. Buka spreadsheet Presensi → **Extensions > Apps Script**, buat file baru `SupabaseTwoWaySync.gs`, tempel seluruh isinya, simpan.
+1. Buka spreadsheet Presensi → **Extensions > Apps Script**, buat file baru `SupabaseToSheets.gs`, tempel seluruh isinya, simpan. Hapus file `SupabaseTwoWaySync.gs` lama dari editor, lalu buka halaman **Triggers (⏰)** dan hapus semua trigger lama (`onChange`, `runTwoWaySync`, dsb.) agar tidak menimpa data Supabase dari sheet.
 2. **Project Settings > Script Properties**, tambahkan:
    - `SUPABASE_URL` = `https://yaeeoefrpqzoenrnotxn.supabase.co` (URL project Anda)
-   - `SUPABASE_SECRET_KEY` = Service Role Key / Secret Key (`sb_secret_...` atau JWT lama). Jangan pernah menulis kunci ini langsung ke kode yang di-commit.
-   - Opsional untuk mengganti target tanpa edit kode: `SUPABASE_TABLE`, `SHEET_NAME`, `PRIMARY_KEY_COLUMN`, `SYNC_COLUMNS`.
-3. Jalankan `testSupabaseConnection()` satu kali dan izinkan permission (UrlFetchApp + Spreadsheet). Cek hasil di **Execution log / Logger.log**.
-4. Pasang trigger otomatis, pilih salah satu (atau keduanya):
-   - **Otomatis via fungsi**: jalankan `setupTwoWaySyncTriggers()` sekali — memasang trigger `onChange` (onEdit) dan time-driven `runTwoWaySync` tiap 5 menit.
-   - **Manual via menu**: **Triggers (⏰ kiri editor) > Add Trigger** → fungsi `onChange`, event source `From spreadsheets`, type `On edit` (deteksi edit & Delete Row); dan/atau fungsi `runTwoWaySync`, time-based interval min. 5 menit.
-   - ⚠️ **Penting saat update kode**: setiap kali mengganti isi file skrip, **hapus dulu file/deployment lama di editor lalu tempel ulang seluruh kode terbaru**, baru jalankan `setupTwoWaySyncTriggers()`. Error lama seperti `TypeError: t.getFunctionName is not a function` muncul jika kode setup versi lama masih tersimpan sebagian di proyek; versi sekarang sudah memakai guard `twsDeleteTriggersByName_()` sehingga tidak lagi terjadi. Jika masih ada trigger sisa dari percobaan lama, buka halaman **Triggers** dan hapus manual sebelum menjalankan setup ulang.
-5. Setelah itu setiap edit sel dikirim sebagai `PATCH` (filter PK), baris baru sebagai `POST`, dan baris yang dihapus dari sheet terdeteksi dengan membandingkan ID sheet vs Supabase lalu di-`DELETE` di Supabase. Perubahan juga disiarkan ke dashboard lewat `notifyRealtimeClassDataChanged()` (Realtime Broadcast) yang sudah ada di `PresensiDigital.gs`.
-6. Menu **🔄 Supabase Sync** muncul di Sheets setelah reload (dari `onOpen`) untuk jalan manual. Untuk melepas: jalankan `removeTwoWaySyncTriggers()`.
+   - `SUPABASE_SECRET_KEY` = Service Role Key (`sb_secret_...` atau JWT lama). Jangan pernah menulis kunci ini langsung ke kode yang di-commit.
+3. Jalankan `testSupabaseConnection()` satu kali, izinkan permission (UrlFetchApp + Spreadsheet), cek jumlah baris di Execution log.
+4. Jalankan `syncSupabaseToSheets()` manual sekali — sheet `Siswa` akan dibuat/ditimpa dengan salinan penuh data Supabase (header dibold, baris pertama beku).
+5. Pasang pembaruan otomatis (time-driven saja): jalankan `setupSyncTriggers()` sekali → salinan diperbarui tiap 1 jam. Alternatif manual: **Triggers > Add Trigger** → fungsi `syncSupabaseToSheets`, event `Time-driven > Hour timer`. Untuk melepas: `removeSyncTriggers()`.
+6. Menu **🔄 Supabase Sync** muncul di toolbar Sheets setelah reload (dari `onOpen`) untuk menarik data kapan pun.
 
-Catatan error dasar dicatat dengan `Logger.log` (prefix `TWS:`), termasuk status HTTP non-2xx dari Supabase; `LockService` + token `TWS_LOCK_TOKEN` mencegah loop onChange akibat penulisan balik skrip sendiri.
+### Catatan
+
+- Karena sheet hanya cerminan, edit apa pun di sheet akan **tertimpa** pada penarikan berikutnya. Jika ingin membatasi user mengedit salinan, proteksi range via **Data > Protect sheets and ranges**.
+- ⚠️ Jangan menjalankan Edge Function `sync-spreadsheet` (arah Sheets → Supabase) untuk tabel yang sama bersamaan dengan skrip ini, karena bisa menulis balik data lama ke database.
+- Penanganan error dicatat dengan `Logger.log` (prefix `TWS:`), termasuk status HTTP non-2xx dari Supabase; `LockService` mencegah dua penarikan berjalan bersamaan.
