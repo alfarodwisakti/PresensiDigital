@@ -1,4 +1,4 @@
-import { deriveTokenFromSessionCode, generateSessionCode } from './sessionCode';
+import { deriveTokenFromSessionCode, generateSessionCode, resolveSessionInputToToken } from './sessionCode';
 import type {
   ApiResponse,
   RekapHarianData,
@@ -630,8 +630,9 @@ async function createOnlineSession(payload: Record<string, unknown>): Promise<Ap
 
 async function getOnlineSession(payload: Record<string, unknown>): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
-  const token = String(payload.sessionToken || '').trim();
-  if (!/^pds_[a-f0-9]{64}$/i.test(token)) return failure('Token sesi tidak valid.');
+  const resolved = await resolveSessionInputToToken(String(payload.sessionToken || ''));
+  if (!resolved) return failure('Kode atau tautan sesi tidak valid.');
+  const token = resolved;
   const { data, error } = await supabase.rpc('get_online_attendance_session', {
     p_token_hash: await hashToken(token)
   });
@@ -642,8 +643,9 @@ async function getOnlineSession(payload: Record<string, unknown>): Promise<ApiRe
 
 async function closeOnlineSession(payload: Record<string, unknown>): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
-  const token = String(payload.sessionToken || '').trim();
-  if (!/^pds_[a-f0-9]{64}$/i.test(token)) return failure('Token sesi tidak valid.');
+  const resolved = await resolveSessionInputToToken(String(payload.sessionToken || ''));
+  if (!resolved) return failure('Kode atau tautan sesi tidak valid.');
+  const token = resolved;
   const { data, error } = await supabase.rpc('close_online_attendance_session', {
     p_token_hash: await hashToken(token)
   });
@@ -657,6 +659,11 @@ async function invokeFaceAttendance(
   payload: Record<string, unknown>
 ): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  if ((action === 'verify' || action === 'submit') && typeof payload.sessionToken === 'string') {
+    const resolved = await resolveSessionInputToToken(payload.sessionToken);
+    if (!resolved) return failure('Kode atau tautan sesi tidak valid.');
+    payload = { ...payload, sessionToken: resolved };
+  }
   if (action === 'daily') {
     if (!(await getStaffRole())) return failure('Akun ini tidak memiliki role petugas di Supabase.');
     const { error: alpaError } = await supabase.rpc('record_automatic_alpa', {

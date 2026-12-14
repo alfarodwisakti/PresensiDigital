@@ -11,13 +11,15 @@ interface PresensiMenuViewProps {
   onSelectTab: (tab: NavTab) => void;
   guruNama: string;
   userRole: string;
+  currentUsername?: string;
 }
 
 export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
   activeTab,
   onSelectTab,
   guruNama,
-  userRole
+  userRole,
+  currentUsername
 }) => {
   const isTeacher = isTeacherRole(userRole);
   const section =
@@ -107,7 +109,7 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
       )}
 
       {section === 'daily' && <PresensiView />}
-      {section === 'online' && <PresensiDaringView userRole={userRole} />}
+      {section === 'online' && <PresensiDaringView userRole={userRole} currentUsername={currentUsername} />}
       {section === 'subject' && (
         <PresensiMapelView guruNama={guruNama} userRole={userRole} />
       )}

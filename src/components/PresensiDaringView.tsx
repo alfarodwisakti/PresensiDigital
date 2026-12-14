@@ -25,9 +25,15 @@ interface ActiveSession {
 
 interface PresensiDaringViewProps {
   userRole: string;
+  currentUsername?: string;
 }
 
-const ACTIVE_SESSION_STORAGE_KEY = 'presensi_online_active_session';
+const ACTIVE_SESSION_STORAGE_PREFIX = 'presensi_online_active_session';
+
+function getSessionStorageKey(username?: string): string {
+  const clean = (username || '').trim().toLowerCase();
+  return clean ? `${ACTIVE_SESSION_STORAGE_PREFIX}:${clean}` : ACTIVE_SESSION_STORAGE_PREFIX;
+}
 
 function getScheduleKey(schedule: TeachingSchedule): string {
   return `${schedule.mapel.trim().toLowerCase()}|${schedule.kelas.trim().toLowerCase()}`;
@@ -61,9 +67,9 @@ function formatWibDateTime(timestamp: number): string {
   }).format(new Date(timestamp));
 }
 
-function readStoredSession(): ActiveSession | null {
+function readStoredSession(storageKey: string): ActiveSession | null {
   try {
-    const raw = sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    const raw = sessionStorage.getItem(storageKey);
     if (!raw) return null;
     const stored = JSON.parse(raw);
     if (
@@ -71,7 +77,7 @@ function readStoredSession(): ActiveSession | null {
       typeof stored?.kelas !== 'string' ||
       typeof stored?.expiresAt !== 'number'
     ) {
-      sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(storageKey);
       return null;
     }
     return {
@@ -80,14 +86,19 @@ function readStoredSession(): ActiveSession | null {
       attendanceMode: stored.attendanceMode === 'perMapel' ? 'perMapel' : 'harian'
     };
   } catch {
-    sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    sessionStorage.removeItem(storageKey);
     return null;
   }
 }
 
-export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole }) => {
+export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole, currentUsername }) => {
   const isTeacher = isTeacherRole(userRole);
-  const [session, setSession] = useState<ActiveSession | null>(readStoredSession);
+  const storageKey = getSessionStorageKey(currentUsername);
+  const [session, setSession] = useState<ActiveSession | null>(() => readStoredSession(storageKey));
+
+  useEffect(() => {
+    setSession(readStoredSession(storageKey));
+  }, [storageKey]);
   const [teacherSchedules, setTeacherSchedules] = useState<TeachingSchedule[]>([]);
   const [selectedScheduleKey, setSelectedScheduleKey] = useState('');
   const [loadingSchedules, setLoadingSchedules] = useState(isTeacher);
@@ -154,7 +165,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
       .then((result) => {
         if (!active) return;
         if (!result.success || !result.attendanceSession?.active) {
-          sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+          sessionStorage.removeItem(storageKey);
           setSession(null);
           setNotice({
             message: result.message || 'Sesi tersimpan sudah tidak aktif.',
@@ -174,7 +185,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
           guru: result.attendanceSession.guru
         };
         setSession(refreshed);
-        sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(refreshed));
+        sessionStorage.setItem(storageKey, JSON.stringify(refreshed));
       })
       .catch(() => {
         if (active)
@@ -199,7 +210,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
         return;
       }
       if (!active) return;
-      sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(storageKey);
       setSession(null);
       setNotice({
         message: 'Sesi sudah kedaluwarsa. Buat sesi baru untuk melanjutkan.',
@@ -214,13 +225,20 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
   }, [session?.token, session?.expiresAt]);
 
   const sessionUrl = session
-    ? `${window.location.origin}${window.location.pathname}#presensiDaring=${encodeURIComponent(session.token)}`
+    ? `${window.location.origin}${window.location.pathname}#presensiDaring=${encodeURIComponent(session.sessionCode || session.token)}`
     : '';
   const shareSubject = session?.attendanceMode === 'perMapel'
     ? `Mapel ${session.mapel || 'yang dijadwalkan'}`
     : `kelas ${session?.kelas || DEFAULT_KELAS}`;
   const shareMessage = session
-    ? `Ananda semua silahkan lakukan Presensi kehadiran ${shareSubject} pada hari ini melalui scan wajah pada Link dibawah ini Tenggat waktu Jam : ${formatWibDateTime(session.expiresAt)} WIB\n${sessionUrl}`
+    ? [
+        `Ananda semua silahkan lakukan Presensi kehadiran ${shareSubject} pada hari ini melalui scan wajah.`,
+        `Tenggat waktu: ${formatWibDateTime(session.expiresAt)} WIB`,
+        ...(session.sessionCode
+          ? [`Kode Sesi (buka ${window.location.origin} tanpa login): *${formatSessionCode(session.sessionCode)}*`]
+          : []),
+        `Atau klik tautan langsung:\n${sessionUrl}`
+      ].join('\n')
     : '';
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
 
@@ -315,7 +333,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
         guru: result.attendanceSession.guru
       };
       setSession(nextSession);
-      sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(nextSession));
+      sessionStorage.setItem(storageKey, JSON.stringify(nextSession));
       setNotice({
         message:
           startsAt > Date.now()
@@ -341,7 +359,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
         return;
       }
       setSession(null);
-      sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(storageKey);
       setNotice({ message: 'Tautan sesi sudah ditutup.', error: false });
     } catch {
       setNotice({ message: 'Tidak dapat menghubungi server untuk menutup sesi.', error: true });

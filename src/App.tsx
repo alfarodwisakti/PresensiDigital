@@ -103,7 +103,29 @@ export default function App() {
   const [devClockPanelOpen, setDevClockPanelOpen] = useState(false);
   const brandClickCount = useRef(0);
   const brandClickTimer = useRef<number | null>(null);
-  const attendanceToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
+  const [attendanceToken, setAttendanceToken] = useState<string | null>(() =>
+    new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring')
+  );
+
+  useEffect(() => {
+    const syncTokenFromHash = () => {
+      setAttendanceToken(
+        new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring')
+      );
+    };
+    window.addEventListener('hashchange', syncTokenFromHash);
+    return () => window.removeEventListener('hashchange', syncTokenFromHash);
+  }, []);
+
+  const handleEnterOnlineAttendance = (token: string) => {
+    setAttendanceToken(token);
+    window.history.replaceState(null, '', `#presensiDaring=${encodeURIComponent(token)}`);
+  };
+
+  const handleExitOnlineAttendance = () => {
+    setAttendanceToken(null);
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  };
   const effectiveRole = getEffectiveUiRole(user);
   const isTeacher = isTeacherRole(effectiveRole);
 
@@ -260,6 +282,12 @@ export default function App() {
     clearSession();
     try {
       localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const key = sessionStorage.key(i);
+        if (key && key.startsWith('presensi_online_active_session')) {
+          sessionStorage.removeItem(key);
+        }
+      }
     } catch {
       // Abaikan
     }
@@ -282,11 +310,11 @@ export default function App() {
   }
 
   if (attendanceToken !== null) {
-    return <PresensiDaringSiswaView token={attendanceToken} />;
+    return <PresensiDaringSiswaView token={attendanceToken} onBackToLogin={handleExitOnlineAttendance} />;
   }
 
   if (!user) {
-    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+    return <LoginView onLoginSuccess={handleLoginSuccess} onEnterOnlineAttendance={handleEnterOnlineAttendance} />;
   }
 
   return (
@@ -320,6 +348,7 @@ export default function App() {
                       onSelectTab={handleSelectTab}
                       guruNama={user?.nama || user?.username || 'Guru'}
                       userRole={effectiveRole}
+                      currentUsername={user?.username}
                     />
                   </PresensiErrorBoundary>
                 )}
