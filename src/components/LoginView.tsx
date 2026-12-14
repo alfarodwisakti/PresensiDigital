@@ -128,7 +128,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     try {
       const res = await callAPI('login', {
         username: username.trim(),
-        password: password.trim()
+        password
       });
 
       if (res.success && res.token) {
@@ -143,7 +143,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         saveSession(user);
         onLoginSuccess(user);
       } else {
-        setErrorMsg(res.message || 'Email atau kata sandi salah. Periksa kembali akun petugas Anda.');
+        setErrorMsg(res.message || 'Username atau kata sandi salah. Periksa kembali akun petugas Anda.');
       }
     } catch {
       setErrorMsg('Gagal menghubungi server presensi. Periksa koneksi internet lalu coba lagi.');
@@ -341,16 +341,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   htmlFor="inputLoginUsername"
                   className="mb-1.5 block text-xs font-bold text-slate-800"
                 >
-                  Email Akun Petugas
+                  Username Akun Petugas
                 </label>
                 <div className="relative">
                   <input
                     id="inputLoginUsername"
-                    type="email"
+                    type="text"
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Masukkan email Supabase"
+                    placeholder="Masukkan username"
                     className="control-input min-h-[44px] w-full py-2.5 pr-3.5 pl-10 text-sm font-medium"
                     required
                   />

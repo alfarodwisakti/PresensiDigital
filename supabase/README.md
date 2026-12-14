@@ -15,6 +15,7 @@ Editor**:
 3. `migrations/20261214000000_realtime_copy_to_sheets.sql`
 4. `migrations/20261214094700_student_face_templates.sql`
 5. `migrations/20261214110000_supabase_authoritative_data.sql`
+6. `migrations/20261214120000_staff_username_login.sql`
 
 Supabase menyimpan akun/role, siswa dan template biometrik, presensi harian,
 jadwal guru, hari libur, presensi mata pelajaran, serta metadata sesi daring.
@@ -32,16 +33,28 @@ Buat akun petugas di **Authentication > Users**, lalu kaitkan user ID dengan
 role:
 
 ```sql
-insert into public.presensi8g_staff_roles (user_id, role)
-values ('AUTH_USER_UUID', 'admin')
-on conflict (user_id) do update set role = excluded.role;
+insert into public.presensi8g_staff_roles (user_id, role, username)
+values ('AUTH_USER_UUID', 'admin', 'admin8g')
+on conflict (user_id) do update
+set role = excluded.role, username = excluded.username;
 ```
 
-Gunakan `teacher` untuk guru. Jadwal harus mengacu pada `teacher_user_id` akun
-Supabase yang sesuai. Login petugas menggunakan email dan password Supabase;
-akun tanpa role tetap tidak dapat membaca/menulis data operasional.
+Gunakan `teacher` untuk guru. Username unik, 3-64 karakter, huruf kecil/angka,
+titik, garis bawah, atau tanda hubung. Jadwal harus mengacu pada
+`teacher_user_id` akun Supabase yang sesuai. Login tetap meminta username dan
+password: username dipetakan ke akun petugas, sementara password diverifikasi
+oleh Supabase Auth dan tidak disimpan di tabel aplikasi. Akun tanpa role tetap
+tidak dapat membaca/menulis data operasional.
 Halaman login hanya memakai RPC ringkasan agregat publik; data siswa dan detail
 presensi tetap tidak dapat dibaca tanpa autentikasi petugas.
+
+Deploy fungsi login tanpa verifikasi JWT bawaan karena pemakai belum login saat
+memanggilnya. Fungsi hanya mengembalikan sesi jika username terdaftar pada role
+petugas, lalu meminta Supabase Auth memverifikasi password:
+
+```bash
+supabase functions deploy staff-login --no-verify-jwt
+```
 
 ## Verifikasi schema
 

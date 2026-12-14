@@ -230,13 +230,32 @@ async function getStudents(kelas: string): Promise<ApiResponse> {
 
 async function signIn(payload: Record<string, unknown>): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
-  const email = String(payload.username || '').trim();
-  const password = String(payload.password || '');
-  if (!email || !password) return failure('Email dan kata sandi wajib diisi.');
+  const username = String(payload.username || '').trim().toLowerCase();
+  const password = typeof payload.password === 'string' ? payload.password : '';
+  if (!username || !password) return failure('Username dan kata sandi wajib diisi.');
 
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) return failure(`Login Supabase gagal: ${error.message}`);
-  if (!data.session || !data.user) return failure('Supabase tidak mengembalikan sesi login.');
+  const { data, error } = await supabase.functions.invoke('staff-login', {
+    body: { username, password }
+  });
+  if (error) {
+    return failure('Login gagal. Periksa username dan kata sandi, lalu pastikan layanan login Supabase aktif.');
+  }
+  if (
+    !data ||
+    typeof data.access_token !== 'string' ||
+    typeof data.refresh_token !== 'string'
+  ) {
+    return failure('Layanan login Supabase mengirim sesi yang tidak valid.');
+  }
+
+  const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+    access_token: data.access_token,
+    refresh_token: data.refresh_token
+  });
+  if (sessionError) return failure(`Gagal membuat sesi Supabase: ${sessionError.message}`);
+  if (!sessionData.session || !sessionData.user) {
+    return failure('Supabase tidak mengembalikan sesi login.');
+  }
 
   const staff = await getStaffRole();
   if (!staff) {
@@ -248,11 +267,10 @@ async function signIn(payload: Record<string, unknown>): Promise<ApiResponse> {
   return {
     success: true,
     provider: 'supabase',
-    token: data.session.access_token,
-    expiresAt: (data.session.expires_at || 0) * 1000,
-    username: data.user.email || email,
-    email: data.user.email || email,
-    nama: String(data.user.user_metadata?.full_name || data.user.email || email),
+    token: sessionData.session.access_token,
+    expiresAt: (sessionData.session.expires_at || 0) * 1000,
+    username,
+    nama: String(sessionData.user.user_metadata?.full_name || username),
     role
   };
 }
