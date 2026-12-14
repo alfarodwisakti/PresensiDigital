@@ -108,6 +108,14 @@ runtime.serve(async (request: Request) => {
     });
     const authResult = await authResponse.json() as Record<string, unknown>;
     if (!authResponse.ok) {
+      console.error('Supabase Auth token error:', authResponse.status, authResult);
+      const errCode = String(authResult.error_code || authResult.error || '');
+      if (errCode.includes('email_provider_disabled')) {
+        return respond(400, {
+          success: false,
+          message: 'Provider Email di Supabase Authentication belum diaktifkan.'
+        });
+      }
       return respond(401, { success: false, message: 'Username atau password salah.' });
     }
     return respond(200, authResult);
