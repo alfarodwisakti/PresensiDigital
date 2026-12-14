@@ -59,23 +59,28 @@ Tanpa konfigurasi frontend, Script Properties, atau koneksi Realtime, kartu mena
 
 ## Salinan Google Sheets dari Supabase (`SupabaseToSheets.gs`)
 
-File [apps-script/SupabaseToSheets.gs](../SupabaseToSheets.gs) menyediakan penyalinan **satu arah: Supabase → Google Sheets**. Sesuai keputusan proyek: **Supabase (PostgreSQL) adalah database utama** — semua tambah/edit/hapus data siswa dilakukan lewat aplikasi web. Google Sheets hanyalah **salinan baca-saja** untuk laporan/manual print, dan skrip **tidak pernah** mengirim `PATCH`/`POST`/`DELETE` ke Supabase. Trigger `onChange` dan seluruh logika push two-way sudah dihapus dari skrip lama `SupabaseTwoWaySync.gs` (file tersebut tidak dipakai lagi — hapus juga dari editor Apps Script Anda jika masih ada, beserta trigger `onChange`/`runTwoWaySync` lama di halaman Triggers).
+File [apps-script/SupabaseToSheets.gs](../SupabaseToSheets.gs) menyediakan penyalinan **satu arah REALTIME: Supabase → Google Sheets**. Sesuai keputusan proyek: **Supabase (PostgreSQL) adalah database utama** — semua tambah/edit/hapus data siswa dilakukan lewat aplikasi web. Google Sheets hanyalah **salinan baca-saja** yang disegarkan otomatis **dalam hitungan detik** setiap ada perubahan di Supabase, melalui Database Webhooks yang memanggil `doPost()` skrip. Skrip **tidak pernah** mengirim `PATCH`/`POST`/`DELETE` ke Supabase. Trigger `onChange` dan seluruh logika push two-way sudah dihapus dari skrip lama `SupabaseTwoWaySync.gs` (file tersebut tidak dipakai lagi — hapus juga dari editor Apps Script Anda jika masih ada, beserta trigger `onChange`/`runTwoWaySync` lama di halaman Triggers).
 
 Default disesuaikan proyek ini: tabel `presensi8g_students`, sheet `Siswa`, urutan kolom `nomor_qr, barcode, nama, kelas, no_ortu, active`.
 
-### Pemasangan
+### Pemasangan (realtime via webhook)
 
 1. Buka spreadsheet Presensi → **Extensions > Apps Script**, buat file baru `SupabaseToSheets.gs`, tempel seluruh isinya, simpan. Hapus file `SupabaseTwoWaySync.gs` lama dari editor, lalu buka halaman **Triggers (⏰)** dan hapus semua trigger lama (`onChange`, `runTwoWaySync`, dsb.) agar tidak menimpa data Supabase dari sheet.
 2. **Project Settings > Script Properties**, tambahkan:
    - `SUPABASE_URL` = `https://yaeeoefrpqzoenrnotxn.supabase.co` (URL project Anda)
    - `SUPABASE_SECRET_KEY` = Service Role Key (`sb_secret_...` atau JWT lama). Jangan pernah menulis kunci ini langsung ke kode yang di-commit.
-3. Jalankan `testSupabaseConnection()` satu kali, izinkan permission (UrlFetchApp + Spreadsheet), cek jumlah baris di Execution log.
-4. Jalankan `syncSupabaseToSheets()` manual sekali — sheet `Siswa` akan dibuat/ditimpa dengan salinan penuh data Supabase (header dibold, baris pertama beku).
-5. Pasang pembaruan otomatis (time-driven saja): jalankan `setupSyncTriggers()` sekali → salinan diperbarui tiap 1 jam. Alternatif manual: **Triggers > Add Trigger** → fungsi `syncSupabaseToSheets`, event `Time-driven > Hour timer`. Untuk melepas: `removeSyncTriggers()`.
-6. Menu **🔄 Supabase Sync** muncul di toolbar Sheets setelah reload (dari `onOpen`) untuk menarik data kapan pun.
+   - `WEBHOOK_SECRET` = string acak bebas (mis. hasil `openssl rand -hex 16`) — akan dipakai sebagai header rahasia webhook.
+3. Aktifkan Realtime pada tabel: jalankan sekali SQL dari [supabase/migrations/20261214000000_realtime_copy_to_sheets.sql](../../supabase/migrations/20261214000000_realtime_copy_to_sheets.sql) di **SQL Editor** Supabase (fungsi `enable_realtime_for_table('public.presensi8g_students')`). Atau lebih mudah: **Database > Replication > supabase_realtime publication > tambahkan tabel `presensi8g_students`**.
+4. Jalankan `testSupabaseConnection()` satu kali, izinkan permission (UrlFetchApp + Spreadsheet), cek jumlah baris di Execution log.
+5. Jalankan `syncSupabaseToSheets()` manual sekali — sheet `Siswa` akan dibuat/ditimpa dengan salinan penuh data Supabase (header dibold, baris pertama beku).
+6. **Deploy > New deployment > Web app**: Execute as **Me**, Who has access **Anyone**. Salin URL yang berakhiran `/exec`.
+7. Di Supabase: **Database > Webhooks > Create a new database webhook** — schema `public`, tabel `presensi8g_students`, event INSERT + UPDATE + DELETE, method POST, URL = URL Web App dari langkah 6, HTTP header `X-Webhook-Secret` = nilai `WEBHOOK_SECRET`, backoff 5 detik. Simpan & tes dengan tombol "Send test request" — sheet harus ter-refresh dalam beberapa detik (cek Execution log Apps Script, entri `TWS: realtime OK`).
+8. (Opsional, jaring pengaman) jalankan `setupSyncTriggers()` sekali → pull berkala tiap 1 menit bila webhook gagal. Untuk melepas: `removeSyncTriggers()`.
+9. Menu **🔄 Supabase Sync** muncul di toolbar Sheets setelah reload (dari `onOpen`) untuk menarik data kapan pun.
 
 ### Catatan
 
-- Karena sheet hanya cerminan, edit apa pun di sheet akan **tertimpa** pada penarikan berikutnya. Jika ingin membatasi user mengedit salinan, proteksi range via **Data > Protect sheets and ranges**.
+- Karena sheet hanya cerminan, edit apa pun di sheet akan **tertimpa** pada penyegaran berikutnya. Jika ingin membatasi user mengedit salinan, proteksi range via **Data > Protect sheets and ranges**.
+- "Realtime" di Apps Script berarti **event-driven refresh** (webhook memicu penarikan penuh < 5 detik setelah perubahan), bukan streaming WebSocket; ada jeda beberapa detik dan kuota trigger/UrlFetch harian Apps Script tetap berlaku. Perubahan massal (import) didebounce 10 detik (`CONFIG.debounceSeconds`) agar tidak boros kuota.
 - ⚠️ Jangan menjalankan Edge Function `sync-spreadsheet` (arah Sheets → Supabase) untuk tabel yang sama bersamaan dengan skrip ini, karena bisa menulis balik data lama ke database.
-- Penanganan error dicatat dengan `Logger.log` (prefix `TWS:`), termasuk status HTTP non-2xx dari Supabase; `LockService` mencegah dua penarikan berjalan bersamaan.
+- Penanganan error dicatat dengan `Logger.log` (prefix `TWS:`), termasuk status HTTP non-2xx dari Supabase dan secret webhook yang salah; `LockService` mencegah dua penarikan berjalan bersamaan.
