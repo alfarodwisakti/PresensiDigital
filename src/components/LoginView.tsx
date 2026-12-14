@@ -292,7 +292,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 width={160}
                 height={160}
                 fetchPriority="high"
-                className="h-28 w-28 sm:h-36 sm:w-36 object-contain"
+                className="h-28 w-28 sm:h-36 sm:w-36 rounded-2xl object-cover shadow-md ring-1 ring-slate-200/80"
               />
             </div>
             <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">

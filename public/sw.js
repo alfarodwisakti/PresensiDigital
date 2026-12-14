@@ -1,10 +1,10 @@
-const CACHE_NAME = 'presensi-8g-pwa-v1';
+const CACHE_NAME = 'presensi-8g-pwa-v2';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE_ASSETS = [
   OFFLINE_URL,
   '/manifest.json',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png'
+  '/icons/icon-192.png?v=2',
+  '/icons/icon-512.png?v=2'
 ];
 
 self.addEventListener('install', (event) => {
@@ -28,9 +28,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Jangan cache API Supabase, Google OAuth, atau request lintas domain
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/auth')) return;
+  if (url.pathname.startsWith('/auth') || url.pathname.startsWith('/.well-known')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(

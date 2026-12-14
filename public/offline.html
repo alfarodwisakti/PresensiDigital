@@ -2,7 +2,7 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Sedang Offline - Presensi Digital 8.G</title>
     <style>
       body {
@@ -21,25 +21,23 @@
         width: 100%;
         background: #FFFFFF;
         border: 1px solid #CBD5E1;
-        border-radius: 16px;
+        border-radius: 18px;
         padding: 28px 24px;
         text-align: center;
         box-shadow: 0 10px 25px rgba(15, 23, 42, 0.06);
       }
-      .badge {
-        display: inline-block;
-        background: #EAF2FA;
-        color: #1B3A5C;
-        font-weight: 700;
-        font-size: 12px;
-        padding: 6px 12px;
-        border-radius: 999px;
+      .logo {
+        width: 84px;
+        height: 84px;
+        border-radius: 18px;
+        object-fit: cover;
         margin-bottom: 14px;
+        box-shadow: 0 6px 16px rgba(10, 38, 78, 0.18);
       }
       h1 {
         font-size: 20px;
         margin: 0 0 10px;
-        color: #1B3A5C;
+        color: #0A264E;
       }
       p {
         font-size: 14px;
@@ -48,11 +46,11 @@
         margin: 0 0 20px;
       }
       button {
-        background: #1B3A5C;
+        background: #0A264E;
         color: #FFFFFF;
         border: none;
         border-radius: 10px;
-        padding: 11px 20px;
+        padding: 11px 22px;
         font-size: 14px;
         font-weight: 600;
         cursor: pointer;
@@ -61,7 +59,7 @@
   </head>
   <body>
     <div class="card">
-      <div class="badge">SMP NEGERI 18 PADANG · KELAS 8.G</div>
+      <img class="logo" src="/icons/icon-192.png?v=2" alt="Logo Presensi Digital 8.G" />
       <h1>Koneksi Internet Terputus</h1>
       <p>Presensi Digital memerlukan koneksi internet untuk menyinkronkan data kehadiran ke server sekolah. Periksa jaringan Anda lalu coba lagi.</p>
       <button onclick="window.location.reload()">Coba Muat Ulang</button>

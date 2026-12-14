@@ -4,7 +4,6 @@ import {
   BookOpen,
   Compass,
   Dices,
-  GraduationCap,
   Globe,
   LayoutGrid,
   LogOut,
@@ -225,8 +224,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="flex min-h-[44px] shrink-0 items-center gap-3 rounded-xl px-1 text-left select-none"
                 aria-label="Identitas Presensi 8.G SMPN 18 Padang"
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-700 text-white shadow-xs">
-                  <GraduationCap aria-hidden="true" className="h-5 w-5" />
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#0A264E] shadow-xs ring-1 ring-slate-200/80">
+                  <img
+                    src="/icons/icon-192.png?v=2"
+                    alt="Logo Presensi Digital 8.G"
+                    className="h-full w-full object-cover"
+                  />
                 </span>
                 <span className="leading-tight">
                   <span className="flex items-center gap-2">
@@ -244,8 +247,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             ) : (
               <div className="flex min-h-[44px] shrink-0 items-center gap-3 px-1">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-700 text-white shadow-xs">
-                  <GraduationCap aria-hidden="true" className="h-5 w-5" />
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#0A264E] shadow-xs ring-1 ring-slate-200/80">
+                  <img
+                    src="/icons/icon-192.png?v=2"
+                    alt="Logo Presensi Digital 8.G"
+                    className="h-full w-full object-cover"
+                  />
                 </div>
                 <div className="leading-tight">
                   <div className="flex items-center gap-2">
