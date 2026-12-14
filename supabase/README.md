@@ -16,6 +16,7 @@ Editor**:
 4. `migrations/20261214094700_student_face_templates.sql`
 5. `migrations/20261214110000_supabase_authoritative_data.sql`
 6. `migrations/20261214120000_staff_username_login.sql`
+7. `migrations/20261214130000_staff_username_management.sql`
 
 Supabase menyimpan akun/role, siswa dan template biometrik, presensi harian,
 jadwal guru, hari libur, presensi mata pelajaran, serta metadata sesi daring.
@@ -54,6 +55,26 @@ petugas, lalu meminta Supabase Auth memverifikasi password:
 
 ```bash
 supabase functions deploy staff-login --no-verify-jwt
+supabase functions deploy staff-accounts --no-verify-jwt
+```
+
+Setelah akun Admin pertama aktif, Admin dapat membuat, mengubah, mereset kata
+sandi, atau menghapus akun Guru (`teacher`) dan Admin lain langsung dari menu
+**Pengaturan > Manajemen Akun Petugas** cukup dengan **username & kata sandi**
+tanpa perlu menyalin UID.
+
+Untuk menambah jadwal mengajar guru lewat SQL Editor tanpa menyalin UID,
+gunakan fungsi berbasis username berikut:
+
+```sql
+select public.upsert_teacher_schedule_by_username(
+  'username_guru',
+  'Matematika',
+  '8.G',
+  1,          -- 1=Senin .. 7=Minggu
+  '07:30',
+  '09:00'
+);
 ```
 
 ## Verifikasi schema

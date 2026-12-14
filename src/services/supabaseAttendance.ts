@@ -818,6 +818,33 @@ async function getPublicAttendanceSummary(payload: Record<string, unknown>): Pro
   return { success: true, data };
 }
 
+async function invokeStaffAccounts(
+  action: 'list' | 'create' | 'update' | 'delete',
+  payload: Record<string, unknown> = {}
+): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const { data, error } = await supabase.functions.invoke('staff-accounts', {
+    body: { action, ...payload }
+  });
+  if (error) {
+    let message = error.message || 'Gagal menghubungi layanan manajemen akun Supabase.';
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx) {
+        const parsed = await ctx.json() as { message?: string };
+        if (parsed?.message) message = parsed.message;
+      }
+    } catch {
+      // Gunakan pesan error default
+    }
+    return failure(message);
+  }
+  if (!data || typeof data !== 'object') {
+    return failure('Respons layanan manajemen akun tidak valid.');
+  }
+  return data as ApiResponse;
+}
+
 export async function callSupabaseAttendanceAPI(
   action: string,
   payload: Record<string, unknown>
@@ -867,6 +894,14 @@ export async function callSupabaseAttendanceAPI(
       return invokeFaceAttendance('submit', payload);
     case 'getGaleriWajahKelas':
       return getFaceGallery(String(payload.kelas || '8.G'));
+    case 'getStaffAccounts':
+      return invokeStaffAccounts('list');
+    case 'createStaffAccount':
+      return invokeStaffAccounts('create', payload);
+    case 'updateStaffAccount':
+      return invokeStaffAccounts('update', payload);
+    case 'deleteStaffAccount':
+      return invokeStaffAccounts('delete', payload);
     default:
       return failure(`Aksi ${action} belum tersedia pada backend Supabase.`);
   }

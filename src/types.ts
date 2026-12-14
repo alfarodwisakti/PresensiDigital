@@ -27,6 +27,13 @@ export interface PresensiRecord {
   guru?: string;
 }
 
+export interface StaffAccount {
+  username: string;
+  nama: string;
+  role: 'admin' | 'teacher';
+  createdAt?: string;
+}
+
 export interface UserSession {
   username: string;
   nama: string;

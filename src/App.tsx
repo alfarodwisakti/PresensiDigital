@@ -176,7 +176,7 @@ export default function App() {
         let role = 'Pengunjung';
         const { data, error } = await supabase
           .from('presensi8g_staff_roles')
-          .select('role')
+          .select('role, username, display_name')
           .eq('user_id', session.user.id)
           .maybeSingle();
         if (error) {
@@ -191,9 +191,20 @@ export default function App() {
         const expiresAt = typeof session.expires_at === 'number'
           ? session.expires_at * 1000
           : undefined;
+        const resolvedUsername =
+          data?.username ||
+          session.user.user_metadata?.username ||
+          session.user.email ||
+          'user';
+        const resolvedName =
+          data?.display_name ||
+          session.user.user_metadata?.full_name ||
+          data?.username ||
+          session.user.email ||
+          'User';
         const nextUser: UserSession = {
-          username: session.user.email || session.user.user_metadata?.full_name || 'user',
-          nama: session.user.user_metadata?.full_name || session.user.email || 'User',
+          username: resolvedUsername,
+          nama: resolvedName,
           role,
           token: session.access_token,
           email: session.user.email || undefined,
@@ -320,7 +331,7 @@ export default function App() {
                 {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
                 {currentTab === 'siswa' && <SiswaView />}
                 {currentTab === 'random-call' && <RandomCallView />}
-                {currentTab === 'settings' && <SettingsView />}
+                {currentTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
               </div>
             </MotionPage>
           </div>
