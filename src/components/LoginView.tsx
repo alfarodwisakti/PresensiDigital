@@ -27,20 +27,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
   const [joiningSession, setJoiningSession] = useState(false);
   const [joinError, setJoinError] = useState('');
 
-  const handleJoinOnlineSession = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitOnlineSessionCode = async () => {
+    if (joiningSession) return;
     setJoinError('');
-    const token = await resolveSessionInputToToken(sessionCodeInput);
-    if (!token) {
-      setJoinError('Masukkan kode sesi 6 karakter dari guru (contoh: 8G4 K9P).');
-      return;
-    }
-
     setJoiningSession(true);
     try {
+      const token = await resolveSessionInputToToken(sessionCodeInput);
+      if (!token) {
+        setJoinError('Masukkan kode sesi 6 karakter dari guru (contoh: 8G4 K9P) atau tempel tautan sesi.');
+        return;
+      }
+
       const response = await getOnlineAttendanceSession(token);
-      if (!response.success || !response.attendanceSession) {
-        setJoinError(response.message || 'Kode sesi tidak ditemukan atau sudah ditutup guru.');
+      if (!response.success || !response.attendanceSession?.active) {
+        setJoinError(response.message || 'Kode sesi tidak ditemukan, kedaluwarsa, atau sudah ditutup guru.');
         return;
       }
       setJoinModalOpen(false);
@@ -50,11 +50,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
       } else {
         window.location.hash = `presensiDaring=${encodeURIComponent(token)}`;
       }
-    } catch {
-      setJoinError('Gagal memeriksa kode sesi ke server. Periksa koneksi internet Anda.');
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : '';
+      setJoinError(
+        detail
+          ? `Gagal memeriksa kode sesi: ${detail}`
+          : 'Gagal memeriksa kode sesi ke server. Periksa koneksi internet Anda.'
+      );
     } finally {
       setJoiningSession(false);
     }
+  };
+
+  const handleJoinOnlineSession = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitOnlineSessionCode();
   };
   const logoUrl = new URL('../../LOGO SMP 18 X KELAS 8G.png', import.meta.url).href;
 
@@ -516,9 +526,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
                   autoComplete="off"
                   spellCheck={false}
                   value={sessionCodeInput}
+                  enterKeyHint="go"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void submitOnlineSessionCode();
+                    }
+                  }}
                   onChange={(e) => {
                     const raw = e.target.value;
-                    if (raw.includes('pds_') || raw.includes('http')) {
+                    if (raw.includes('pds_') || raw.includes('http') || raw.includes('presensiDaring=')) {
                       setSessionCodeInput(raw);
                     } else {
                       setSessionCodeInput(formatSessionCode(raw));
