@@ -209,9 +209,9 @@ export function loadFaceMesh3dLandmarker(): Promise<FaceLandmarker> {
       const commonOptions = {
         runningMode: 'VIDEO' as const,
         numFaces: 2,
-        minFaceDetectionConfidence: 0.5,
-        minFacePresenceConfidence: 0.5,
-        minTrackingConfidence: 0.5,
+        minFaceDetectionConfidence: 0.28,
+        minFacePresenceConfidence: 0.28,
+        minTrackingConfidence: 0.28,
         outputFacialTransformationMatrixes: true,
         outputFaceBlendshapes: true
       };
@@ -539,6 +539,7 @@ export interface RenderFaceMesh3dOptions {
   aligned?: boolean;
   showPoseAxes?: boolean;
   analysis?: FaceMesh3dAnalysis;
+  fallbackBox?: { x: number; y: number; width: number; height: number } | null;
 }
 
 /**
@@ -570,10 +571,46 @@ export function renderFaceMesh3dOverlay(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-  if (!normalizedLandmarks || normalizedLandmarks.length < 468) return;
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   if (vw <= 0 || vh <= 0) return;
+
+  if (!normalizedLandmarks || normalizedLandmarks.length < 468) {
+    const fb = options.fallbackBox;
+    if (!fb || fb.width <= 0 || fb.height <= 0) return;
+    const coverScale = Math.max(cssWidth / vw, cssHeight / vh);
+    const drawnW = vw * coverScale;
+    const drawnH = vh * coverScale;
+    const offsetX = (cssWidth - drawnW) / 2;
+    const offsetY = (cssHeight - drawnH) / 2;
+    const mirrored = Boolean(options.mirrored);
+    const aligned = Boolean(options.aligned);
+    const rawLeft = offsetX + (fb.x / vw) * drawnW;
+    const rawRight = offsetX + ((fb.x + fb.width) / vw) * drawnW;
+    const boxLeft = mirrored ? cssWidth - rawRight : rawLeft;
+    const boxW = Math.abs(rawRight - rawLeft);
+    const boxTop = offsetY + (fb.y / vh) * drawnH;
+    const boxH = (fb.height / vh) * drawnH;
+    const corner = Math.max(14, Math.min(28, Math.min(boxW, boxH) * 0.22));
+    ctx.strokeStyle = aligned ? '#34d399' : '#38bdf8';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(boxLeft, boxTop + corner);
+    ctx.lineTo(boxLeft, boxTop);
+    ctx.lineTo(boxLeft + corner, boxTop);
+    ctx.moveTo(boxLeft + boxW - corner, boxTop);
+    ctx.lineTo(boxLeft + boxW, boxTop);
+    ctx.lineTo(boxLeft + boxW, boxTop + corner);
+    ctx.moveTo(boxLeft + boxW, boxTop + boxH - corner);
+    ctx.lineTo(boxLeft + boxW, boxTop + boxH);
+    ctx.lineTo(boxLeft + boxW - corner, boxTop + boxH);
+    ctx.moveTo(boxLeft + corner, boxTop + boxH);
+    ctx.lineTo(boxLeft, boxTop + boxH);
+    ctx.lineTo(boxLeft, boxTop + boxH - corner);
+    ctx.stroke();
+    return;
+  }
 
   const coverScale = Math.max(cssWidth / vw, cssHeight / vh);
   const drawnW = vw * coverScale;

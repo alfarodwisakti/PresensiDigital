@@ -177,6 +177,25 @@ function filterSignificantFaces(
   return valid.filter((box) => box.width * box.height >= largestArea * 0.18);
 }
 
+/**
+ * Memilih satu wajah utama (terbesar / terdekat ke kamera) agar deteksi tetap stabil
+ * meskipun ada orang lain terlihat di latar belakang kelas.
+ */
+export function selectPrimaryFace(faces: DetectedFaceBox[]): DetectedFaceBox | null {
+  if (faces.length === 0) return null;
+  if (faces.length === 1) return faces[0];
+  let best = faces[0];
+  let bestArea = best.width * best.height;
+  for (let i = 1; i < faces.length; i += 1) {
+    const area = faces[i].width * faces[i].height;
+    if (area > bestArea) {
+      best = faces[i];
+      bestArea = area;
+    }
+  }
+  return best;
+}
+
 function getLandmarkBoxes(
   landmarker: FaceLandmarker,
   source: FaceDetectionSource
@@ -295,8 +314,8 @@ export function evaluateFaceFrame(
   const faceCenterX = face.x + face.width / 2;
   const faceCenterY = face.y + face.height / 2;
 
-  const maxRadialSpan = Math.max(viewport.width, viewport.height) * 0.34;
-  const allowedCenterDist = Math.max(circleRadius * 0.66, maxRadialSpan);
+  const maxRadialSpan = Math.max(viewport.width, viewport.height) * 0.44;
+  const allowedCenterDist = Math.max(circleRadius * 0.85, maxRadialSpan);
   const distFromCenter = Math.hypot(faceCenterX - circleCenterX, faceCenterY - circleCenterY);
   if (circleRadius > 0 && distFromCenter > allowedCenterDist) {
     return { fits: false, status: 'Arahkan wajah ke tengah area pindai 3D.' };
@@ -322,11 +341,11 @@ export function evaluateFaceFrame(
 
   if (face.mesh3d) {
     const { pose, interOcular3dPx, is3dSurfaceValid, blendshapes } = face.mesh3d;
-    const maxYaw = options.maxYawDeg ?? 20;
-    const maxPitch = options.maxPitchDeg ?? 20;
-    const maxRoll = options.maxRollDeg ?? 24;
+    const maxYaw = options.maxYawDeg ?? 28;
+    const maxPitch = options.maxPitchDeg ?? 26;
+    const maxRoll = options.maxRollDeg ?? 30;
 
-    if (interOcular3dPx < 20) {
+    if (interOcular3dPx < 14) {
       return { fits: false, status: 'Dekatkan wajah sedikit agar jaring 3D terbaca tajam.' };
     }
 
@@ -359,10 +378,10 @@ export function evaluateFaceFrame(
     }
 
     if (blendshapes) {
-      if (blendshapes.eyeBlinkLeft > 0.68 && blendshapes.eyeBlinkRight > 0.68) {
+      if (blendshapes.eyeBlinkLeft > 0.82 && blendshapes.eyeBlinkRight > 0.82) {
         return { fits: false, status: 'Pertahankan mata terbuka sebentar saat pemindaian 3D.' };
       }
-      if (blendshapes.jawOpen > 0.68) {
+      if (blendshapes.jawOpen > 0.82) {
         return { fits: false, status: 'Rilekskan mulut/rahang agar geometri 3D wajah akurat.' };
       }
     }
@@ -373,7 +392,7 @@ export function evaluateFaceFrame(
   const dx = keypoints.rightEye.x - keypoints.leftEye.x;
   const dy = keypoints.rightEye.y - keypoints.leftEye.y;
   const eyeDist = Math.hypot(dx, dy);
-  if (eyeDist < 18) {
+  if (eyeDist < 13) {
     return { fits: false, status: 'Dekatkan wajah sedikit agar terlihat jelas.' };
   }
 
@@ -502,13 +521,13 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
   }
 
   const meanY = sum / pixelCount;
-  if (meanY < 42) {
+  if (meanY < 26) {
     return {
       ok: false,
       status: 'Pencahayaan wajah terlalu gelap. Hadapkan wajah ke arah cahaya.'
     };
   }
-  if (meanY > 235) {
+  if (meanY > 246) {
     return {
       ok: false,
       status: 'Cahaya pada wajah terlalu silau. Kurangi cahaya berlebih.'
@@ -521,7 +540,7 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
     varianceSum += diff * diff;
   }
   const stdY = Math.sqrt(varianceSum / pixelCount);
-  if (stdY < 14) {
+  if (stdY < 9) {
     return {
       ok: false,
       status: 'Wajah kurang terlihat jelas. Pastikan kamera bersih dan pencahayaan cukup.'
@@ -540,7 +559,7 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
     }
   }
   const meanAbsLaplacian = innerCount > 0 ? laplacianAbsSum / innerCount : 10;
-  if (meanAbsLaplacian < 1.1) {
+  if (meanAbsLaplacian < 0.75) {
     return { ok: false, status: 'Gambar wajah buram. Tahan posisi wajah agar kamera fokus.' };
   }
 

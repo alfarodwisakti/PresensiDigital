@@ -27,7 +27,8 @@ import {
   detectFacesInImage,
   evaluateFaceFrame,
   extractFaceSampleFromImage,
-  releaseFaceDetectionBuffers
+  releaseFaceDetectionBuffers,
+  selectPrimaryFace,
 } from '../services/faceDetection';
 import {
   clearFaceMesh3dOverlay,
@@ -43,7 +44,7 @@ import {
 } from '../services/faceWebMlRuntime';
 
 const CENTER_REQUIRED_SAMPLES = 3;
-const CENTER_MAX_SAMPLE_DISTANCE = 0.24;
+const CENTER_MAX_SAMPLE_DISTANCE = 0.30;
 const CENTER_MAX_MESH3D_DISTANCE = 0.42;
 const ORBIT_MAX_DISTANCE_TO_FRONTAL = 0.54;
 const ORBIT_MIN_YAW_SPAN_DEG = 19;
@@ -360,7 +361,7 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         const landmarker = landmarkerRef.current;
         if (!landmarker) throw new Error('Model 3D Face Mesh belum siap.');
         const faces = await detectFacesWithFallback(video, landmarker);
-        const faceBox = faces.length === 1 ? faces[0] : null;
+        const faceBox = selectPrimaryFace(faces);
         logFaceWebMlPerfSummary('PerekamanFaceID3D');
 
         if (!effectActive || !scanningRef.current) return 'idle';
@@ -393,7 +394,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         renderFaceMesh3dOverlay(meshCanvasRef.current, video, faceBox.normalizedLandmarks, {
           mirrored: true,
           aligned: frame.fits,
-          analysis: faceBox.mesh3d
+          analysis: faceBox.mesh3d,
+          fallbackBox: faceBox
         });
 
         if (!faceBox.normalizedLandmarks || faceBox.normalizedLandmarks.length < 468 || !faceBox.mesh3d) {

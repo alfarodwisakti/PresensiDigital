@@ -27,7 +27,8 @@ import {
 import {
   detectFacesWithFallback,
   evaluateFaceFrame,
-  releaseFaceDetectionBuffers
+  releaseFaceDetectionBuffers,
+  selectPrimaryFace
 } from '../services/faceDetection';
 import {
   clearFaceMesh3dOverlay,
@@ -48,9 +49,9 @@ import {
   stopVoiceAnnouncement
 } from '../services/voiceService';
 
-const VERIFICATION_REQUIRED_SAMPLES = 3;
-const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.25;
-const VERIFICATION_MAX_MESH3D_DISTANCE = 0.42;
+const VERIFICATION_REQUIRED_SAMPLES = 2;
+const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.30;
+const VERIFICATION_MAX_MESH3D_DISTANCE = 0.52;
 const MAX_TIMEOUT_DELAY_MS = 2_147_000_000;
 
 function scheduleAt(timestamp: number, callback: () => void): () => void {
@@ -398,19 +399,14 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     try {
       const faces = await detectFacesWithFallback(video, landmarker);
       logFaceWebMlPerfSummary('PresensiDaring');
-      const faceCount = faces.length;
-      const faceBox = faceCount === 1 ? faces[0] : null;
+      const faceBox = selectPrimaryFace(faces);
 
       if (!faceBox) {
         samplesRef.current = [];
         setMeshTelemetry(null);
         clearFaceMesh3dOverlay(meshCanvasRef.current);
-        setScanStatus(
-          faceCount > 1
-            ? 'Terdeteksi lebih dari satu wajah. Pastikan hanya satu wajah terlihat.'
-            : 'Wajah belum terdeteksi. Posisikan wajah di tengah kamera 3D.'
-        );
-        return faceCount > 1 ? 'tracking' : 'idle';
+        setScanStatus('Wajah belum terdeteksi. Posisikan wajah di tengah kamera 3D.');
+        return 'idle';
       }
 
       const frame = evaluateFaceFrame(video, faceBox);
@@ -418,7 +414,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       renderFaceMesh3dOverlay(meshCanvasRef.current, video, faceBox.normalizedLandmarks, {
         mirrored: true,
         aligned: frame.fits,
-        analysis: faceBox.mesh3d
+        analysis: faceBox.mesh3d,
+        fallbackBox: faceBox
       });
 
       if (!frame.fits) {

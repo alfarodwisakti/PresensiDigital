@@ -26,7 +26,8 @@ import {
 import {
   detectFacesWithFallback,
   evaluateFaceFrame,
-  releaseFaceDetectionBuffers
+  releaseFaceDetectionBuffers,
+  selectPrimaryFace
 } from '../services/faceDetection';
 import {
   clearFaceMesh3dOverlay,
@@ -47,9 +48,9 @@ import {
   stopVoiceAnnouncement
 } from '../services/voiceService';
 
-const REQUIRED_FACE_SAMPLES = 3;
-const MAX_SAMPLE_DISTANCE = 0.24;
-const MAX_MESH3D_SAMPLE_DISTANCE = 0.42;
+const REQUIRED_FACE_SAMPLES = 2;
+const MAX_SAMPLE_DISTANCE = 0.30;
+const MAX_MESH3D_SAMPLE_DISTANCE = 0.52;
 const SESSION_ALREADY_ATTENDED_DISTANCE = 0.34;
 
 interface PresensiWajahHarianProps {
@@ -103,6 +104,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   const attendedStudentsRef = useRef(new Set<string>());
   const attendedFaceSamplesRef = useRef<Face3dBiometricSample[]>([]);
   const lastUnmatchedAtRef = useRef(0);
+  const missedFramesRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
 
   useEffect(() => {
@@ -278,19 +280,19 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       if (generation !== cameraGenerationRef.current || !scanningRef.current) return 'idle';
       logFaceWebMlPerfSummary('PresensiHarian');
 
-      const face = faces.length === 1 ? faces[0] : null;
+      const face = selectPrimaryFace(faces);
       if (!face) {
-        samplesRef.current = [];
-        setMeshTelemetry(null);
-        setFrameLocked(false);
-        clearFaceMesh3dOverlay(meshCanvasRef.current);
-        setStatus(
-          faces.length > 1
-            ? 'Pastikan hanya satu wajah terlihat di kamera.'
-            : 'Wajah belum terdeteksi. Posisikan wajah menghadap kamera agar jaring 3D muncul.'
-        );
-        return faces.length > 1 ? 'tracking' : 'idle';
+        missedFramesRef.current += 1;
+        if (missedFramesRef.current >= 3) {
+          samplesRef.current = [];
+          setMeshTelemetry(null);
+          setFrameLocked(false);
+          clearFaceMesh3dOverlay(meshCanvasRef.current);
+          setStatus('Wajah belum terdeteksi. Posisikan wajah menghadap kamera agar jaring 3D muncul.');
+        }
+        return 'idle';
       }
+      missedFramesRef.current = 0;
 
       const frame = evaluateFaceFrame(video, face);
       setMeshTelemetry(face.mesh3d ?? null);
@@ -299,12 +301,13 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         renderFaceMesh3dOverlay(meshCanvasRef.current, video, face.normalizedLandmarks, {
           mirrored: facingModeRef.current === 'user',
           aligned: frame.fits,
-          analysis: face.mesh3d
+          analysis: face.mesh3d,
+          fallbackBox: face
         });
       }
 
       if (!frame.fits) {
-        samplesRef.current = [];
+        if (samplesRef.current.length > 1) samplesRef.current = samplesRef.current.slice(-1);
         setStatus(frame.status);
         return 'tracking';
       }
