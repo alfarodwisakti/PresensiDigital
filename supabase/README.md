@@ -8,11 +8,13 @@ siswa dan presensi. Google Sheets belum disinkronkan pada tahap ini.
 1. Buka **Supabase Dashboard > SQL Editor**.
 2. Jalankan seluruh isi
    `migrations/20261020201500_attendance_foundation.sql`.
-3. Pastikan tabel berikut tersedia:
+3. Jalankan `migrations/20261214094700_student_face_templates.sql` untuk
+   menambahkan template biometrik wajah dan status pendaftarannya.
+4. Pastikan tabel berikut tersedia:
    - `public.presensi8g_staff_roles`
    - `public.presensi8g_students`
    - `public.presensi8g_attendance`
-4. Pastikan fungsi `public.record_attendance(...)` tersedia.
+5. Pastikan fungsi `public.record_attendance(...)` tersedia.
 
 ## Berikan role petugas
 
@@ -71,6 +73,7 @@ Fitur berikut akan memakai Supabase:
 - tambah, ubah, dan nonaktifkan siswa;
 - rekap harian dan periode;
 - pencatatan presensi dasar;
+- pendaftaran template wajah dan galeri pencocokan wajah;
 - status realtime.
 
 Fitur lain tetap memakai Apps Script/Google Sheets sampai dipindahkan pada

@@ -10,9 +10,21 @@ import {
   SiswaRekapStat,
   TeachingSchedule
 } from '../types';
+import { callSupabaseAttendanceAPI } from './supabaseAttendance';
 
 export const DEFAULT_KELAS = "8.G";
 const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycby8k11PjlZ188zE-h6APFkdqucu-O-3MIp18GduMil-s3GfMwGTGLqocAR04kfa9B-uEw/exec";
+const SUPABASE_ACTIONS = new Set([
+  'getDaftarSiswa',
+  'tambahSiswa',
+  'editSiswa',
+  'hapusSiswa',
+  'getRekapHarian',
+  'getRekapPeriode',
+  'getRealtimeStatus',
+  'simpanPresensi',
+  'getGaleriWajahKelas'
+]);
 
 export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
@@ -541,6 +553,13 @@ function executeLocalAction(action: string, payload: any): ApiResponse {
 
 // Master API caller with robust mapping for Uppercase Spreadsheet headers
 export async function callAPI(action: string, payload: Record<string, any> = {}): Promise<ApiResponse> {
+  if (
+    import.meta.env.VITE_ATTENDANCE_BACKEND === 'supabase' &&
+    SUPABASE_ACTIONS.has(action)
+  ) {
+    return callSupabaseAttendanceAPI(action, payload);
+  }
+
   const apiUrl = getApiUrl();
   const session = getSession();
 

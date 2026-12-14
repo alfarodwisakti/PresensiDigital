@@ -7,6 +7,18 @@ interface StudentRow {
   nama: string;
   kelas: string;
   no_ortu: string | null;
+  face_registered: boolean;
+  face_mesh_registered: boolean;
+  face_pose_registered: boolean;
+}
+
+interface FaceGalleryRow {
+  nomor_qr: string;
+  nama: string;
+  kelas: string;
+  face_descriptor: unknown;
+  face_mesh3d: unknown;
+  face_pose_gallery: unknown;
 }
 
 interface AttendanceRow {
@@ -22,6 +34,45 @@ interface AttendanceRow {
 }
 
 const failure = (message: string): ApiResponse => ({ success: false, message });
+
+function isNumberArray(value: unknown, length: number): value is number[] {
+  return Array.isArray(value) &&
+    value.length === length &&
+    value.every((item) => typeof item === 'number' && Number.isFinite(item));
+}
+
+function isFacePoseGallery(value: unknown): value is number[][] {
+  return Array.isArray(value) && value.every((sample) => isNumberArray(sample, 128));
+}
+
+function faceColumnsFromPayload(
+  payload: Record<string, unknown>
+): { columns: Record<string, unknown>; error: string | null } {
+  const columns: Record<string, unknown> = {};
+  const fields = [
+    { payloadKey: 'faceDescriptor', column: 'face_descriptor', length: 128 },
+    { payloadKey: 'faceMesh3d', column: 'face_mesh3d', length: 64 }
+  ] as const;
+
+  for (const field of fields) {
+    if (!Object.prototype.hasOwnProperty.call(payload, field.payloadKey)) continue;
+    const value = payload[field.payloadKey];
+    if (value !== null && !isNumberArray(value, field.length)) {
+      return { columns: {}, error: `Data ${field.payloadKey} tidak valid.` };
+    }
+    columns[field.column] = value;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, 'facePoseGallery')) {
+    const value = payload.facePoseGallery;
+    if (value !== null && !isFacePoseGallery(value)) {
+      return { columns: {}, error: 'Data facePoseGallery tidak valid.' };
+    }
+    columns.face_pose_gallery = value;
+  }
+
+  return { columns, error: null };
+}
 
 function toIsoDate(value: unknown): string {
   if (value instanceof Date) {
@@ -42,14 +93,17 @@ const studentFromRow = (row: StudentRow): Siswa => ({
   barcode: row.barcode || row.nomor_qr,
   nama: row.nama,
   kelas: row.kelas,
-  noOrtu: row.no_ortu || undefined
+  noOrtu: row.no_ortu || undefined,
+  faceRegistered: row.face_registered,
+  faceMeshRegistered: row.face_mesh_registered,
+  facePoseRegistered: row.face_pose_registered
 });
 
 async function getStudents(kelas: string): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
   const { data, error } = await supabase
     .from('presensi8g_students')
-    .select('nomor_qr, barcode, nama, kelas, no_ortu')
+    .select('nomor_qr, barcode, nama, kelas, no_ortu, face_registered, face_mesh_registered, face_pose_registered')
     .eq('active', true)
     .eq('kelas', kelas)
     .order('nama');
@@ -66,6 +120,8 @@ async function saveStudent(action: string, payload: Record<string, unknown>): Pr
   if (!nomorQr || !nama || !kelas) {
     return failure('Nomor QR, nama, dan kelas wajib diisi.');
   }
+  const faceFields = faceColumnsFromPayload(payload);
+  if (faceFields.error) return failure(faceFields.error);
 
   if (action === 'tambahSiswa') {
     const { error } = await supabase.from('presensi8g_students').insert({
@@ -73,7 +129,8 @@ async function saveStudent(action: string, payload: Record<string, unknown>): Pr
       barcode: String(payload.barcode || nomorQr).trim(),
       nama,
       kelas,
-      no_ortu: String(payload.noOrtu || '').trim() || null
+      no_ortu: String(payload.noOrtu || '').trim() || null,
+      ...faceFields.columns
     });
     return error ? failure(`Gagal menambahkan siswa: ${error.message}`) : { success: true };
   }
@@ -83,6 +140,7 @@ async function saveStudent(action: string, payload: Record<string, unknown>): Pr
     kelas: string;
     no_ortu?: string | null;
     updated_at: string;
+    [column: string]: unknown;
   } = {
     nama,
     kelas,
@@ -91,6 +149,7 @@ async function saveStudent(action: string, payload: Record<string, unknown>): Pr
   if (payload.noOrtu !== undefined) {
     changes.no_ortu = String(payload.noOrtu || '').trim() || null;
   }
+  Object.assign(changes, faceFields.columns);
   const { data, error } = await supabase
     .from('presensi8g_students')
     .update(changes)
@@ -100,6 +159,35 @@ async function saveStudent(action: string, payload: Record<string, unknown>): Pr
     .maybeSingle();
   if (!error && !data) return failure('Siswa tidak ditemukan atau sudah dinonaktifkan.');
   return error ? failure(`Gagal memperbarui siswa: ${error.message}`) : { success: true };
+}
+
+async function getFaceGallery(kelas: string): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const { data, error } = await supabase
+    .from('presensi8g_students')
+    .select('nomor_qr, nama, kelas, face_descriptor, face_mesh3d, face_pose_gallery')
+    .eq('active', true)
+    .eq('kelas', kelas)
+    .not('face_descriptor', 'is', null)
+    .order('nama');
+
+  if (error) return failure(`Gagal memuat galeri wajah dari Supabase: ${error.message}`);
+  if (!data) return failure('Supabase tidak mengembalikan galeri wajah.');
+
+  const rows = data as FaceGalleryRow[];
+  return {
+    success: true,
+    data: rows
+      .filter((row) => isNumberArray(row.face_descriptor, 128))
+      .map((row) => ({
+        nomorQr: row.nomor_qr,
+        nama: row.nama,
+        kelas: row.kelas,
+        faceDescriptor: row.face_descriptor,
+        faceMesh3d: isNumberArray(row.face_mesh3d, 64) ? row.face_mesh3d : null,
+        facePoseGallery: isFacePoseGallery(row.face_pose_gallery) ? row.face_pose_gallery : null
+      }))
+  };
 }
 
 async function deactivateStudent(payload: Record<string, unknown>): Promise<ApiResponse> {
@@ -279,6 +367,8 @@ export async function callSupabaseAttendanceAPI(
       return getRealtimeStatus();
     case 'simpanPresensi':
       return recordAttendance(payload);
+    case 'getGaleriWajahKelas':
+      return getFaceGallery(String(payload.kelas || '8.G'));
     default:
       return failure(`Aksi ${action} belum tersedia pada backend Supabase.`);
   }
