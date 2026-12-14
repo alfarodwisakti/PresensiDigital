@@ -117,7 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Sistem',
       shortLabel: 'Sistem',
       icon: SlidersHorizontal,
-      desc: 'Koneksi Apps Script'
+      desc: 'Supabase & salinan Spreadsheet'
     }
   ];
 

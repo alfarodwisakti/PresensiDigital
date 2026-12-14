@@ -98,7 +98,7 @@ export const RulesView: React.FC<RulesViewProps> = ({ canManageHolidays }) => {
       setHolidayMessage({
         text:
           response.message ||
-          'Gagal memuat daftar libur manual. Periksa koneksi dan deployment Apps Script.',
+          'Gagal memuat daftar libur manual dari Supabase. Periksa koneksi dan hak akses.',
         isError: true
       });
     }

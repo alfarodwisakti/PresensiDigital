@@ -1,4 +1,12 @@
-import type { ApiResponse, RekapHarianData, RekapPeriodeData, Siswa } from '../types';
+import type {
+  ApiResponse,
+  RekapHarianData,
+  RekapMapelData,
+  RekapPeriodeData,
+  Siswa,
+  SiswaRekapMapelStat,
+  TeachingSchedule
+} from '../types';
 import { supabase } from '../lib/supabase';
 
 interface StudentRow {
@@ -19,6 +27,32 @@ interface FaceGalleryRow {
   face_descriptor: unknown;
   face_mesh3d: unknown;
   face_pose_gallery: unknown;
+}
+
+interface TeacherScheduleRow {
+  id: string;
+  teacher_user_id: string;
+  teacher: string;
+  mapel: string;
+  kelas: string;
+  weekday: number;
+  starts_at: string;
+  ends_at: string;
+}
+
+interface SubjectAttendanceRow {
+  id: string;
+  attendance_date: string;
+  attendance_time: string;
+  nomor_qr: string;
+  nama: string;
+  kelas: string;
+  mapel: string;
+  guru: string;
+  teacher_user_id: string | null;
+  status: 'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa';
+  metode: 'Observasi' | 'Barcode' | 'Wajah' | 'Daring';
+  keterangan: string;
 }
 
 interface AttendanceRow {
@@ -88,6 +122,88 @@ function toIsoDate(value: unknown): string {
   return date;
 }
 
+const WEEKDAY_NAMES = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+
+function getJakartaClock(): { weekday: number; minutes: number } {
+  const date = new Date();
+  const weekdayName = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta',
+    weekday: 'long'
+  }).format(date);
+  const weekday = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+    .indexOf(weekdayName) + 1;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value);
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value);
+  return { weekday, minutes: hour * 60 + minute };
+}
+
+function getJakartaDate(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function timeToMinutes(value: string): number {
+  const match = /^(\d{1,2}):(\d{2})/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : -1;
+}
+
+function scheduleFromRow(row: TeacherScheduleRow, clock = getJakartaClock()): TeachingSchedule {
+  const startsAt = timeToMinutes(row.starts_at);
+  const endsAt = timeToMinutes(row.ends_at);
+  return {
+    guru: row.teacher,
+    mapel: row.mapel,
+    kelas: row.kelas,
+    hari: WEEKDAY_NAMES[row.weekday - 1] || '',
+    jamMulai: row.starts_at,
+    jamSelesai: row.ends_at,
+    activeNow:
+      clock.weekday === row.weekday &&
+      clock.minutes >= startsAt - 15 &&
+      clock.minutes < endsAt
+  };
+}
+
+async function getStaffRole(): Promise<{ userId: string; role: 'admin' | 'teacher' } | null> {
+  if (!supabase) return null;
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData.user) return null;
+
+  const { data, error } = await supabase
+    .from('presensi8g_staff_roles')
+    .select('role')
+    .eq('user_id', userData.user.id)
+    .maybeSingle();
+  if (error || (data?.role !== 'admin' && data?.role !== 'teacher')) return null;
+  return { userId: userData.user.id, role: data.role };
+}
+
+function emptySubjectReport(): RekapMapelData {
+  return {
+    courses: [],
+    selectedCourse: null,
+    totalPertemuan: 0,
+    totalHadir: 0,
+    totalIzin: 0,
+    totalSakit: 0,
+    totalAlpa: 0,
+    perSiswa: [],
+    riwayatPertemuan: []
+  };
+}
+
 const studentFromRow = (row: StudentRow): Siswa => ({
   nomorQr: row.nomor_qr,
   barcode: row.barcode || row.nomor_qr,
@@ -110,6 +226,35 @@ async function getStudents(kelas: string): Promise<ApiResponse> {
 
   if (error) return failure(`Gagal memuat siswa dari Supabase: ${error.message}`);
   return { success: true, data: (data as StudentRow[]).map(studentFromRow) };
+}
+
+async function signIn(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const email = String(payload.username || '').trim();
+  const password = String(payload.password || '');
+  if (!email || !password) return failure('Email dan kata sandi wajib diisi.');
+
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) return failure(`Login Supabase gagal: ${error.message}`);
+  if (!data.session || !data.user) return failure('Supabase tidak mengembalikan sesi login.');
+
+  const staff = await getStaffRole();
+  if (!staff) {
+    await supabase.auth.signOut();
+    return failure('Akun belum diberi role Admin atau Guru di Supabase.');
+  }
+
+  const role = staff.role === 'admin' ? 'Admin' : 'Guru';
+  return {
+    success: true,
+    provider: 'supabase',
+    token: data.session.access_token,
+    expiresAt: (data.session.expires_at || 0) * 1000,
+    username: data.user.email || email,
+    email: data.user.email || email,
+    nama: String(data.user.user_metadata?.full_name || data.user.email || email),
+    role
+  };
 }
 
 async function saveStudent(action: string, payload: Record<string, unknown>): Promise<ApiResponse> {
@@ -190,6 +335,297 @@ async function getFaceGallery(kelas: string): Promise<ApiResponse> {
   };
 }
 
+async function getSchoolHolidays(): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const { data, error } = await supabase
+    .from('presensi8g_school_holidays')
+    .select('holiday_date')
+    .order('holiday_date');
+  if (error) return failure(`Gagal memuat hari libur dari Supabase: ${error.message}`);
+  return { success: true, data: (data || []).map((row) => row.holiday_date) };
+}
+
+async function setSchoolHolidays(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  if (
+    !Array.isArray(payload.dates) ||
+    !payload.dates.every((date) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))
+  ) {
+    return failure('Daftar tanggal libur tidak valid. Gunakan format YYYY-MM-DD.');
+  }
+  const dates = [...new Set(payload.dates as string[])].sort();
+  const { data, error } = await supabase.rpc('set_school_holidays', { p_dates: dates });
+  if (error) return failure(`Gagal menyimpan hari libur di Supabase: ${error.message}`);
+  return {
+    success: true,
+    data: data || [],
+    message: 'Tanggal libur berhasil disimpan di Supabase.'
+  };
+}
+
+async function getTeacherSchedule(): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  if (!(await getStaffRole())) return failure('Akun ini tidak memiliki role petugas di Supabase.');
+  const { data, error } = await supabase
+    .from('presensi8g_teacher_schedules')
+    .select('id, teacher_user_id, teacher, mapel, kelas, weekday, starts_at, ends_at')
+    .eq('active', true)
+    .order('weekday')
+    .order('starts_at');
+  if (error) return failure(`Gagal memuat jadwal guru dari Supabase: ${error.message}`);
+  return {
+    success: true,
+    data: (data as TeacherScheduleRow[]).map((row) => scheduleFromRow(row))
+  };
+}
+
+async function recordSubjectAttendance(
+  action: 'simpanPresensiMapel' | 'simpanPresensiMapelBarcode',
+  payload: Record<string, unknown>
+): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const mapel = String(payload.mapel || '').trim();
+  const kelas = String(payload.kelas || '8.G').trim();
+  let records: Array<Record<string, unknown>>;
+  if (action === 'simpanPresensiMapelBarcode') {
+    const code = String(payload.nomorQr || '').trim();
+    if (!mapel || !code) return failure('Mata pelajaran dan barcode wajib diisi.');
+    const { data: students, error: studentsError } = await supabase
+      .from('presensi8g_students')
+      .select('nomor_qr, barcode')
+      .eq('active', true)
+      .eq('kelas', kelas);
+    if (studentsError) return failure(`Gagal memeriksa barcode di Supabase: ${studentsError.message}`);
+    const student = (students || []).find((row) =>
+      row.nomor_qr.toLowerCase() === code.toLowerCase() ||
+      row.barcode.toLowerCase() === code.toLowerCase()
+    );
+    if (!student) return failure(`Barcode tidak terdaftar pada kelas ${kelas}.`);
+    records = [{ nomorQr: student.nomor_qr, status: 'Hadir', metode: 'Barcode', keterangan: '' }];
+  } else {
+    if (!mapel || !Array.isArray(payload.records) || payload.records.length === 0) {
+      return failure('Mata pelajaran dan data kehadiran wajib diisi.');
+    }
+    records = payload.records as Array<Record<string, unknown>>;
+  }
+
+  const { data, error } = await supabase.rpc('record_subject_attendance', {
+    p_mapel: mapel,
+    p_kelas: kelas,
+    p_guru: String(payload.guru || ''),
+    p_records: records
+  });
+  if (error) return failure(`Presensi mata pelajaran tidak tersimpan di Supabase: ${error.message}`);
+  if (!data || typeof data !== 'object') {
+    return failure('Supabase mengirim respons presensi mata pelajaran yang tidak valid.');
+  }
+  return data as ApiResponse;
+}
+
+async function getSubjectAttendanceReport(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const staff = await getStaffRole();
+  if (!staff) return failure('Akun ini tidak memiliki role petugas di Supabase.');
+
+  let query = supabase
+    .from('presensi8g_subject_attendance')
+    .select('id, attendance_date, attendance_time, nomor_qr, nama, kelas, mapel, guru, teacher_user_id, status, metode, keterangan')
+    .order('attendance_date', { ascending: false })
+    .range(0, 99999);
+  const startDate = toIsoDate(payload.mulai || payload.tanggalAwal || payload.dari || '');
+  const endDate = toIsoDate(payload.selesai || payload.tanggalAkhir || payload.sampai || '');
+  if (startDate) query = query.gte('attendance_date', startDate);
+  if (endDate) query = query.lte('attendance_date', endDate);
+  const { data, error } = await query;
+  if (error) return failure(`Gagal memuat rekap mata pelajaran dari Supabase: ${error.message}`);
+
+  const rows = (data || []) as SubjectAttendanceRow[];
+  const courseMap = new Map<string, { guru: string; mapel: string; kelas: string }>();
+  rows.forEach((row) => {
+    const key = `${row.guru.toLowerCase()}|${row.mapel.toLowerCase()}|${row.kelas.toLowerCase()}`;
+    if (!courseMap.has(key)) courseMap.set(key, { guru: row.guru, mapel: row.mapel, kelas: row.kelas });
+  });
+  const courses = [...courseMap.values()].sort((a, b) =>
+    `${a.guru}|${a.mapel}|${a.kelas}`.localeCompare(`${b.guru}|${b.mapel}|${b.kelas}`)
+  );
+  if (!courses.length) return { success: true, data: emptySubjectReport() };
+
+  const requestGuru = String(payload.guru || '').trim().toLowerCase();
+  const requestMapel = String(payload.mapel || '').trim().toLowerCase();
+  const requestKelas = String(payload.kelas || '').trim().toLowerCase();
+  const selectedCourse = courses.find((course) =>
+    (!requestGuru || course.guru.toLowerCase() === requestGuru) &&
+    (!requestMapel || course.mapel.toLowerCase() === requestMapel) &&
+    (!requestKelas || course.kelas.toLowerCase() === requestKelas)
+  ) || courses[0];
+  const scopedRows = rows.filter((row) =>
+    row.guru.toLowerCase() === selectedCourse.guru.toLowerCase() &&
+    row.mapel.toLowerCase() === selectedCourse.mapel.toLowerCase() &&
+    row.kelas.toLowerCase() === selectedCourse.kelas.toLowerCase()
+  );
+  const meetingMap = new Map<string, {
+    tanggal: string;
+    mapel: string;
+    guru: string;
+    kelas: string;
+    hadir: number;
+    izin: number;
+    sakit: number;
+    alpa: number;
+    total: number;
+  }>();
+  scopedRows.forEach((row) => {
+    let meeting = meetingMap.get(row.attendance_date);
+    if (!meeting) {
+      meeting = {
+        tanggal: row.attendance_date,
+        mapel: row.mapel,
+        guru: row.guru,
+        kelas: row.kelas,
+        hadir: 0,
+        izin: 0,
+        sakit: 0,
+        alpa: 0,
+        total: 0
+      };
+      meetingMap.set(row.attendance_date, meeting);
+    }
+    if (row.status === 'Hadir' || row.status === 'Terlambat') meeting.hadir += 1;
+    else if (row.status === 'Izin') meeting.izin += 1;
+    else if (row.status === 'Sakit') meeting.sakit += 1;
+    else if (row.status === 'Alpa') meeting.alpa += 1;
+    meeting.total += 1;
+  });
+  const riwayatPertemuan = [...meetingMap.values()].sort((a, b) =>
+    b.tanggal.localeCompare(a.tanggal)
+  );
+
+  const { data: students, error: studentError } = await supabase
+    .from('presensi8g_students')
+    .select('nomor_qr, nama')
+    .eq('active', true)
+    .eq('kelas', selectedCourse.kelas)
+    .order('nama');
+  if (studentError) return failure(`Gagal memuat siswa untuk rekap mapel: ${studentError.message}`);
+
+  let totalHadir = 0;
+  let totalIzin = 0;
+  let totalSakit = 0;
+  let totalAlpa = 0;
+  const perSiswa: SiswaRekapMapelStat[] = (students || []).map((student) => {
+    const studentRows = scopedRows.filter((row) =>
+      row.nomor_qr.toLowerCase() === student.nomor_qr.toLowerCase()
+    );
+    const hadir = studentRows.filter((row) => row.status === 'Hadir' || row.status === 'Terlambat').length;
+    const izin = studentRows.filter((row) => row.status === 'Izin').length;
+    const sakit = studentRows.filter((row) => row.status === 'Sakit').length;
+    const alpa = studentRows.filter((row) => row.status === 'Alpa').length;
+    totalHadir += hadir;
+    totalIzin += izin;
+    totalSakit += sakit;
+    totalAlpa += alpa;
+    const denominator = studentRows.length || riwayatPertemuan.length;
+    return {
+      nomorQr: student.nomor_qr,
+      nama: student.nama,
+      hadir,
+      izin,
+      sakit,
+      alpa,
+      totalPertemuan: studentRows.length,
+      persenHadir: denominator ? Math.round((hadir / denominator) * 100) : 0
+    };
+  });
+
+  const report: RekapMapelData = {
+    courses,
+    selectedCourse,
+    totalPertemuan: riwayatPertemuan.length,
+    totalHadir,
+    totalIzin,
+    totalSakit,
+    totalAlpa,
+    perSiswa,
+    riwayatPertemuan
+  };
+  return { success: true, data: report };
+}
+
+function randomFaceSessionToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `pds_${hex}`;
+}
+
+async function hashToken(token: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function createOnlineSession(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const token = randomFaceSessionToken();
+  const startsAt = Number(payload.startsAt);
+  const expiresAt = Number(payload.expiresAt);
+  if (!Number.isFinite(startsAt) || !Number.isFinite(expiresAt) || startsAt >= expiresAt) {
+    return failure('Waktu mulai dan tenggat sesi tidak valid.');
+  }
+  const { data, error } = await supabase.rpc('create_online_attendance_session', {
+    p_token_hash: await hashToken(token),
+    p_kelas: String(payload.kelas || '8.G'),
+    p_starts_at: new Date(startsAt).toISOString(),
+    p_expires_at: new Date(expiresAt).toISOString(),
+    p_mapel: payload.mapel ? String(payload.mapel) : null
+  });
+  if (error) return failure(`Gagal membuat sesi di Supabase: ${error.message}`);
+  if (!data || typeof data !== 'object') return failure('Respons sesi dari Supabase tidak valid.');
+  return { success: true, attendanceSession: { ...data, token } as ApiResponse['attendanceSession'] };
+}
+
+async function getOnlineSession(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const token = String(payload.sessionToken || '').trim();
+  if (!/^pds_[a-f0-9]{64}$/i.test(token)) return failure('Token sesi tidak valid.');
+  const { data, error } = await supabase.rpc('get_online_attendance_session', {
+    p_token_hash: await hashToken(token)
+  });
+  if (error) return failure(`Gagal memeriksa sesi Supabase: ${error.message}`);
+  if (!data || typeof data !== 'object') return failure('Tautan sesi tidak valid atau kedaluwarsa.');
+  return { success: true, attendanceSession: data as ApiResponse['attendanceSession'] };
+}
+
+async function closeOnlineSession(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const token = String(payload.sessionToken || '').trim();
+  if (!/^pds_[a-f0-9]{64}$/i.test(token)) return failure('Token sesi tidak valid.');
+  const { data, error } = await supabase.rpc('close_online_attendance_session', {
+    p_token_hash: await hashToken(token)
+  });
+  if (error) return failure(`Gagal menutup sesi Supabase: ${error.message}`);
+  if (data !== true) return failure('Sesi tidak ditemukan atau Anda bukan pembuat sesi.');
+  return { success: true, message: 'Sesi presensi daring berhasil ditutup.' };
+}
+
+async function invokeFaceAttendance(
+  action: 'daily' | 'verify' | 'submit',
+  payload: Record<string, unknown>
+): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  if (action === 'daily') {
+    if (!(await getStaffRole())) return failure('Akun ini tidak memiliki role petugas di Supabase.');
+    const { error: alpaError } = await supabase.rpc('record_automatic_alpa', {
+      p_kelas: String(payload.kelas || '8.G')
+    });
+    if (alpaError) return failure(`Gagal membuat Alpa otomatis di Supabase: ${alpaError.message}`);
+  }
+  const { data, error } = await supabase.functions.invoke('face-attendance', {
+    body: { ...payload, action }
+  });
+  if (error) return failure(`Layanan verifikasi wajah Supabase gagal: ${error.message}`);
+  if (!data || typeof data !== 'object') return failure('Layanan wajah Supabase mengirim respons tidak valid.');
+  return data as ApiResponse;
+}
+
 async function deactivateStudent(payload: Record<string, unknown>): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
   const nomorQr = String(payload.nomorQr || '').trim();
@@ -237,6 +673,13 @@ async function getAttendanceRows(
 
 async function getDailyReport(payload: Record<string, unknown>): Promise<ApiResponse> {
   const date = toIsoDate(payload.tanggal || new Date());
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  if (date === getJakartaDate() && (await getStaffRole())) {
+    const { error } = await supabase.rpc('record_automatic_alpa', {
+      p_kelas: String(payload.kelas || '8.G')
+    });
+    if (error) return failure(`Gagal membuat Alpa otomatis di Supabase: ${error.message}`);
+  }
   const rowsResult = await getAttendanceRows(String(payload.kelas || ''), date, date);
   if (rowsResult.error || !rowsResult.data) {
     return failure(`Gagal memuat presensi dari Supabase: ${rowsResult.error}`);
@@ -347,11 +790,23 @@ function getRealtimeStatus(): ApiResponse {
   };
 }
 
+async function getPublicAttendanceSummary(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const { data, error } = await supabase.rpc('get_public_attendance_summary', {
+    p_kelas: String(payload.kelas || '8.G')
+  });
+  if (error) return failure(`Gagal memuat ringkasan publik dari Supabase: ${error.message}`);
+  if (!data || typeof data !== 'object') return failure('Ringkasan publik Supabase tidak valid.');
+  return { success: true, data };
+}
+
 export async function callSupabaseAttendanceAPI(
   action: string,
   payload: Record<string, unknown>
 ): Promise<ApiResponse> {
   switch (action) {
+    case 'login':
+      return signIn(payload);
     case 'getDaftarSiswa':
       return getStudents(String(payload.kelas || '8.G'));
     case 'tambahSiswa':
@@ -365,8 +820,33 @@ export async function callSupabaseAttendanceAPI(
       return getPeriodReport(payload);
     case 'getRealtimeStatus':
       return getRealtimeStatus();
+    case 'getPublicAttendanceSummary':
+      return getPublicAttendanceSummary(payload);
+    case 'getSchoolHolidays':
+      return getSchoolHolidays();
+    case 'setSchoolHolidays':
+      return setSchoolHolidays(payload);
+    case 'getJadwalGuru':
+      return getTeacherSchedule();
+    case 'getRekapMapel':
+      return getSubjectAttendanceReport(payload);
+    case 'simpanPresensiMapel':
+    case 'simpanPresensiMapelBarcode':
+      return recordSubjectAttendance(action, payload);
     case 'simpanPresensi':
       return recordAttendance(payload);
+    case 'simpanPresensiWajahHarian':
+      return invokeFaceAttendance('daily', payload);
+    case 'buatSesiPresensiDaring':
+      return createOnlineSession(payload);
+    case 'getSesiPresensiDaring':
+      return getOnlineSession(payload);
+    case 'tutupSesiPresensiDaring':
+      return closeOnlineSession(payload);
+    case 'verifikasiPresensiDaring':
+      return invokeFaceAttendance('verify', payload);
+    case 'simpanPresensiDaring':
+      return invokeFaceAttendance('submit', payload);
     case 'getGaleriWajahKelas':
       return getFaceGallery(String(payload.kelas || '8.G'));
     default:

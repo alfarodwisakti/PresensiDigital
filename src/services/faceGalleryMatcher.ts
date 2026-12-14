@@ -7,7 +7,7 @@ import { faceMesh3dDistance, FACE_MESH_3D_DESCRIPTOR_LENGTH } from './faceMesh3d
 
 /**
  * Pencocokan wajah 1:N lokal. Galeri wajah kelas diunduh SEKALI (dan di-cache di memori),
- * sehingga mencari siswa yang cocok hanya butuh beberapa milidetik tanpa menunggu server Apps Script.
+ * sehingga pencocokan berlangsung lokal setelah galeri dari Supabase dimuat.
  * Rumus & ambang dibuat identik dengan `verifyFaceAttendanceCandidate` di PresensiDigital.gs.
  */
 

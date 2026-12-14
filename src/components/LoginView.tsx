@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   User
 } from 'lucide-react';
-import { callAPI, DEFAULT_KELAS, formatTanggal, saveSession } from '../services/api';
+import { callAPI, DEFAULT_KELAS, saveSession } from '../services/api';
 import { CLASS_REALTIME_EVENT, CLASS_REALTIME_TOPIC, supabase } from '../lib/supabase';
 import { UserSession } from '../types';
 
@@ -43,18 +43,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
     const loadLiveStats = async () => {
       try {
-        const [studentsRes, attendanceRes, realtimeRes] = await Promise.all([
-          callAPI('getDaftarSiswa', { kelas: DEFAULT_KELAS }),
-          callAPI('getRekapHarian', { tanggal: formatTanggal(), kelas: DEFAULT_KELAS }),
+        const [summaryRes, realtimeRes] = await Promise.all([
+          callAPI('getPublicAttendanceSummary', { kelas: DEFAULT_KELAS }),
           callAPI('getRealtimeStatus')
         ]);
 
         if (!mounted) return;
         if (
-          !studentsRes.success ||
-          !Array.isArray(studentsRes.data) ||
-          !attendanceRes.success ||
-          !attendanceRes.data ||
+          !summaryRes.success ||
+          typeof summaryRes.data?.students !== 'number' ||
+          typeof summaryRes.data?.present !== 'number' ||
           !realtimeRes.success
         ) {
           setRealtimeState('offline');
@@ -62,8 +60,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         }
 
         setLiveStats({
-          students: studentsRes.data.length,
-          present: attendanceRes.data.hadir
+          students: summaryRes.data.students,
+          present: summaryRes.data.present
         });
         backendConfigured = Boolean(realtimeRes.data?.configured);
         updateRealtimeState();
@@ -79,7 +77,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
         void loadLiveStats();
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'presensi8g_attendance'
+      }, () => {
         void loadLiveStats();
       })
       .subscribe((status) => {
@@ -135,13 +137,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           nama: res.nama || 'Admin',
           role: res.role || 'Admin',
           token: res.token,
-          provider: 'local',
+          provider: 'supabase',
           expiresAt: res.expiresAt
         };
         saveSession(user);
         onLoginSuccess(user);
       } else {
-        setErrorMsg(res.message || 'Username atau password salah. Periksa kembali akun petugas Anda.');
+        setErrorMsg(res.message || 'Email atau kata sandi salah. Periksa kembali akun petugas Anda.');
       }
     } catch {
       setErrorMsg('Gagal menghubungi server presensi. Periksa koneksi internet lalu coba lagi.');
@@ -149,18 +151,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    const syncAdminUsers = async () => {
-      try {
-        await callAPI('getAdminUsers');
-      } catch {
-        // Abaikan jika sinkronisasi awal gagal
-      }
-    };
-
-    void syncAdminUsers();
-  }, []);
 
   const handleSupabaseGoogleLogin = async () => {
     if (!supabase) {
@@ -351,16 +341,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   htmlFor="inputLoginUsername"
                   className="mb-1.5 block text-xs font-bold text-slate-800"
                 >
-                  Username Petugas
+                  Email Akun Petugas
                 </label>
                 <div className="relative">
                   <input
                     id="inputLoginUsername"
-                    type="text"
+                    type="email"
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Masukkan username"
+                    placeholder="Masukkan email Supabase"
                     className="control-input min-h-[44px] w-full py-2.5 pr-3.5 pl-10 text-sm font-medium"
                     required
                   />

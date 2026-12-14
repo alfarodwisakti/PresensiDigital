@@ -366,7 +366,7 @@ export const PresensiView: React.FC = () => {
             ? res.whatsapp.success
               ? 'Permintaan pesan diterima Fonnte dan masuk antrean.'
               : res.whatsapp.message || 'Fonnte menolak permintaan pengiriman.'
-            : 'Server tidak mengirim status WhatsApp. Pastikan Apps Script versi terbaru sudah di-deploy.'
+            : 'Server Supabase tidak mengirim status WhatsApp.'
         });
       }
 

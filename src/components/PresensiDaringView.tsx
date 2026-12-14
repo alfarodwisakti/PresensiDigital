@@ -287,14 +287,14 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
       }
       if (!Number.isFinite(result.attendanceSession.startsAt)) {
         setNotice({
-          message: 'Backend Apps Script belum mendukung jadwal sesi. Deploy versi terbaru lalu buat sesi baru.',
+          message: 'Supabase mengirim jadwal sesi yang tidak valid. Coba buat sesi baru.',
           error: true
         });
         return;
       }
       if (isTeacher && result.attendanceSession.attendanceMode !== 'perMapel') {
         setNotice({
-          message: 'Backend Apps Script belum mendukung presensi daring per mapel. Deploy versi terbaru lalu buat sesi baru.',
+          message: 'Supabase tidak mengembalikan sesi mata pelajaran yang ditugaskan.',
           error: true
         });
         return;

@@ -80,7 +80,7 @@ export const SiswaView: React.FC = () => {
       return 'Permintaan simpan berhasil, tetapi siswa tidak ditemukan saat verifikasi ulang.';
     }
     if (!savedStudent.faceRegistered) {
-      return 'Siswa ditemukan, tetapi server belum mengembalikan status data wajah tersimpan. Pastikan deployment Apps Script terbaru aktif.';
+      return 'Siswa ditemukan, tetapi Supabase belum mengembalikan status data wajah tersimpan. Pastikan migration biometrik sudah diterapkan.';
     }
     return null;
   };

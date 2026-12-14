@@ -1,3 +1,5 @@
+export {};
+
 interface DatabaseWebhookPayload {
   type: string;
   schema: string;
@@ -14,13 +16,62 @@ interface DenoRuntime {
 }
 
 const runtime = (globalThis as typeof globalThis & { Deno: DenoRuntime }).Deno;
-const allowedTables = new Set(['presensi8g_students', 'presensi8g_attendance']);
+const tableColumns: Record<string, string[]> = {
+  presensi8g_students: ['nomor_qr', 'barcode', 'nama', 'kelas', 'no_ortu', 'active'],
+  presensi8g_attendance: [
+    'id', 'attendance_date', 'attendance_time', 'nomor_qr', 'nama', 'kelas',
+    'status', 'metode', 'keterangan'
+  ],
+  presensi8g_subject_attendance: [
+    'id', 'attendance_date', 'attendance_time', 'nomor_qr', 'nama', 'kelas',
+    'mapel', 'guru', 'status', 'metode', 'keterangan'
+  ],
+  presensi8g_teacher_schedules: [
+    'id', 'teacher', 'mapel', 'kelas', 'weekday', 'starts_at', 'ends_at', 'active'
+  ],
+  presensi8g_school_holidays: ['holiday_date']
+};
+
+function copyableRecord(
+  table: string,
+  record: Record<string, unknown> | null | undefined
+): Record<string, unknown> | null {
+  if (!record) return null;
+  const columns = tableColumns[table];
+  if (!columns) return null;
+  return Object.fromEntries(columns.map((column) => [column, record[column] ?? null]));
+}
 
 function jsonResponse(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' }
   });
+}
+
+async function notifyClassRealtime(): Promise<string | null> {
+  const projectUrl = runtime.env.get('SUPABASE_URL')?.trim().replace(/\/+$/, '');
+  const serviceKey = runtime.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim();
+  if (!projectUrl || !serviceKey) return 'Supabase realtime credentials are not configured.';
+
+  try {
+    const response = await fetch(
+      `${projectUrl}/realtime/v1/api/broadcast/presensi-kelas-8-g/events/class-data-updated`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ changedAt: new Date().toISOString() })
+      }
+    );
+    if (!response.ok) return `Supabase Realtime returned HTTP ${response.status}.`;
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Supabase Realtime request failed.';
+  }
 }
 
 runtime.serve(async (request: Request) => {
@@ -50,18 +101,19 @@ runtime.serve(async (request: Request) => {
   const eventType = String(payload.type || '').toUpperCase();
   if (
     payload.schema !== 'public' ||
-    !allowedTables.has(payload.table) ||
+    !Object.prototype.hasOwnProperty.call(tableColumns, payload.table) ||
     !['INSERT', 'UPDATE', 'DELETE'].includes(eventType)
   ) {
     return jsonResponse(400, { success: false, message: 'Unsupported database event.' });
-  }
-  if (payload.table === 'presensi8g_attendance' && eventType === 'DELETE') {
-    return jsonResponse(400, { success: false, message: 'Attendance deletion sync is not enabled.' });
   }
 
   const record = eventType === 'DELETE' ? payload.old_record : payload.record;
   if (!record || typeof record !== 'object') {
     return jsonResponse(400, { success: false, message: 'Database event has no record.' });
+  }
+  const safeRecord = copyableRecord(payload.table, record);
+  if (!safeRecord) {
+    return jsonResponse(400, { success: false, message: 'Database record cannot be copied.' });
   }
 
   const syncRequest = {
@@ -69,8 +121,10 @@ runtime.serve(async (request: Request) => {
     syncSecret: appsScriptSecret,
     table: payload.table,
     eventType,
-    record,
-    oldRecord: payload.old_record || null
+    record: eventType === 'DELETE' ? null : safeRecord,
+    oldRecord: eventType === 'DELETE'
+      ? safeRecord
+      : copyableRecord(payload.table, payload.old_record)
   };
 
   let lastError = 'Apps Script did not confirm the sync.';
@@ -90,6 +144,14 @@ runtime.serve(async (request: Request) => {
       }
 
       if (response.ok && result.success === true) {
+        const realtimeError = await notifyClassRealtime();
+        if (realtimeError) {
+          return jsonResponse(502, {
+            success: false,
+            message: 'Spreadsheet copy succeeded, but the Realtime notification failed.',
+            detail: realtimeError
+          });
+        }
         return jsonResponse(200, {
           success: true,
           table: payload.table,

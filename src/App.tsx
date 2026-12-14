@@ -91,7 +91,8 @@ function readSavedTab(): NavTab {
 export default function App() {
   const [user, setUser] = useState<UserSession | null>(() => {
     const saved = getSession();
-    if (saved && saved.provider === 'supabase' && !supabase) {
+    if (saved && (saved.provider !== 'supabase' || !supabase)) {
+      clearSession();
       return null;
     }
     return saved;
@@ -149,7 +150,7 @@ export default function App() {
   useEffect(() => {
     const savedUser = getSession();
     if (savedUser) {
-      if (savedUser.provider === 'supabase' && !supabase) {
+      if (savedUser.provider !== 'supabase' || !supabase) {
         clearSession();
         setUser(null);
       } else {
@@ -173,19 +174,17 @@ export default function App() {
         }
 
         let role = 'Pengunjung';
-        if (import.meta.env.VITE_ATTENDANCE_BACKEND === 'supabase') {
-          const { data, error } = await supabase
-            .from('presensi8g_staff_roles')
-            .select('role')
-            .eq('user_id', session.user.id)
-            .maybeSingle();
-          if (error) {
-            console.error('Gagal memuat peran petugas dari Supabase:', error);
-          } else if (data?.role === 'admin') {
-            role = 'Admin';
-          } else if (data?.role === 'teacher') {
-            role = 'Guru';
-          }
+        const { data, error } = await supabase
+          .from('presensi8g_staff_roles')
+          .select('role')
+          .eq('user_id', session.user.id)
+          .maybeSingle();
+        if (error) {
+          console.error('Gagal memuat peran petugas dari Supabase:', error);
+        } else if (data?.role === 'admin') {
+          role = 'Admin';
+        } else if (data?.role === 'teacher') {
+          role = 'Guru';
         }
 
         if (!mounted || authEventVersion !== requestVersion) return;

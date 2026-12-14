@@ -5,6 +5,7 @@ const SHEET_DATA_SISWA = "Siswa"; // PASTIKAN NAMA TAB DI GOOGLE SHEET ADALAH "S
 const SHEET_PRESENSI = "Presensi";
 const SHEET_PRESENSI_MAPEL = "Presensi Mapel";
 const SHEET_JADWAL_MENGAJAR = "Jadwal Mengajar";
+const SHEET_HARI_LIBUR = "Hari Libur";
 const DEFAULT_KELAS = "8.G";
 const ATTENDANCE_TIME_ZONE = "Asia/Jakarta";
 const SUBJECT_ATTENDANCE_EARLY_MINUTES = 15;
@@ -119,7 +120,7 @@ function normalizeTime(value) {
   return raw;
 }
 
-// Deteksi baris header (baris pertama yang memuat >=2 kata kunci kolom),
+// Deteksi baris header dengan dua kata kunci, atau satu untuk sheet satu kolom,
 // lalu baca baris data SETELAH baris header tersebut. Ini mengatasi sheet
 // "Siswa" yang diawali baris kop/judul (mis. dari file Excel: "REKAP PRESENSI",
 // "KELAS 8.G", "SMP NEGERI 18 PADANG", baris kosong) — penyebab utama
@@ -135,7 +136,7 @@ function findHeaderRowIndex(values, keywords) {
     for (let k = 0; k < keywords.length; k++) {
       if (norm.indexOf(keywords[k]) >= 0) found++;
     }
-    if (found >= 2) return i;
+    if (keywords.length > 0 && found >= Math.min(2, keywords.length)) return i;
   }
   return -1;
 }
@@ -1316,45 +1317,28 @@ function updateAutomaticAlpaRecord(sheet, nomorQr, tanggal, jam, status, metode,
 
 function setupAutomaticAlpa() {
   ScriptApp.getProjectTriggers()
-    .filter((trigger) => trigger.getHandlerFunction() === "runAutomaticAlpa")
+    .filter((trigger) =>
+      trigger.getHandlerFunction() === "runAutomaticAlpa" ||
+      trigger.getHandlerFunction() === "notifyRealtimeSheetEdit"
+    )
     .forEach((trigger) => ScriptApp.deleteTrigger(trigger));
-
-  ScriptApp.newTrigger("runAutomaticAlpa")
-    .timeBased()
-    .atHour(14)
-    .nearMinute(31)
-    .everyDays(1)
-    .inTimezone(ATTENDANCE_TIME_ZONE)
-    .create();
-  setupRealtimeAttendanceTrigger();
-  Logger.log("Pemicu Alpa otomatis dibuat. Jalankan sekitar pukul 14.16–14.46 WIB setiap hari.");
+  Logger.log("Pemicu lama dihapus. Alpa dan realtime sekarang dikelola Supabase.");
 }
 
 function setupRealtimeAttendanceTrigger() {
   ScriptApp.getProjectTriggers()
     .filter((trigger) => trigger.getHandlerFunction() === "notifyRealtimeSheetEdit")
     .forEach((trigger) => ScriptApp.deleteTrigger(trigger));
-  ScriptApp.newTrigger("notifyRealtimeSheetEdit")
-    .forSpreadsheet(SPREADSHEET_ID)
-    .onEdit()
-    .create();
-  Logger.log("Pemicu perubahan sheet untuk Supabase Realtime berhasil dibuat.");
+  Logger.log("Pemicu edit Spreadsheet lama dihapus; Sheet tidak lagi menjadi sumber realtime.");
 }
 
 function notifyRealtimeSheetEdit(event) {
-  if (!event || !event.range) return;
-  const sheetName = event.range.getSheet().getName();
-  if (sheetName === SHEET_DATA_SISWA || sheetName === SHEET_PRESENSI || sheetName === SHEET_PRESENSI_MAPEL) {
-    notifyRealtimeClassDataChanged();
-  }
+  return false;
 }
 
 function runAutomaticAlpa() {
-  const now = getAttendanceDateTime();
-  if (isSchoolDay(new Date()) && isAfterAlpaCutoff(now.jam)) {
-    const added = createAutomaticAlpaRecords(now.tanggal);
-    Logger.log(added + " siswa ditandai Alpa otomatis untuk " + now.tanggal + ".");
-  }
+  Logger.log("Pemicu Alpa Apps Script dinonaktifkan; data dikelola Supabase.");
+  return 0;
 }
 
 function parseRequestBody(payload) {
@@ -1366,21 +1350,9 @@ function parseRequestBody(payload) {
 }
 
 function doGet(e) {
-  // PENTING: Web App Apps Script yang ter-deploy menjalankan SALINAN kode pada
-  // saat deployment dibuat. Jika pesan WA ke orang tua tidak terkirim padahal
-  // kode di editor sudah benar, hampir pasti deployment masih memakai versi
-  // lama: Deploy > Manage deployments > edit > Version "New version" > Deploy.
-  // Cek juga "Execute as: Me" dan "Who has access: Anyone".
-  const waToken = getWaToken();
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
-    message: "Backend Aktif. Sheet target: " + SHEET_DATA_SISWA,
-    spreadsheetId: SPREADSHEET_ID,
-    // Diagnostik cepat notifikasi WhatsApp (tanpa membocorkan token):
-    whatsappReady: !!waToken,
-    whatsappNote: waToken
-      ? "Token Fonnte terdeteksi. Pastikan nomor wali terisi di kolom No_Ortu sheet Siswa."
-      : "PERINGATAN: WA_TOKEN belum diisi di Script Properties sehingga pesan scan TIDAK akan terkirim ke orang tua.",
+    message: "Endpoint ini hanya menerima salinan satu arah dari Supabase.",
     timestamp: new Date().toISOString()
   })).setMimeType(ContentService.MimeType.JSON);
 }
@@ -1448,6 +1420,11 @@ function syncSupabaseStudent(record, eventType) {
   const width = sheet.getLastColumn();
   const values = sheet.getDataRange().getDisplayValues();
   const rowNumber = findSyncStudentRow(values, context.headerIndex, qrColumn, record.nomor_qr);
+  if (eventType === "DELETE") {
+    if (rowNumber > 0) sheet.deleteRow(rowNumber);
+    invalidateRosterCache(asText(record.kelas));
+    return { table: "presensi8g_students", operation: rowNumber > 0 ? "deleted" : "unchanged" };
+  }
   const isActive = eventType !== "DELETE" && record.active !== false;
   const row = rowNumber > 0
     ? sheet.getRange(rowNumber, 1, 1, width).getValues()[0]
@@ -1469,7 +1446,7 @@ function syncSupabaseStudent(record, eventType) {
   return { table: "presensi8g_students", operation: rowNumber > 0 ? "updated" : "inserted" };
 }
 
-function syncSupabaseAttendance(record) {
+function syncSupabaseAttendance(record, eventType) {
   const sheet = getSpreadsheet().getSheetByName(SHEET_PRESENSI);
   if (!sheet) throw new Error("Sheet '" + SHEET_PRESENSI + "' tidak ditemukan.");
   const context = getSyncSheetContext(
@@ -1508,6 +1485,11 @@ function syncSupabaseAttendance(record) {
     }
   }
 
+  if (eventType === "DELETE") {
+    if (rowNumber > 0) sheet.deleteRow(rowNumber);
+    return { table: "presensi8g_attendance", operation: rowNumber > 0 ? "deleted" : "unchanged" };
+  }
+
   const row = rowNumber > 0
     ? sheet.getRange(rowNumber, 1, 1, width).getValues()[0]
     : new Array(width).fill("");
@@ -1528,6 +1510,105 @@ function syncSupabaseAttendance(record) {
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, width).setValues([row]);
   }
   return { table: "presensi8g_attendance", operation: rowNumber > 0 ? "updated" : "inserted" };
+}
+
+function syncSupabaseSheetRecord(table, sheetName, record, eventType, keyField, fields, keywords) {
+  const sheet = getSpreadsheet().getSheetByName(sheetName) || getSpreadsheet().insertSheet(sheetName);
+  const defaultHeaders = ["Supabase ID"].concat(fields.map(function (field) { return field.label; }));
+  const context = getSyncSheetContext(sheet, keywords, defaultHeaders);
+  const keyColumn = ensureSyncSheetColumn(sheet, context, ["supabaseid"], "Supabase ID");
+  const values = sheet.getDataRange().getDisplayValues();
+  const key = asText(record[keyField]);
+  if (!key) throw new Error("Record " + table + " tidak memiliki primary key " + keyField + ".");
+
+  let rowNumber = -1;
+  for (let rowIndex = context.headerIndex + 1; rowIndex < values.length; rowIndex++) {
+    if (asText(values[rowIndex][keyColumn]) === key) {
+      rowNumber = rowIndex + 1;
+      break;
+    }
+  }
+
+  if (eventType === "DELETE") {
+    if (rowNumber > 0) sheet.deleteRow(rowNumber);
+    return { table: table, operation: rowNumber > 0 ? "deleted" : "unchanged" };
+  }
+
+  const columns = fields.map(function (field) {
+    return ensureSyncSheetColumn(sheet, context, field.candidates, field.label);
+  });
+  const width = sheet.getLastColumn();
+  const row = rowNumber > 0
+    ? sheet.getRange(rowNumber, 1, 1, width).getValues()[0]
+    : new Array(width).fill("");
+  row[keyColumn] = key;
+  fields.forEach(function (field, index) {
+    row[columns[index]] = field.value(record);
+  });
+  if (rowNumber > 0) {
+    sheet.getRange(rowNumber, 1, 1, width).setValues([row]);
+  } else {
+    sheet.getRange(sheet.getLastRow() + 1, 1, 1, width).setValues([row]);
+  }
+  return { table: table, operation: rowNumber > 0 ? "updated" : "inserted" };
+}
+
+function syncSupabaseSubjectAttendance(record, eventType) {
+  return syncSupabaseSheetRecord(
+    "presensi8g_subject_attendance",
+    SHEET_PRESENSI_MAPEL,
+    record,
+    eventType,
+    "id",
+    [
+      { label: "Tanggal", candidates: ["tanggal", "attendancedate"], value: function (r) { return normalizeDate(r.attendance_date); } },
+      { label: "Jam", candidates: ["jam", "attendancetime"], value: function (r) { return normalizeTime(r.attendance_time); } },
+      { label: "Nomor QR", candidates: ["nomorqr", "noqr"], value: function (r) { return asText(r.nomor_qr); } },
+      { label: "Nama", candidates: NAMA_HEADER_CANDIDATES, value: function (r) { return asText(r.nama); } },
+      { label: "Kelas", candidates: KELAS_HEADER_CANDIDATES, value: function (r) { return asText(r.kelas); } },
+      { label: "Mata Pelajaran", candidates: ["mapel", "matapelajaran"], value: function (r) { return asText(r.mapel); } },
+      { label: "Guru", candidates: ["guru", "namaguru"], value: function (r) { return asText(r.guru); } },
+      { label: "Status", candidates: ["status"], value: function (r) { return asText(r.status); } },
+      { label: "Metode", candidates: ["metode", "method"], value: function (r) { return asText(r.metode); } },
+      { label: "Keterangan", candidates: ["keterangan", "note"], value: function (r) { return asText(r.keterangan); } }
+    ],
+    ["nomorqr", "nama"]
+  );
+}
+
+function syncSupabaseTeacherSchedule(record, eventType) {
+  const weekdays = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
+  return syncSupabaseSheetRecord(
+    "presensi8g_teacher_schedules",
+    SHEET_JADWAL_MENGAJAR,
+    record,
+    eventType,
+    "id",
+    [
+      { label: "Guru", candidates: ["guru", "namaguru"], value: function (r) { return asText(r.teacher); } },
+      { label: "Mata Pelajaran", candidates: ["mapel", "matapelajaran"], value: function (r) { return asText(r.mapel); } },
+      { label: "Kelas", candidates: KELAS_HEADER_CANDIDATES, value: function (r) { return asText(r.kelas); } },
+      { label: "Hari", candidates: ["hari", "weekday"], value: function (r) { return weekdays[Number(r.weekday)] || ""; } },
+      { label: "Jam Mulai", candidates: ["jammulai", "startsat"], value: function (r) { return normalizeTime(r.starts_at); } },
+      { label: "Jam Selesai", candidates: ["jamselesai", "endsat"], value: function (r) { return normalizeTime(r.ends_at); } },
+      { label: "Active", candidates: ["active", "aktif"], value: function (r) { return r.active === true; } }
+    ],
+    ["guru", "mapel", "matapelajaran"]
+  );
+}
+
+function syncSupabaseSchoolHoliday(record, eventType) {
+  return syncSupabaseSheetRecord(
+    "presensi8g_school_holidays",
+    SHEET_HARI_LIBUR,
+    record,
+    eventType,
+    "holiday_date",
+    [
+      { label: "Tanggal", candidates: ["tanggal", "holidaydate"], value: function (r) { return normalizeDate(r.holiday_date); } }
+    ],
+    ["tanggal"]
+  );
 }
 
 function syncSupabaseWebhookRecord(body) {
@@ -1553,8 +1634,14 @@ function syncSupabaseWebhookRecord(body) {
     let result;
     if (table === "presensi8g_students") {
       result = syncSupabaseStudent(record, eventType);
-    } else if (table === "presensi8g_attendance" && eventType !== "DELETE") {
-      result = syncSupabaseAttendance(record);
+    } else if (table === "presensi8g_attendance") {
+      result = syncSupabaseAttendance(record, eventType);
+    } else if (table === "presensi8g_subject_attendance") {
+      result = syncSupabaseSubjectAttendance(record, eventType);
+    } else if (table === "presensi8g_teacher_schedules") {
+      result = syncSupabaseTeacherSchedule(record, eventType);
+    } else if (table === "presensi8g_school_holidays") {
+      result = syncSupabaseSchoolHoliday(record, eventType);
     } else {
       return { success: false, message: "Tabel atau event sinkronisasi tidak didukung." };
     }
@@ -1566,18 +1653,17 @@ function syncSupabaseWebhookRecord(body) {
 
 function doPost(e) {
   let response = { success: false, message: "Aksi tidak dikenali." };
-
   try {
     const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
     const body = parseRequestBody(rawBody);
     const action = asText(body.action);
 
-    if (!action) return outputJson({ success: false, message: "Action tidak ditemukan." });
+    if (action !== "syncFromSupabase") {
+      return outputJson({ success: false, message: "Apps Script hanya menerima salinan satu arah dari Supabase." });
+    }
+    return outputJson(syncSupabaseWebhookRecord(body));
 
     switch (action) {
-      case "syncFromSupabase":
-        return outputJson(syncSupabaseWebhookRecord(body));
-
       case "login": {
         const users = getAdminUsers();
         const matched = users.find((u) => u.username.toLowerCase() === asText(body.username).toLowerCase() && u.password === asText(body.password));

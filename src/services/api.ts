@@ -13,36 +13,11 @@ import {
 import { callSupabaseAttendanceAPI } from './supabaseAttendance';
 
 export const DEFAULT_KELAS = "8.G";
-const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycby8k11PjlZ188zE-h6APFkdqucu-O-3MIp18GduMil-s3GfMwGTGLqocAR04kfa9B-uEw/exec";
-const SUPABASE_ACTIONS = new Set([
-  'getDaftarSiswa',
-  'tambahSiswa',
-  'editSiswa',
-  'hapusSiswa',
-  'getRekapHarian',
-  'getRekapPeriode',
-  'getRealtimeStatus',
-  'simpanPresensi',
-  'getGaleriWajahKelas'
-]);
-
 export function isTeacherRole(role?: string): boolean {
   return /^guru(?:\s|$)/i.test(role?.trim() || '');
 }
 
 const INITIAL_SISWA: Siswa[] = [];
-
-export function getApiUrl(): string {
-  return localStorage.getItem("presensi_api_url") || DEFAULT_API_URL;
-}
-
-export function setApiUrl(url: string): void {
-  localStorage.setItem("presensi_api_url", url.trim());
-}
-
-export function resetApiUrl(): void {
-  localStorage.setItem("presensi_api_url", DEFAULT_API_URL);
-}
 
 export interface OnlineAttendanceSession {
   token?: string;
@@ -110,19 +85,7 @@ export interface GetRekapMapelParams {
 export async function getSubjectAttendanceRecap(
   params: GetRekapMapelParams
 ): Promise<ApiResponse<RekapMapelData>> {
-  const response = await callAPI("getRekapMapel", params);
-  if (
-    !response.success &&
-    (response.message?.includes("Action getRekapMapel belum diimplementasi") ||
-      response.message === "Aksi tidak dikenali.")
-  ) {
-    return {
-      ...response,
-      message:
-        "Backend Apps Script belum memuat fitur Rekap Mata Pelajaran. Deploy versi terbaru PresensiDigital.gs pada Google Apps Script."
-    };
-  }
-  return response;
+  return callAPI("getRekapMapel", params);
 }
 
 export async function verifyOnlineAttendance(
@@ -130,22 +93,11 @@ export async function verifyOnlineAttendance(
   faceDescriptor: number[],
   faceMesh3d?: number[]
 ): Promise<ApiResponse> {
-  const response = await callAPI("verifikasiPresensiDaring", {
+  return callAPI("verifikasiPresensiDaring", {
     sessionToken,
     faceDescriptor,
     ...(Array.isArray(faceMesh3d) ? { faceMesh3d } : {})
   });
-  if (
-    !response.success &&
-    (response.message?.includes("Action verifikasiPresensiDaring belum diimplementasi") ||
-      response.message === "Aksi tidak dikenali.")
-  ) {
-    return {
-      ...response,
-      message: "Backend Apps Script belum menjalankan verifikasi wajah. Deploy versi terbaru Apps Script, pastikan URL Web App di Pengaturan mengarah ke deployment tersebut, lalu buat sesi baru."
-    };
-  }
-  return response;
 }
 
 export async function saveDailyFaceAttendance(
@@ -153,22 +105,11 @@ export async function saveDailyFaceAttendance(
   faceDescriptor: number[],
   faceMesh3d?: number[]
 ): Promise<ApiResponse> {
-  const response = await callAPI("simpanPresensiWajahHarian", {
+  return callAPI("simpanPresensiWajahHarian", {
     kelas,
     faceDescriptor,
     ...(Array.isArray(faceMesh3d) ? { faceMesh3d } : {})
   });
-  if (
-    !response.success &&
-    (response.message?.includes("Action simpanPresensiWajahHarian belum diimplementasi") ||
-      response.message === "Aksi tidak dikenali.")
-  ) {
-    return {
-      ...response,
-      message: "Backend Apps Script belum menjalankan pencatatan wajah harian. Deploy versi terbaru Apps Script dan pastikan URL Web App di Pengaturan mengarah ke deployment tersebut."
-    };
-  }
-  return response;
 }
 
 export async function submitOnlineAttendance(
@@ -176,22 +117,11 @@ export async function submitOnlineAttendance(
   faceDescriptor: number[],
   faceMesh3d?: number[]
 ): Promise<ApiResponse> {
-  const response = await callAPI("simpanPresensiDaring", {
+  return callAPI("simpanPresensiDaring", {
     sessionToken,
     faceDescriptor,
     ...(Array.isArray(faceMesh3d) ? { faceMesh3d } : {})
   });
-  if (
-    !response.success &&
-    (response.message?.includes("Action simpanPresensiDaring belum diimplementasi") ||
-      response.message?.includes("Pencatatan langsung melalui tautan daring dinonaktifkan"))
-  ) {
-    return {
-      ...response,
-      message: "Backend Apps Script belum menjalankan pencocokan wajah. Deploy versi terbaru Apps Script, pastikan URL Web App di Pengaturan mengarah ke deployment tersebut, lalu buat sesi baru."
-    };
-  }
-  return response;
 }
 
 // Session Storage (Cookie + localStorage + sessionStorage)
@@ -458,11 +388,9 @@ function executeLocalAction(action: string, payload: any): ApiResponse {
   const session = getSession();
 
   if (action === "login") {
-    // Admin credentials are verified only by the Apps Script endpoint. They are
-    // intentionally never copied into localStorage or used for offline login.
     return {
       success: false,
-      message: "Login Admin memerlukan koneksi ke server. Periksa URL Web App dan koneksi internet."
+      message: "Login petugas memerlukan akun Supabase yang aktif."
     };
   }
 
@@ -551,83 +479,9 @@ function executeLocalAction(action: string, payload: any): ApiResponse {
   return { success: false, message: "Aksi tidak dikenali." };
 }
 
-// Master API caller with robust mapping for Uppercase Spreadsheet headers
+// All application API actions are served by the Supabase backend.
 export async function callAPI(action: string, payload: Record<string, any> = {}): Promise<ApiResponse> {
-  if (
-    import.meta.env.VITE_ATTENDANCE_BACKEND === 'supabase' &&
-    SUPABASE_ACTIONS.has(action)
-  ) {
-    return callSupabaseAttendanceAPI(action, payload);
-  }
-
-  const apiUrl = getApiUrl();
-  const session = getSession();
-
-  if (!apiUrl || apiUrl.includes("MY_APP_URL")) {
-    return {
-      success: false,
-      offline: true,
-      message: "URL Web App belum diatur. Buka menu Settings dan isi URL Apps Script terlebih dahulu."
-    };
-  }
-
-  // CATATAN PENTING (penyebab "data siswa tidak muncul"):
-  // Google Apps Script Web App TIDAK mengizinkan header Content-Type
-  // "application/json": fetch dengan header tersebut akan memicu preflight
-  // CORS (OPTIONS) yang selalu ditolak Apps Script, sehingga request gagal
-  // sebelum sampai ke server. Gunakan "text/plain" (simple request) dan biarkan
-  // doPost mem-parse body sebagai string JSON di sisi server.
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-  try {
-    const res = await fetch(apiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      signal: controller.signal,
-      body: JSON.stringify({ action, ...payload, token: session?.token })
-    });
-
-    if (res.ok) {
-      let json: ApiResponse;
-      try {
-        json = await res.json();
-      } catch {
-        return { success: false, offline: true, message: "Server mengirim respons yang tidak valid. Coba lagi." };
-      }
-      if (json && json.success && action === "getDaftarSiswa" && Array.isArray(json.data)) {
-        // Cache lokal HANYA untuk mempercepat tampilan (autocomplete dsb).
-        // Bukan sumber data utama; semua aksi tetap wajib lewat server.
-        saveLocalSiswa(json.data);
-      }
-      return json;
-    }
-
-     // PENTING: sebelumnya kode ini diam-diam jatuh ke penyimpanan lokal
-     // (localStorage) di perangkat itu sendiri kalau server tidak merespon
-     // dengan status OK. Akibatnya data presensi/rekap yang "berhasil"
-     // tersimpan sebenarnya HANYA ada di satu perangkat/browser itu saja,
-     // dan tidak pernah sampai ke Google Sheet bersama, sehingga perangkat/akun lain
-     // tidak akan pernah melihatnya. Sekarang kegagalan dilaporkan apa
-     // adanya supaya tidak ada data yang "hilang" secara diam-diam.
-     return {
-       success: false,
-       offline: true,
-       message: `Server merespon dengan status ${res.status}. Data TIDAK tersimpan ke database bersama. Periksa deployment Apps Script.`
-     };
-   } catch (err: any) {
-     const isTimeout = err?.name === "AbortError";
-    return {
-      success: false,
-      offline: true,
-      message: isTimeout
-        ? "Waktu tunggu server habis (15 detik). Data TIDAK tersimpan ke database bersama. Coba lagi atau periksa koneksi internet."
-        : "Tidak dapat terhubung ke server pusat (Google Sheet). Data TIDAK tersimpan/tersinkron ke perangkat lain. Periksa koneksi internet atau URL Web App di menu Settings."
-    };
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  return callSupabaseAttendanceAPI(action, payload);
 }
 
 export function resetDatabaseToDefault(): void {
