@@ -56,3 +56,23 @@ Kartu jumlah siswa, persentase hadir, dan status **LIVE** pada halaman login mem
 5. Setelah deploy, jalankan ulang `setupAutomaticAlpa` satu kali dari editor Apps Script dan setujui izin. Fungsi ini juga memasang pemicu edit spreadsheet agar perubahan manual di sheet Siswa/Presensi ikut disiarkan.
 
 Tanpa konfigurasi frontend, Script Properties, atau koneksi Realtime, kartu menampilkan `SETUP`/`OFF`, bukan mengklaim data sedang live.
+
+## Sinkronisasi Dua Arah Supabase ↔ Google Sheets (`SupabaseTwoWaySync.gs`)
+
+File [apps-script/SupabaseTwoWaySync.gs](../SupabaseTwoWaySync.gs) menyediakan two-way sync antara tabel PostgreSQL di Supabase (REST API/PostgREST) dan Google Sheets. Default-nya disesuaikan proyek ini: tabel `presensi8g_students`, sheet `Siswa`, primary key `nomor_qr`, kolom `barcode,nama,kelas,no_ortu,active`.
+
+### Pemasangan
+
+1. Buka spreadsheet Presensi → **Extensions > Apps Script**, buat file baru `SupabaseTwoWaySync.gs`, tempel seluruh isinya, simpan.
+2. **Project Settings > Script Properties**, tambahkan:
+   - `SUPABASE_URL` = `https://yaeeoefrpqzoenrnotxn.supabase.co` (URL project Anda)
+   - `SUPABASE_SECRET_KEY` = Service Role Key / Secret Key (`sb_secret_...` atau JWT lama). Jangan pernah menulis kunci ini langsung ke kode yang di-commit.
+   - Opsional untuk mengganti target tanpa edit kode: `SUPABASE_TABLE`, `SHEET_NAME`, `PRIMARY_KEY_COLUMN`, `SYNC_COLUMNS`.
+3. Jalankan `testSupabaseConnection()` satu kali dan izinkan permission (UrlFetchApp + Spreadsheet). Cek hasil di **Execution log / Logger.log**.
+4. Pasang trigger otomatis, pilih salah satu (atau keduanya):
+   - **Otomatis via fungsi**: jalankan `setupTwoWaySyncTriggers()` sekali — memasang trigger `onChange` (onEdit) dan time-driven `runTwoWaySync` tiap 5 menit.
+   - **Manual via menu**: **Triggers (⏰ kiri editor) > Add Trigger** → fungsi `onChange`, event source `From spreadsheets`, type `On edit` (deteksi edit & Delete Row); dan/atau fungsi `runTwoWaySync`, time-based interval min. 5 menit.
+5. Setelah itu setiap edit sel dikirim sebagai `PATCH` (filter PK), baris baru sebagai `POST`, dan baris yang dihapus dari sheet terdeteksi dengan membandingkan ID sheet vs Supabase lalu di-`DELETE` di Supabase. Perubahan juga disiarkan ke dashboard lewat `notifyRealtimeClassDataChanged()` (Realtime Broadcast) yang sudah ada di `PresensiDigital.gs`.
+6. Menu **🔄 Supabase Sync** muncul di Sheets setelah reload (dari `onOpen`) untuk jalan manual. Untuk melepas: jalankan `removeTwoWaySyncTriggers()`.
+
+Catatan error dasar dicatat dengan `Logger.log` (prefix `TWS:`), termasuk status HTTP non-2xx dari Supabase; `LockService` + token `TWS_LOCK_TOKEN` mencegah loop onChange akibat penulisan balik skrip sendiri.
