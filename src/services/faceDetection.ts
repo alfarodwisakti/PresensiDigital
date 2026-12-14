@@ -71,7 +71,7 @@ const DLIB_REL_SCALE = 0.45;
  * Menjaga presisi sub-piksel 478 landmark mata/mulut pada jarak berdiri 60-100 cm sekaligus
  * tetap memangkas beban unggah tekstur GPU hingga 4x dibanding video HD penuh.
  */
-const MAX_DETECTION_INFERENCE_DIM = 640;
+const MAX_DETECTION_INFERENCE_DIM = 384;
 
 /**
  * Throttling jalur cadangan YOLO11: jangan pernah memicu YOLO di setiap frame ruangan kosong!

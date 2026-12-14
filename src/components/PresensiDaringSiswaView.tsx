@@ -50,7 +50,7 @@ import {
   stopVoiceAnnouncement
 } from '../services/voiceService';
 
-const VERIFICATION_REQUIRED_SAMPLES = 2;
+const VERIFICATION_REQUIRED_SAMPLES = 1;
 const VERIFICATION_MAX_SAMPLE_DISTANCE = 0.30;
 const VERIFICATION_MAX_MESH3D_DISTANCE = 0.52;
 const MAX_TIMEOUT_DELAY_MS = 2_147_000_000;
@@ -134,6 +134,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       }
     };
     void loadSession();
+    void loadFaceMesh3dLandmarker().catch(() => undefined);
+    void loadFaceRecognitionModel().catch(() => undefined);
     return () => {
       mounted = false;
     };

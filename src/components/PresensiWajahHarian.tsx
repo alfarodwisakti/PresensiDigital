@@ -48,7 +48,7 @@ import {
   stopVoiceAnnouncement
 } from '../services/voiceService';
 
-const REQUIRED_FACE_SAMPLES = 2;
+const REQUIRED_FACE_SAMPLES = 1;
 const MAX_SAMPLE_DISTANCE = 0.30;
 const MAX_MESH3D_SAMPLE_DISTANCE = 0.52;
 const SESSION_ALREADY_ATTENDED_DISTANCE = 0.34;
@@ -332,7 +332,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
 
       if (samplesRef.current.length >= REQUIRED_FACE_SAMPLES && !matchingRef.current) {
         const now = Date.now();
-        if (now - lastUnmatchedAtRef.current >= 700) {
+        if (now - lastUnmatchedAtRef.current >= 350) {
           matchingRef.current = true;
           const averagedSample = averageFace3dBiometricSamples(
             samplesRef.current.slice(0, REQUIRED_FACE_SAMPLES)

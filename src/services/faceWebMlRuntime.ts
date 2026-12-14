@@ -153,7 +153,7 @@ async function probeWebGpuSupport(): Promise<{ available: boolean; adapterInfo?:
     })();
 
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 1200);
+      setTimeout(() => resolve(null), 350);
     });
 
     const adapter: any = await Promise.race([adapterPromise, timeoutPromise]);
@@ -399,9 +399,9 @@ export function startAdaptiveCameraLoop(
 ): AdaptiveCameraLoopHandle {
   const {
     video,
-    lockedIntervalMs = 55,
-    trackingIntervalMs = 78,
-    idleIntervalMs = 155,
+    lockedIntervalMs = 35,
+    trackingIntervalMs = 50,
+    idleIntervalMs = 110,
     onFrame
   } = options;
 
