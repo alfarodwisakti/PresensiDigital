@@ -238,7 +238,19 @@ async function signIn(payload: Record<string, unknown>): Promise<ApiResponse> {
     body: { username, password }
   });
   if (error) {
-    return failure('Login gagal. Periksa username dan kata sandi, lalu pastikan layanan login Supabase aktif.');
+    let detail = '';
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx) {
+        const parsed = await ctx.json() as { message?: string; error?: string };
+        detail = parsed?.message || parsed?.error || '';
+      }
+    } catch {
+      // Abaikan jika respons bukan JSON
+    }
+    return failure(
+      detail || 'Login gagal. Pastikan fungsi staff-login sudah di-deploy dengan Verify JWT nonaktif.'
+    );
   }
   if (
     !data ||
@@ -454,11 +466,25 @@ async function getSubjectAttendanceReport(payload: Record<string, unknown>): Pro
   const endDate = toIsoDate(payload.selesai || payload.tanggalAkhir || payload.sampai || '');
   if (startDate) query = query.gte('attendance_date', startDate);
   if (endDate) query = query.lte('attendance_date', endDate);
-  const { data, error } = await query;
+  const [{ data, error }, { data: scheduleData }] = await Promise.all([
+    query,
+    supabase
+      .from('presensi8g_teacher_schedules')
+      .select('teacher, mapel, kelas')
+      .eq('active', true)
+  ]);
   if (error) return failure(`Gagal memuat rekap mata pelajaran dari Supabase: ${error.message}`);
 
   const rows = (data || []) as SubjectAttendanceRow[];
   const courseMap = new Map<string, { guru: string; mapel: string; kelas: string }>();
+  ((scheduleData || []) as Array<{ teacher: string; mapel: string; kelas: string }>).forEach((sched) => {
+    const guru = (sched.teacher || '').trim();
+    const mapel = (sched.mapel || '').trim();
+    const kelas = (sched.kelas || '').trim();
+    if (!guru || !mapel || !kelas) return;
+    const key = `${guru.toLowerCase()}|${mapel.toLowerCase()}|${kelas.toLowerCase()}`;
+    if (!courseMap.has(key)) courseMap.set(key, { guru, mapel, kelas });
+  });
   rows.forEach((row) => {
     const key = `${row.guru.toLowerCase()}|${row.mapel.toLowerCase()}|${row.kelas.toLowerCase()}`;
     if (!courseMap.has(key)) courseMap.set(key, { guru: row.guru, mapel: row.mapel, kelas: row.kelas });
