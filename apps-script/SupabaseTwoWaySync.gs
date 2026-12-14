@@ -362,24 +362,78 @@ function syncScheduled() {
 // ---------------------------------------------------------------------------
 // Pemasangan trigger & utilitas
 // ---------------------------------------------------------------------------
+/**
+ * Hapus semua trigger milik proyek yang merujuk ke fungsi `fnName`,
+ * dengan guard agar tidak pernah melempar
+ * "TypeError: xxx.getFunctionName is not a function" (mis. jika ada
+ * fungsi global bernama sama / objek non-Trigger ikut terenumerasi).
+ */
+function twsDeleteTriggersByName_(fnName) {
+  var triggers = [];
+  try {
+    triggers = ScriptApp.getProjectTriggers() || [];
+  } catch (err) {
+    Logger.log('TWS: tidak bisa membaca daftar trigger: ' + err.message);
+    return;
+  }
+  for (var i = 0; i < triggers.length; i++) {
+    var trig = triggers[i];
+    try {
+      if (trig && typeof trig.getFunctionName === 'function' &&
+          trig.getFunctionName() === fnName) {
+        ScriptApp.deleteTrigger(trig);
+        Logger.log('TWS: trigger lama "' + fnName + '" dihapus.');
+      }
+    } catch (inner) {
+      Logger.log('TWS: lewati satu objek trigger tak valid saat bersih-bersih: ' + inner.message);
+    }
+  }
+}
+
 /** Jalankan sekali dari editor: memasang onChange + time-driven trigger. */
 function setupTwoWaySyncTriggers() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (['onChange', 'runTwoWaySync'].indexOf(t.getFunctionName()) >= 0) {
-      ScriptApp.deleteTrigger(t);
+  if (!ss) {
+    Logger.log('TWS ERROR: buka spreadsheet target terlebih dahulu sebelum menjalankan setup.');
+    return;
+  }
+
+  twsDeleteTriggersByName_('onChange');
+  twsDeleteTriggersByName_('runTwoWaySync');
+
+  // Trigger onChange (edit/hapus baris di sheet).
+  ScriptApp.newTrigger('onChange').forSpreadsheet(ss).onEdit().create();
+  Logger.log('TWS: trigger onChange terpasang.');
+
+  // Time-driven tiap 5 menit. Batas kuota Apps Script adalah "everyMinutes(1|5|10|30)" —
+  // nilai lain (misal 2) akan dilempar exception, jadi fallback ke 5 lalu 10.
+  var timeOk = false;
+  [5, 10, 1].some(function (m) {
+    try {
+      ScriptApp.newTrigger('runTwoWaySync').timeBased().everyMinutes(m).create();
+      Logger.log('TWS: time-driven trigger runTwoWaySync terpasang (tiap ' + m + ' menit).');
+      timeOk = true;
+      return true;
+    } catch (err) {
+      Logger.log('TWS: everyMinutes(' + m + ') ditolak (' + err.message + '), coba interval lain...');
+      return false;
     }
   });
-  ScriptApp.newTrigger('onChange').forSpreadsheet(ss).onEdit().create();
-  ScriptApp.newTrigger('runTwoWaySync').timeBased().everyMinutes(5).create();
-  Logger.log('TWS: trigger onChange (onEdit) + runTwoWaySync (tiap 5 menit) dipasang.');
+  if (!timeOk) {
+    Logger.log('TWS PERINGATAN: time-driven trigger gagal dipasang (kemungkinan kuota trigger habis). ' +
+      'Pasang manual: https://script.google.com > Triggers (ikon jam kiri) > Add Trigger > ' +
+      'fungsi "runTwoWaySync", event "Time-driven based" > "Minutes-based" > "Every 5 minutes".');
+  }
+
+  Logger.log('TWS: setup selesai. Mode default: SUPABASE = sumber utama (pull-only).');
+  SpreadsheetApp.getActiveSpreadsheet()
+    .toast('Trigger siap. Supabase = sumber utama.', '🔄 Two-Way Sync', 5);
 }
 
 /** Jalankan sekali untuk membersihkan semua trigger TWS. */
 function removeTwoWaySyncTriggers() {
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (['onChange', 'runTwoWaySync'].indexOf(t.getFunctionName()) >= 0) ScriptApp.deleteTrigger(t);
-  });
+  twsDeleteTriggersByName_('onChange');
+  twsDeleteTriggersByName_('runTwoWaySync');
   Logger.log('TWS: trigger dihapus.');
 }
 
