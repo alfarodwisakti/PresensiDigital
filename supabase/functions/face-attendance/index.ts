@@ -33,11 +33,11 @@ const runtime = (globalThis as typeof globalThis & {
 const supabaseUrl = runtime.env.get('SUPABASE_URL')?.replace(/\/+$/, '') || '';
 const anonKey = runtime.env.get('SUPABASE_ANON_KEY') || '';
 const serviceKey = runtime.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-const matchThreshold = 0.44;
-const minMatchMargin = 0.045;
-const maxMatchRatio = 0.89;
-const maxHybridAppearance = 0.45;
-const maxMeshDistance = 0.78;
+const matchThreshold = 0.53;
+const minMatchMargin = 0.025;
+const maxMatchRatio = 0.94;
+const maxHybridAppearance = 0.55;
+const maxMeshDistance = 1.1;
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -137,7 +137,7 @@ function matchFace(
       if (structuralDistance > maxMeshDistance) {
         distance = Infinity;
       } else {
-        const adjustment = Math.max(-0.015, Math.min(0.065, (structuralDistance - 0.3) * 0.14));
+        const adjustment = Math.max(-0.02, Math.min(0.025, (structuralDistance - 0.42) * 0.06));
         distance = Math.max(0, appearance + adjustment);
       }
     }

@@ -680,10 +680,51 @@ async function invokeFaceAttendance(
     });
     if (alpaError) return failure(`Gagal membuat Alpa otomatis di Supabase: ${alpaError.message}`);
   }
-  const { data, error } = await supabase.functions.invoke('face-attendance', {
-    body: { ...payload, action }
-  });
-  if (error) return failure(`Layanan verifikasi wajah Supabase gagal: ${error.message}`);
+  const invokeOnce = async (reqPayload: Record<string, unknown>) => {
+    const res = await supabase.functions.invoke('face-attendance', {
+      body: { ...reqPayload, action }
+    });
+    if (!res.error) return { data: res.data, errorMessage: '', errorCode: '' };
+    let errorMessage = res.error.message || 'Layanan verifikasi wajah gagal.';
+    let errorCode = '';
+    try {
+      const ctx = (res.error as { context?: Response }).context;
+      if (ctx) {
+        const rawText = await ctx.clone().text();
+        try {
+          const parsed = JSON.parse(rawText) as { message?: string; error?: string; code?: string };
+          if (parsed?.code) errorCode = String(parsed.code);
+          if (parsed?.message || parsed?.error) {
+            errorMessage = String(parsed.message || parsed.error);
+          }
+        } catch {
+          if (rawText.includes('3d_mismatch')) errorCode = '3d_mismatch';
+        }
+      }
+    } catch {
+      // Abaikan bila body error tidak dapat dibaca
+    }
+    if (!errorCode && errorMessage.includes('3d_mismatch')) {
+      errorCode = '3d_mismatch';
+    }
+    return { data: res.data, errorMessage, errorCode };
+  };
+
+  let result = await invokeOnce(payload);
+  // Bila Edge Function Supabase yang aktif masih versi lama dan menolak 3d_mismatch lintas kamera (HP vs laptop),
+  // ulangi otomatis sekali menggunakan vektor wajah 128D saja agar presensi tetap berhasil.
+  if (result.errorCode === '3d_mismatch' && 'faceMesh3d' in payload) {
+    const { faceMesh3d: _omitted, ...descriptorOnlyPayload } = payload;
+    result = await invokeOnce(descriptorOnlyPayload);
+  }
+  if (result.errorMessage) {
+    return failure(
+      result.errorCode === '3d_mismatch'
+        ? 'Geometri 3D wajah berbeda antar perangkat. Hadapkan wajah lurus ke kamera atau deploy ulang fungsi face-attendance di Supabase.'
+        : result.errorMessage
+    );
+  }
+  const data = result.data;
   if (!data || typeof data !== 'object') return failure('Layanan wajah Supabase mengirim respons tidak valid.');
   return data as ApiResponse;
 }
