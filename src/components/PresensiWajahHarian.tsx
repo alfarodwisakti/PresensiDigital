@@ -52,6 +52,9 @@ import {
 } from '../services/voiceService';
 
 const REQUIRED_FACE_SAMPLES = 1;
+const REQUIRED_STABLE_LOCK_FRAMES = 4;
+const POST_ATTENDANCE_COOLDOWN_MS = 2200;
+const UNMATCHED_COOLDOWN_MS = 1200;
 const MAX_SAMPLE_DISTANCE = 0.30;
 const MAX_MESH3D_SAMPLE_DISTANCE = 0.52;
 const SESSION_ALREADY_ATTENDED_DISTANCE = 0.34;
@@ -107,6 +110,8 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   const attendedStudentsRef = useRef(new Set<string>());
   const attendedFaceSamplesRef = useRef<Face3dBiometricSample[]>([]);
   const lastUnmatchedAtRef = useRef(0);
+  const cooldownUntilRef = useRef(0);
+  const stableLockFramesRef = useRef(0);
   const missedFramesRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
 
@@ -212,6 +217,8 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     setMeshTelemetry(null);
     setFrameLocked(false);
     samplesRef.current = [];
+    cooldownUntilRef.current = 0;
+    stableLockFramesRef.current = 0;
     setScanning(false);
     setStarting(false);
     startingRef.current = false;
@@ -288,15 +295,24 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       if (generation !== cameraGenerationRef.current || !scanningRef.current) return 'idle';
       logFaceWebMlPerfSummary('PresensiHarian');
 
+      const nowMs = Date.now();
+      const cooldownRemainingMs = cooldownUntilRef.current - nowMs;
+
       const face = selectPrimaryFace(faces);
       if (!face) {
         missedFramesRef.current += 1;
+        stableLockFramesRef.current = 0;
         if (missedFramesRef.current >= 3) {
           samplesRef.current = [];
           setMeshTelemetry(null);
           setFrameLocked(false);
           clearFaceMesh3dOverlay(meshCanvasRef.current);
-          setStatus('Wajah belum terdeteksi. Posisikan wajah menghadap kamera agar jaring 3D muncul.');
+          if (cooldownRemainingMs > 0) {
+            const sec = Math.max(1, Math.ceil(cooldownRemainingMs / 1000));
+            setStatus(`Siswa berikutnya silakan maju (siap dalam ${sec} dtk)...`);
+          } else {
+            setStatus('Wajah belum terdeteksi. Posisikan wajah menghadap kamera agar jaring 3D muncul.');
+          }
         }
         return 'idle';
       }
@@ -304,19 +320,36 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
 
       const frame = evaluateFaceFrame(video, face);
       setMeshTelemetry(face.mesh3d ?? null);
-      setFrameLocked(frame.fits);
+      setFrameLocked(frame.fits && cooldownRemainingMs <= 0);
       if (showMeshOverlayRef.current) {
         renderFaceMesh3dOverlay(meshCanvasRef.current, video, face.normalizedLandmarks, {
           mirrored: facingModeRef.current === 'user',
-          aligned: frame.fits,
+          aligned: frame.fits && cooldownRemainingMs <= 0,
           analysis: face.mesh3d,
           fallbackBox: face
         });
       }
 
+      // Jeda transisi antar siswa agar siswa sebelumnya sempat bergeser & siswa berikutnya siap di kamera
+      if (cooldownRemainingMs > 0) {
+        samplesRef.current = [];
+        stableLockFramesRef.current = 0;
+        const sec = Math.max(1, Math.ceil(cooldownRemainingMs / 1000));
+        setStatus(`Siswa berikutnya silakan maju & posisikan wajah (siap dalam ${sec} dtk)...`);
+        return 'tracking';
+      }
+
       if (!frame.fits) {
+        stableLockFramesRef.current = 0;
         if (samplesRef.current.length > 1) samplesRef.current = samplesRef.current.slice(-1);
         setStatus(frame.status);
+        return 'tracking';
+      }
+
+      // Tahan hingga wajah benar-benar diam & siap selama beberapa frame berturut-turut (~200-250ms)
+      stableLockFramesRef.current += 1;
+      if (stableLockFramesRef.current < REQUIRED_STABLE_LOCK_FRAMES) {
+        setStatus('Wajah terdeteksi · Tahan posisi diam sebentar...');
         return 'tracking';
       }
 
@@ -343,7 +376,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
 
       if (samplesRef.current.length >= REQUIRED_FACE_SAMPLES && !matchingRef.current) {
         const now = Date.now();
-        if (now - lastUnmatchedAtRef.current >= 350) {
+        if (now - lastUnmatchedAtRef.current >= UNMATCHED_COOLDOWN_MS) {
           matchingRef.current = true;
           const averagedSample = averageFace3dBiometricSamples(
             samplesRef.current.slice(0, REQUIRED_FACE_SAMPLES)
@@ -388,10 +421,14 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
               );
             } else if (attendedStudentsRef.current.has(result.nomorQr)) {
               attendedFaceSamplesRef.current.push(averagedSample);
-              setStatus(`${result.nama || 'Siswa'} sudah diproses pada sesi kamera ini.`);
+              cooldownUntilRef.current = Date.now() + 1400;
+              stableLockFramesRef.current = 0;
+              setStatus(`${result.nama || 'Siswa'} sudah diproses. Silakan siswa berikutnya maju.`);
             } else if (result.success) {
               attendedStudentsRef.current.add(result.nomorQr);
               attendedFaceSamplesRef.current.push(averagedSample);
+              cooldownUntilRef.current = Date.now() + POST_ATTENDANCE_COOLDOWN_MS;
+              stableLockFramesRef.current = 0;
               const nama = result.nama || 'Siswa';
               if (result.duplicate) {
                 showFeedback({
@@ -399,14 +436,14 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
                   nama,
                   message: 'Sudah presensi hari ini'
                 });
-                setStatus(`${nama} sudah presensi hari ini.`);
+                setStatus(`${nama} sudah presensi hari ini · Siswa berikutnya silakan maju.`);
               } else {
                 showFeedback({
                   type: 'success',
                   nama,
                   message: result.status || 'Hadir'
                 });
-                setStatus(`Presensi 3D Face Mesh ${nama} berhasil dicatat.`);
+                setStatus(`Presensi ${nama} berhasil dicatat · Siswa berikutnya silakan maju.`);
                 playSuccessFeedback(nama);
               }
             } else {
@@ -426,6 +463,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
             });
             setStatus(`Gagal memproses 3D Face Mesh: ${detail}`);
           } finally {
+            stableLockFramesRef.current = 0;
             matchingRef.current = false;
           }
         }
@@ -458,6 +496,8 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     attendedStudentsRef.current.clear();
     attendedFaceSamplesRef.current = [];
     lastUnmatchedAtRef.current = 0;
+    cooldownUntilRef.current = 0;
+    stableLockFramesRef.current = 0;
     void prefetchVoiceAnnouncement();
     samplesRef.current = [];
 
