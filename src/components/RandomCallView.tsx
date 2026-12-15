@@ -202,7 +202,7 @@ export const RandomCallView: React.FC = () => {
         });
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-6xl space-y-6 overflow-x-hidden">
       {/* Header */}
       <header className="surface-card flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
         <div>
@@ -253,7 +253,7 @@ export const RandomCallView: React.FC = () => {
       )}
 
       <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-        <section className="surface-card p-6 sm:p-8">
+        <section className="surface-card min-w-0 overflow-hidden p-4 sm:p-8">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 className="text-base font-extrabold text-slate-900">Arena Roda Pemilih</h2>
             <span className="tabular-nums rounded-lg border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-bold text-sky-800">
@@ -261,8 +261,8 @@ export const RandomCallView: React.FC = () => {
             </span>
           </div>
 
-          <div className="surface-subcard flex min-h-[440px] flex-col items-center justify-center gap-6 px-4 py-8">
-            <div className="relative w-full max-w-[340px]">
+          <div className="surface-subcard flex min-h-[380px] flex-col items-center justify-center gap-6 overflow-hidden px-3 py-6 sm:min-h-[440px] sm:px-4 sm:py-8">
+            <div className="relative mx-auto w-full max-w-[min(320px,76vw)]">
               <div className="absolute top-0 left-1/2 z-20 -translate-x-1/2 -translate-y-1.5">
                 <div className="h-0 w-0 border-x-[13px] border-t-[24px] border-x-transparent border-t-slate-900" />
               </div>
@@ -356,7 +356,7 @@ export const RandomCallView: React.FC = () => {
           </div>
         </section>
 
-        <aside className="surface-card flex flex-col p-6">
+        <aside className="surface-card flex min-w-0 flex-col p-4 sm:p-6">
           <h2 className="mb-4 text-base font-extrabold text-slate-900">Antrean Siswa Kelas</h2>
 
           {loading ? (

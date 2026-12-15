@@ -1,3 +1,4 @@
+import { getPublicWebOrigin } from '../services/nativeBridge';
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Globe, KeyRound, Link2, Loader2, MessageCircle, QrCode, ShieldCheck, XCircle } from 'lucide-react';
@@ -224,8 +225,9 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
     };
   }, [session?.token, session?.expiresAt]);
 
+  const publicOrigin = getPublicWebOrigin();
   const sessionUrl = session
-    ? `${window.location.origin}${window.location.pathname}#presensiDaring=${encodeURIComponent(session.sessionCode || session.token)}`
+    ? `${publicOrigin}/#presensiDaring=${encodeURIComponent(session.sessionCode || session.token)}`
     : '';
   const shareSubject = session?.attendanceMode === 'perMapel'
     ? `Mapel ${session.mapel || 'yang dijadwalkan'}`
@@ -235,7 +237,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
         `Ananda semua silahkan lakukan Presensi kehadiran ${shareSubject} pada hari ini melalui scan wajah.`,
         `Tenggat waktu: ${formatWibDateTime(session.expiresAt)} WIB`,
         ...(session.sessionCode
-          ? [`Kode Sesi (buka ${window.location.origin} tanpa login): *${formatSessionCode(session.sessionCode)}*`]
+          ? [`Kode Sesi (buka ${publicOrigin} tanpa login): *${formatSessionCode(session.sessionCode)}*`]
           : []),
         `Atau klik tautan langsung:\n${sessionUrl}`
       ].join('\n')

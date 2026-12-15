@@ -1,3 +1,4 @@
+import { isNativeApk, NATIVE_OAUTH_REDIRECT_URL, openNativeOAuthUrl } from '../services/nativeBridge';
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -212,10 +213,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
     setErrorMsg('');
 
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
+      const nativeMode = isNativeApk();
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: new URL('/', window.location.origin).href,
+          redirectTo: nativeMode ? NATIVE_OAUTH_REDIRECT_URL : new URL('/', window.location.origin).href,
+          skipBrowserRedirect: nativeMode,
           queryParams: {
             access_type: 'offline'
           }
@@ -224,6 +227,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
 
       if (error) {
         throw error;
+      }
+
+      if (nativeMode && data?.url) {
+        const opened = await openNativeOAuthUrl(data.url);
+        if (!opened) {
+          window.location.href = data.url;
+        }
+        setLoading(false);
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Login Google via Supabase gagal.');

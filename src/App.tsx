@@ -17,6 +17,7 @@ import { LoginView } from './components/LoginView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
 import { DevClockPanel } from './components/DevClockPanel';
 import { AppUpdatePopup } from './components/AppUpdatePopup';
+import { registerNativeAuthCallbackListener } from './services/nativeBridge';
 import { getSession, clearSession, saveSession, isTeacherRole, getEffectiveUiRole } from './services/api';
 import { preloadFaceEngines } from './services/facePreload';
 import { supabase } from './lib/supabase';
@@ -255,9 +256,34 @@ export default function App() {
         if (mounted) void hydrateSupabaseUser(session, authEventVersion);
       });
 
+      const removeNativeAuthListener = registerNativeAuthCallbackListener((callbackUrl) => {
+        void (async () => {
+          try {
+            const parsed = new URL(callbackUrl);
+            const code = parsed.searchParams.get('code');
+            if (code) {
+              await supabase.auth.exchangeCodeForSession(code);
+              return;
+            }
+            const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+            const accessToken = hashParams.get('access_token');
+            const refreshToken = hashParams.get('refresh_token');
+            if (accessToken && refreshToken) {
+              await supabase.auth.setSession({
+                access_token: accessToken,
+                refresh_token: refreshToken
+              });
+            }
+          } catch (err) {
+            console.error('Gagal menyelesaikan login Google di APK:', err);
+          }
+        })();
+      });
+
       void hydrate();
       return () => {
         mounted = false;
+        removeNativeAuthListener();
         subscription.unsubscribe();
       };
     }

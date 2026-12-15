@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Nama versi APK (contoh: 1.0.0)'
+        description: 'Nama versi APK (contoh: 1.0.1)'
         required: false
-        default: '1.0.0'
+        default: '1.0.1'
       version_code:
         description: 'Nomor build versi (angka bulat, naikkan tiap rilis)'
         required: false
-        default: '1'
+        default: '2'
 
 permissions:
   contents: write
@@ -22,8 +22,8 @@ jobs:
   build-android-apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
-      APP_VERSION_CODE: ${{ github.event.inputs.version_code || '1' }}
+      APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.1' }}
+      APP_VERSION_CODE: ${{ github.event.inputs.version_code || '2' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,21 +48,29 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
           VITE_APP_VERSION_CODE: ${{ env.APP_VERSION_CODE }}
+          VITE_PUBLIC_WEB_URL: https://ayopresensi.my.id
         run: npm run build
 
-      - name: Pasang Capacitor Android (tanpa mengubah package-lock.json)
+      - name: Pasang Capacitor Android & plugin native (tanpa mengubah package-lock.json)
         run: |
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save \
+            @capacitor/core@7 \
+            @capacitor/cli@7 \
+            @capacitor/android@7 \
+            @capacitor/app@7 \
+            @capacitor/browser@7 \
+            @capacitor/filesystem@7 \
+            @capacitor/share@7
           npx cap add android
 
-      - name: Konfigurasi izin kamera, ikon aplikasi, dan signing APK
+      - name: Konfigurasi deep link OAuth, izin kamera, MainActivity, ikon, dan signing APK
         shell: python
         run: |
           import os
           import shutil
           from pathlib import Path
 
-          # 1. Tambahkan izin kamera & jaringan pada AndroidManifest.xml
+          # 1. Tambahkan izin kamera, audio, jaringan, dan deep link OAuth pada AndroidManifest.xml
           manifest_path = Path("android/app/src/main/AndroidManifest.xml")
           manifest = manifest_path.read_text()
           permissions = [
@@ -80,9 +88,70 @@ jobs:
                   "\n".join(missing) + "\n\n    <application",
                   1,
               )
-              manifest_path.write_text(manifest)
 
-          # 2. Pasang ikon asli Presensi 8.G ke semua mipmap Android
+          deep_link_filter = """            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="id.my.ayopresensi.app" android:host="auth-callback" />
+            </intent-filter>"""
+          if 'android:scheme="id.my.ayopresensi.app"' not in manifest:
+              manifest = manifest.replace(
+                  "</activity>",
+                  deep_link_filter + "\n        </activity>",
+                  1,
+              )
+          manifest_path.write_text(manifest)
+
+          # 2. Patch MainActivity.java: minta izin kamera runtime & nonaktifkan zoom WebView agar UI tidak meluber
+          main_act = next(Path("android/app/src/main/java").rglob("MainActivity.java"))
+          package_line = next(
+              line for line in main_act.read_text().splitlines() if line.startswith("package ")
+          )
+          main_act.write_text(
+              f"""{package_line}
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.webkit.WebSettings;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {{
+    private static final int CAMERA_PERMISSION_REQUEST = 1001;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {{
+        super.onCreate(savedInstanceState);
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {{
+            ActivityCompat.requestPermissions(
+                this,
+                new String[]{{Manifest.permission.CAMERA}},
+                CAMERA_PERMISSION_REQUEST
+            );
+        }}
+    }}
+
+    @Override
+    public void onStart() {{
+        super.onStart();
+        if (this.bridge != null && this.bridge.getWebView() != null) {{
+            WebSettings settings = this.bridge.getWebView().getSettings();
+            settings.setSupportZoom(false);
+            settings.setBuiltInZoomControls(false);
+            settings.setDisplayZoomControls(false);
+            settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        }}
+    }}
+}}
+"""
+          )
+
+          # 3. Pasang ikon asli Presensi 8.G ke semua mipmap Android
           src_icon = Path("public/icons/icon-512.png")
           if src_icon.exists():
               res_dir = Path("android/app/src/main/res")
@@ -96,11 +165,11 @@ jobs:
                           if target.exists() or name != "ic_launcher_foreground.png":
                               shutil.copy2(src_icon, target)
 
-          # 3. Atur versionCode, versionName, dan debug signing untuk release APK agar bisa langsung diinstal
+          # 4. Atur versionCode, versionName, dan signing release APK
           gradle_path = Path("android/app/build.gradle")
           gradle = gradle_path.read_text()
-          v_code = os.environ.get("APP_VERSION_CODE", "1")
-          v_name = os.environ.get("APP_VERSION_NAME", "1.0.0")
+          v_code = os.environ.get("APP_VERSION_CODE", "2")
+          v_name = os.environ.get("APP_VERSION_NAME", "1.0.1")
           gradle = gradle.replace("versionCode 1", f"versionCode {v_code}", 1)
           gradle = gradle.replace('versionName "1.0"', f'versionName "{v_name}"', 1)
           if "signingConfig signingConfigs.debug" not in gradle:
@@ -110,6 +179,19 @@ jobs:
                   1,
               )
           gradle_path.write_text(gradle)
+
+          # 5. Tambahkan ekstensi .bin pada file shard model face-api.js di dist/face-models/
+          #    agar Capacitor WebViewLocalServer tidak mengembalikannya sebagai index.html (error 4704 vs 4170)
+          import re
+          fm_dir = Path("dist/face-models")
+          if fm_dir.exists():
+              for shard in list(fm_dir.glob("*-shard*")):
+                  if shard.is_file() and not shard.name.endswith(".bin"):
+                      shard.rename(shard.with_name(shard.name + ".bin"))
+              for mf in fm_dir.glob("*-weights_manifest.json"):
+                  txt = mf.read_text()
+                  txt = re.sub(r'("[^"]*-shard\d+")', lambda m: m.group(1)[:-1] + '.bin"', txt)
+                  mf.write_text(txt)
 
       - name: Sinkronkan hasil build dist/ ke dalam APK Android
         run: npx cap sync android

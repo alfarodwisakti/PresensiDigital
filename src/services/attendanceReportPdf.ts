@@ -1,3 +1,4 @@
+import { saveBase64FileNatively } from './nativeBridge';
 import { jsPDF } from 'jspdf';
 import type { SiswaRekapStat } from '../types';
 
@@ -790,6 +791,19 @@ function renderReportSection(
   });
 }
 
+
+function savePdfDocument(doc: jsPDF, filename: string): void {
+  void saveBase64FileNatively(filename, doc.output('datauristring'), filename)
+    .then((handled) => {
+      if (!handled) {
+        doc.save(filename);
+      }
+    })
+    .catch(() => {
+      doc.save(filename);
+    });
+}
+
 export function downloadDailyAttendancePdf(options: DailyPdfOptions): void {
   const doc = createPdf();
   const printDate = new Date();
@@ -816,7 +830,7 @@ export function downloadDailyAttendancePdf(options: DailyPdfOptions): void {
   applyPageFooters(doc, printDate);
 
   const dateKey = `${options.date.getFullYear()}-${String(options.date.getMonth() + 1).padStart(2, '0')}-${String(options.date.getDate()).padStart(2, '0')}`;
-  doc.save(`Rekap-Presensi-Harian_${dateKey}.pdf`);
+  savePdfDocument(doc, `Rekap-Presensi-Harian_${dateKey}.pdf`);
 }
 
 export function downloadWeeklyAttendancePdf(options: WeeklyPdfOptions): void {
@@ -850,7 +864,7 @@ export function downloadWeeklyAttendancePdf(options: WeeklyPdfOptions): void {
 
   applyPageFooters(doc, printDate);
 
-  doc.save(`Rekap-Presensi-Mingguan_${options.startDate}-sd-${options.endDate}.pdf`);
+  savePdfDocument(doc, `Rekap-Presensi-Mingguan_${options.startDate}-sd-${options.endDate}.pdf`);
 }
 
 export function downloadSubjectAttendancePdf(options: SubjectPdfOptions): void {
@@ -886,7 +900,8 @@ export function downloadSubjectAttendancePdf(options: SubjectPdfOptions): void {
   applyPageFooters(doc, printDate);
 
   const safeSubject = options.subjectName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
-  doc.save(
+  savePdfDocument(
+    doc,
     `Rekap-Mapel_${safeSubject || 'Mapel'}_${options.className}_${options.startDate}-sd-${options.endDate}.pdf`
   );
 }

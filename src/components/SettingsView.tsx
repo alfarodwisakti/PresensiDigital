@@ -1,3 +1,4 @@
+import { saveBase64FileNatively } from '../services/nativeBridge';
 import React, { useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -156,7 +157,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     worksheet['!cols'] = [{ wch: 28 }, { wch: 20 }, { wch: 16 }, { wch: 12 }];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Guru');
-    XLSX.writeFile(workbook, 'template-import-guru.xlsx');
+    const base64Workbook = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' }) as string;
+    void saveBase64FileNatively('template-import-guru.xlsx', base64Workbook, 'Template Import Guru')
+      .then((handled) => {
+        if (!handled) {
+          XLSX.writeFile(workbook, 'template-import-guru.xlsx');
+        }
+      })
+      .catch(() => {
+        XLSX.writeFile(workbook, 'template-import-guru.xlsx');
+      });
   };
 
   const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
