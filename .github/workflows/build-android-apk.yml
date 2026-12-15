@@ -1,4 +1,4 @@
-name: Build Android APK (Presensi Digital 8.G)
+name: Build Android APK & OTA Live Update (Presensi Digital 8.G)
 
 on:
   push:
@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Nama versi APK (contoh: 1.0.1)'
+        description: 'Nama versi APK (contoh: 1.0.2)'
         required: false
-        default: '1.0.1'
+        default: '1.0.2'
       version_code:
-        description: 'Nomor build versi (angka bulat, naikkan tiap rilis)'
+        description: 'Nomor build versi (angka bulat, naikkan tiap rilis APK)'
         required: false
-        default: '2'
+        default: '3'
 
 permissions:
   contents: write
@@ -22,8 +22,8 @@ jobs:
   build-android-apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.1' }}
-      APP_VERSION_CODE: ${{ github.event.inputs.version_code || '2' }}
+      APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.2' }}
+      APP_VERSION_CODE: ${{ github.event.inputs.version_code || '3' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,6 +40,13 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Buat nomor versi OTA otomatis
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          OTA_VER="$(date -u +%Y.%m.%d-%H%M)-${SHORT_SHA}"
+          echo "OTA_VERSION=${OTA_VER}" >> "$GITHUB_ENV"
+          echo "Versi OTA: ${OTA_VER}"
+
       - name: Install dependencies proyek web
         run: npm ci
 
@@ -49,9 +56,49 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
           VITE_APP_VERSION_CODE: ${{ env.APP_VERSION_CODE }}
           VITE_PUBLIC_WEB_URL: https://ayopresensi.my.id
+          VITE_OTA_VERSION: ${{ env.OTA_VERSION }}
+          VITE_OTA_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
-      - name: Pasang Capacitor Android & plugin native
+      - name: Patch model wajah .bin & buat paket OTA dist.zip
+        shell: python
+        run: |
+          import re
+          import zipfile
+          from pathlib import Path
+
+          # 1. Beri ekstensi .bin pada shard model face-api.js agar Capacitor tidak mengembalikan index.html
+          fm_dir = Path("dist/face-models")
+          if fm_dir.exists():
+              for shard in list(fm_dir.glob("*-shard*")):
+                  if shard.is_file() and not shard.name.endswith(".bin"):
+                      shard.rename(shard.with_name(shard.name + ".bin"))
+              for mf in fm_dir.glob("*-weights_manifest.json"):
+                  txt = mf.read_text()
+                  txt = re.sub(r'("[^"]*-shard\d+")', lambda m: m.group(1)[:-1] + '.bin"', txt)
+                  mf.write_text(txt)
+
+          # 2. Bungkus seluruh isi dist/ ke dist.zip (index.html tepat di root ZIP) untuk OTA Live Update
+          dist_dir = Path("dist")
+          zip_out = Path("dist.zip")
+          with zipfile.ZipFile(zip_out, "w", zipfile.ZIP_DEFLATED) as zf:
+              for file_path in sorted(dist_dir.rglob("*")):
+                  if file_path.is_file():
+                      zf.write(file_path, arcname=file_path.relative_to(dist_dir).as_posix())
+          print(f"Created dist.zip ({zip_out.stat().st_size} bytes)")
+
+      - name: Publish OTA Live Update ke GitHub Releases (tag ota-latest)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ota-latest
+          name: OTA Live Update (Otomatis)
+          body: |
+            OTA_VERSION:${{ env.OTA_VERSION }}
+            Bundle pembaruan otomatis untuk APK Presensi Digital 8.G.
+          files: dist.zip
+
+      - name: Pasang Capacitor Android & plugin native (termasuk OTA Updater)
         run: |
           npm install --no-save \
             @capacitor/core@7 \
@@ -60,14 +107,14 @@ jobs:
             @capacitor/app@7 \
             @capacitor/browser@7 \
             @capacitor/filesystem@7 \
-            @capacitor/share@7
+            @capacitor/share@7 \
+            @capgo/capacitor-updater@7
           npx cap add android
 
-      - name: Konfigurasi deep link OAuth, izin kamera, MainActivity, ikon, model .bin, dan signing APK
+      - name: Konfigurasi deep link OAuth, izin kamera, MainActivity, ikon, dan signing APK
         shell: python
         run: |
           import os
-          import re
           import shutil
           import textwrap
           from pathlib import Path
@@ -170,8 +217,8 @@ jobs:
           # 4. Atur versionCode, versionName, dan signing release APK
           gradle_path = Path("android/app/build.gradle")
           gradle = gradle_path.read_text()
-          v_code = os.environ.get("APP_VERSION_CODE", "2")
-          v_name = os.environ.get("APP_VERSION_NAME", "1.0.1")
+          v_code = os.environ.get("APP_VERSION_CODE", "3")
+          v_name = os.environ.get("APP_VERSION_NAME", "1.0.2")
           gradle = gradle.replace("versionCode 1", f"versionCode {v_code}", 1)
           gradle = gradle.replace('versionName "1.0"', f'versionName "{v_name}"', 1)
           if "signingConfig signingConfigs.debug" not in gradle:
@@ -181,17 +228,6 @@ jobs:
                   1,
               )
           gradle_path.write_text(gradle)
-
-          # 5. Beri ekstensi .bin pada shard model face-api.js agar Capacitor tidak mengembalikan index.html
-          fm_dir = Path("dist/face-models")
-          if fm_dir.exists():
-              for shard in list(fm_dir.glob("*-shard*")):
-                  if shard.is_file() and not shard.name.endswith(".bin"):
-                      shard.rename(shard.with_name(shard.name + ".bin"))
-              for mf in fm_dir.glob("*-weights_manifest.json"):
-                  txt = mf.read_text()
-                  txt = re.sub(r'("[^"]*-shard\d+")', lambda m: m.group(1)[:-1] + '.bin"', txt)
-                  mf.write_text(txt)
 
       - name: Sinkronkan hasil build dist/ ke dalam APK Android
         run: npx cap sync android
@@ -211,7 +247,7 @@ jobs:
           path: Presensi8G-release.apk
           retention-days: 30
 
-      - name: Publish ke GitHub Releases (otomatis saat push tag v*)
+      - name: Publish APK ke GitHub Releases (saat push tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:

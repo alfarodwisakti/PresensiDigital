@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Sparkles, X } from 'lucide-react';
+import { Download, RefreshCw, Sparkles, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import {
+  checkAndApplySilentOtaUpdate,
+  isNativeApk,
+  notifyOtaAppReady
+} from '../services/nativeBridge';
 
 interface AppReleaseRecord {
   version_code: number;
@@ -10,25 +15,29 @@ interface AppReleaseRecord {
   force_update: boolean;
 }
 
-function isRunningInsideNativeApk(): boolean {
-  if (typeof window === 'undefined') return false;
-  const cap = (window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean };
-  }).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
-}
-
 const CURRENT_APK_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE || '1') || 1;
 
 export const AppUpdatePopup: React.FC = () => {
   const [release, setRelease] = useState<AppReleaseRecord | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [otaStatus, setOtaStatus] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isRunningInsideNativeApk() || !supabase) return;
+    if (!isNativeApk()) return;
     let active = true;
 
-    const checkUpdate = async () => {
+    const runUpdates = async () => {
+      // 1. Konfirmasi ke plugin OTA bahwa bundle saat ini sehat (mencegah rollback)
+      await notifyOtaAppReady();
+
+      // 2. Cek & terapkan OTA Live Update diam-diam (tanpa download APK)
+      const appliedOta = await checkAndApplySilentOtaUpdate((msg) => {
+        if (active) setOtaStatus(msg);
+      });
+      if (appliedOta || !active) return;
+
+      // 3. Jika ada pembaruan APK native penuh di Supabase, tampilkan popup update APK
+      if (!supabase) return;
       try {
         const { data, error } = await supabase
           .from('presensi8g_app_releases')
@@ -47,11 +56,24 @@ export const AppUpdatePopup: React.FC = () => {
       }
     };
 
-    void checkUpdate();
+    void runUpdates();
     return () => {
       active = false;
     };
   }, []);
+
+  if (otaStatus) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed right-4 bottom-20 left-4 z-[100] mx-auto flex max-w-sm items-center gap-2.5 rounded-2xl border border-sky-200 bg-white/95 px-4 py-3 text-xs font-semibold text-sky-900 shadow-lg backdrop-blur-xs"
+      >
+        <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-sky-700" />
+        <span className="truncate">{otaStatus}</span>
+      </div>
+    );
+  }
 
   if (!release || dismissed) return null;
 

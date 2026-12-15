@@ -5,6 +5,18 @@ export const PUBLIC_WEB_ORIGIN =
 
 export const NATIVE_OAUTH_REDIRECT_URL = 'id.my.ayopresensi.app://auth-callback';
 
+export const OTA_GITHUB_REPO =
+  ((import.meta.env.VITE_OTA_GITHUB_REPO as string | undefined) || 'alfarodwisakti/PresensiDigital')
+    .trim();
+
+export const BUILTIN_OTA_VERSION =
+  ((import.meta.env.VITE_OTA_VERSION as string | undefined) || 'builtin-1.0.1').trim();
+
+interface BundleInfo {
+  id: string;
+  version: string;
+}
+
 interface CapacitorPluginMap {
   App?: {
     addListener: (
@@ -31,6 +43,12 @@ interface CapacitorPluginMap {
       url?: string;
       dialogTitle?: string;
     }) => Promise<void>;
+  };
+  CapacitorUpdater?: {
+    notifyAppReady: () => Promise<BundleInfo>;
+    current: () => Promise<{ bundle: BundleInfo; native: string }>;
+    download: (options: { url: string; version: string }) => Promise<BundleInfo>;
+    set: (options: { id: string }) => Promise<void>;
   };
 }
 
@@ -122,7 +140,6 @@ export function registerNativeAuthCallbackListener(
 
 /**
  * Menyimpan file PDF/Excel (Base64) ke cache Android lalu membuka sheet Simpan/Buka/Bagikan native.
- * Mengembalikan false jika sedang berjalan di browser web biasa.
  */
 export async function saveBase64FileNatively(
   filename: string,
@@ -150,4 +167,77 @@ export async function saveBase64FileNatively(
   });
 
   return true;
+}
+
+/**
+ * Memberi tahu plugin OTA bahwa versi aplikasi saat ini berjalan normal (mencegah rollback otomatis).
+ */
+export async function notifyOtaAppReady(): Promise<void> {
+  if (!isNativeApk()) return;
+  try {
+    await getCapacitor()?.Plugins?.CapacitorUpdater?.notifyAppReady();
+  } catch {
+    // Abaikan jika plugin belum terpasang di APK versi sebelumnya
+  }
+}
+
+/**
+ * Memeriksa rilis OTA terbaru di GitHub Releases (tag ota-latest), mengunduh dist.zip secara native,
+ * lalu langsung menerapkan pembaruan tanpa perlu mengunduh/menginstal ulang file APK.
+ */
+export async function checkAndApplySilentOtaUpdate(
+  onStatus?: (message: string | null) => void
+): Promise<boolean> {
+  if (!isNativeApk()) return false;
+  const updater = getCapacitor()?.Plugins?.CapacitorUpdater;
+  if (!updater) return false;
+
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${OTA_GITHUB_REPO}/releases/tags/ota-latest`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) return false;
+
+    const release = (await res.json()) as {
+      body?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
+
+    const match = (release.body || '').match(/OTA_VERSION:([A-Za-z0-9._-]+)/);
+    const remoteVersion = match?.[1]?.trim();
+    const bundleAsset = (release.assets || []).find((a) => a.name === 'dist.zip');
+    const bundleUrl = bundleAsset?.browser_download_url;
+
+    if (!remoteVersion || !bundleUrl) return false;
+
+    const currentInfo = await updater.current().catch(() => null);
+    const activeVersion = currentInfo?.bundle?.version;
+    const appliedStorageVersion = localStorage.getItem('presensi8g_ota_version') || BUILTIN_OTA_VERSION;
+
+    if (
+      remoteVersion === BUILTIN_OTA_VERSION ||
+      remoteVersion === activeVersion ||
+      remoteVersion === appliedStorageVersion
+    ) {
+      return false;
+    }
+
+    onStatus?.(`Memperbarui aplikasi otomatis (${remoteVersion})...`);
+    const downloaded = await updater.download({
+      url: bundleUrl,
+      version: remoteVersion
+    });
+
+    if (downloaded?.id) {
+      localStorage.setItem('presensi8g_ota_version', remoteVersion);
+      await updater.set({ id: downloaded.id });
+      return true;
+    }
+  } catch {
+    // Abaikan jika offline atau gagal mengunduh, coba lagi pada pembukaan berikutnya
+  } finally {
+    onStatus?.(null);
+  }
+  return false;
 }
