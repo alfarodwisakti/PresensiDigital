@@ -44,11 +44,11 @@ export interface FaceMatchResult {
 }
 
 const DEFAULT_THRESHOLDS: FaceGalleryThresholds = {
-  match: 0.44,
-  minMargin: 0.045,
-  maxRatio: 0.89,
-  hybridMaxAppearance: 0.45,
-  mesh3dMax: 0.78
+  match: 0.53,
+  minMargin: 0.025,
+  maxRatio: 0.94,
+  hybridMaxAppearance: 0.55,
+  mesh3dMax: 1.1
 };
 
 /** Setelah umur ini galeri disegarkan diam-diam di latar belakang (siswa baru direkam tetap muncul). */
@@ -188,7 +188,8 @@ export function matchSampleToGallery(
         if (meshDist > thresholds.mesh3dMax) {
           combined = Infinity;
         } else {
-          const delta = Math.max(-0.015, Math.min(0.065, (meshDist - 0.3) * 0.14));
+          // Koreksi geometri 3D lembut agar perbedaan lensa HP vs webcam laptop tidak menjatuhkan skor siswa asli
+          const delta = Math.max(-0.02, Math.min(0.025, (meshDist - 0.42) * 0.06));
           combined = Math.max(0, appearance + delta);
         }
       }

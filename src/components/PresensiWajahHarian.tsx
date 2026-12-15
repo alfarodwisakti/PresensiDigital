@@ -37,6 +37,7 @@ import {
   renderFaceMesh3dOverlay,
   type FaceMesh3dAnalysis
 } from '../services/faceMesh3d';
+import { loadFaceGallery } from '../services/faceGalleryMatcher';
 import {
   logFaceWebMlPerfSummary,
   startAdaptiveCameraLoop,
@@ -220,6 +221,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
   };
 
   useEffect(() => {
+    void loadFaceGallery('8.G').catch(() => undefined);
     const warmupTimer = window.setTimeout(() => {
       void loadFaceMesh3dLandmarker().catch(() => undefined);
       void loadFaceRecognitionModel().catch(() => undefined);

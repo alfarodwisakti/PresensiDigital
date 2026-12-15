@@ -497,9 +497,9 @@ export function hybridFace3dDistance(
   ) {
     const meshDist = faceMesh3dDistance(left.mesh3d, right.mesh3d);
     if (Number.isFinite(meshDist)) {
-      if (meshDist > 0.78) return Infinity;
-      // Koreksi struktural berpusat-nol: tidak mengecilkan jarak orang berbeda (mencegah false match)
-      const meshDelta = Math.max(-0.015, Math.min(0.065, (meshDist - 0.30) * 0.14));
+      if (meshDist > 1.1) return Infinity;
+      // Koreksi struktural lembut agar variasi lensa HP vs webcam laptop tetap akurat
+      const meshDelta = Math.max(-0.02, Math.min(0.025, (meshDist - 0.42) * 0.06));
       return Math.max(0, effectiveAppearance + meshDelta);
     }
   }
