@@ -39,8 +39,13 @@ export interface MultiPoseEnrollmentResult {
 }
 
 let faceApiPromise: Promise<typeof FaceApi> | null = null;
-let landmarkModelLoaded = false;
+let faceApiResolved = false;
+let landmarkModelPromise: Promise<boolean> | null = null;
 let pooledFallbackPatchCanvas: HTMLCanvasElement | null = null;
+
+export function isFaceRecognitionModelReady(): boolean {
+  return faceApiResolved;
+}
 
 function safeSetTfFlag(tf: any, flagName: string, value: boolean | number): void {
   try {
@@ -104,54 +109,9 @@ async function negotiateTfBackend(faceapi: typeof FaceApi): Promise<string> {
   return `${String(tf.getBackend?.() || 'cpu').toUpperCase()} (TFJS)`;
 }
 
-/**
- * Warmup dummy tensor pada ResNet-34 (150x150x3) dan Landmark68Tiny (112x112x3)
- * dengan pembersihan tensor deterministik (0 tensor bocor).
- */
-async function warmupFaceRecognitionNets(faceapi: typeof FaceApi): Promise<number> {
-  const t0 = performance.now();
-  const tf: any = faceapi.tf;
-
-  let dummyRecInput: FaceApi.tf.Tensor3D | null = null;
-  let dummyRecOutput: FaceApi.tf.Tensor2D | null = null;
-  try {
-    dummyRecInput = tf.zeros([150, 150, 3], 'int32');
-    const netInput = new faceapi.NetInput([dummyRecInput as any]);
-    dummyRecOutput = tf.tidy(() => faceapi.nets.faceRecognitionNet.forwardInput(netInput));
-    await dummyRecOutput!.data();
-  } catch (warmupErr) {
-    console.warn('[WebML] Warmup FaceRecognitionNet dilewati:', warmupErr);
-  } finally {
-    dummyRecInput?.dispose();
-    dummyRecOutput?.dispose();
-  }
-
-  if (landmarkModelLoaded) {
-    let dummyLmInput: FaceApi.tf.Tensor3D | null = null;
-    try {
-      dummyLmInput = tf.zeros([112, 112, 3], 'int32');
-      const lmNet: any = faceapi.nets.faceLandmark68TinyNet;
-      if (typeof lmNet.forwardInput === 'function') {
-        const lmOut = tf.tidy(() =>
-          lmNet.forwardInput(new faceapi.NetInput([dummyLmInput as any]))
-        );
-        if (lmOut && typeof lmOut.data === 'function') {
-          await lmOut.data();
-          lmOut.dispose();
-        }
-      }
-    } catch {
-      // Abaikan kegagalan warmup landmark cadangan
-    } finally {
-      dummyLmInput?.dispose();
-    }
-  }
-
-  return performance.now() - t0;
-}
-
 export function loadFaceRecognitionModel(): Promise<typeof FaceApi> {
   if (!faceApiPromise) {
+    const t0 = performance.now();
     faceApiPromise = import('face-api.js')
       .then(async (faceapi) => {
         const backendLabel = await negotiateTfBackend(faceapi);
@@ -170,29 +130,37 @@ export function loadFaceRecognitionModel(): Promise<typeof FaceApi> {
         });
 
         const modelsUri = `${import.meta.env.BASE_URL}face-models`;
+        // Muat hanya ResNet-34 128D pada jalur utama; model landmark 68 tiny dimuat malas (lazy) hanya saat fallback YOLO aktif
         await faceapi.nets.faceRecognitionNet.loadFromUri(modelsUri);
-        try {
-          await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelsUri);
-          landmarkModelLoaded = true;
-        } catch (landmarkError) {
-          landmarkModelLoaded = false;
-          console.warn(
-            '[WebML] Model landmark 68 tiny gagal dimuat; fallback alignment memakai kotak deteksi.',
-            landmarkError
-          );
-        }
-
-        const warmupMs = await warmupFaceRecognitionNets(faceapi);
-        recordEngineBackend('faceRecognition128d', backendLabel, warmupMs);
+        faceApiResolved = true;
+        recordEngineBackend('faceRecognition128d', backendLabel, performance.now() - t0);
         return faceapi;
       })
       .catch((error: unknown) => {
         faceApiPromise = null;
-        landmarkModelLoaded = false;
+        faceApiResolved = false;
         throw error;
       });
   }
   return faceApiPromise;
+}
+
+async function ensureFallbackLandmarkModel(faceapi: typeof FaceApi): Promise<boolean> {
+  if (!landmarkModelPromise) {
+    const modelsUri = `${import.meta.env.BASE_URL}face-models`;
+    landmarkModelPromise = faceapi.nets.faceLandmark68TinyNet
+      .loadFromUri(modelsUri)
+      .then(() => true)
+      .catch((landmarkError) => {
+        landmarkModelPromise = null;
+        console.warn(
+          '[WebML] Model landmark 68 tiny gagal dimuat; fallback alignment memakai kotak deteksi.',
+          landmarkError
+        );
+        return false;
+      });
+  }
+  return landmarkModelPromise;
 }
 
 function getPooledFallbackPatchCanvas(width: number, height: number): HTMLCanvasElement {
@@ -211,7 +179,11 @@ export async function detectFallbackFaceKeypoints(
   box: { x: number; y: number; width: number; height: number }
 ): Promise<FallbackFaceKeypoints | undefined> {
   const faceapi = await loadFaceRecognitionModel();
-  if (!landmarkModelLoaded || video.videoWidth <= 0 || video.videoHeight <= 0) {
+  if (video.videoWidth <= 0 || video.videoHeight <= 0) {
+    return undefined;
+  }
+  const landmarkReady = await ensureFallbackLandmarkModel(faceapi);
+  if (!landmarkReady) {
     return undefined;
   }
 

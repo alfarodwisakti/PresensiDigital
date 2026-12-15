@@ -139,6 +139,8 @@ const CANONICAL_MESH3D_BASELINE: readonly number[] = [
 ];
 
 let sharedLandmarkerPromise: Promise<FaceLandmarker> | null = null;
+let activeLandmarkerDelegate: 'GPU' | 'CPU' | null = null;
+let cpuFallbackPromise: Promise<FaceLandmarker> | null = null;
 let cachedConnections: CachedConnections | null = null;
 
 // Buffer proyeksi terpakai-ulang untuk overlay 2D/3D (mencegah alokasi Float32Array di tiap frame render)
@@ -157,44 +159,26 @@ function cacheStaticConnections(FaceLandmarkerClass: typeof FaceLandmarker): voi
   };
 }
 
-/**
- * Menjalankan warmup dummy frame pada FaceLandmarker agar kompilasi shader WebGL2
- * dan inisialisasi arena memori TFLite selesai sebelum frame kamera pertama masuk.
- */
-function warmupFaceLandmarker(landmarker: FaceLandmarker): number {
-  const t0 = performance.now();
-  let dummyCanvas: HTMLCanvasElement | null = null;
-  try {
-    if (typeof document !== 'undefined') {
-      dummyCanvas = document.createElement('canvas');
-      dummyCanvas.width = 160;
-      dummyCanvas.height = 120;
-      const ctx = dummyCanvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#808080';
-        ctx.fillRect(0, 0, 160, 120);
-      }
-      // Gunakan timestamp = 1 ms agar selalu lebih kecil dari performance.now() saat stream video nyata dimulai
-      landmarker.detectForVideo(dummyCanvas, 1);
-    }
-  } catch (warmupErr) {
-    console.warn('[WebML] Warmup FaceLandmarker dilewati:', warmupErr);
-  } finally {
-    if (dummyCanvas) {
-      dummyCanvas.width = 0;
-      dummyCanvas.height = 0;
-    }
-  }
-  return performance.now() - t0;
+function getCommonLandmarkerOptions() {
+  return {
+    runningMode: 'VIDEO' as const,
+    numFaces: 2,
+    minFaceDetectionConfidence: 0.24,
+    minFacePresenceConfidence: 0.24,
+    minTrackingConfidence: 0.24,
+    outputFacialTransformationMatrixes: false,
+    outputFaceBlendshapes: true
+  };
 }
 
 /**
- * Memuat instance bersama MediaPipe FaceLandmarker 3D (478 landmark 3D, matriks 4x4, 52 blendshape)
- * dengan negosiasi akselerasi GPU (WebGL2 shader delegate) -> fallback WASM SIMD, disertai model warmup.
+ * Memuat instance bersama MediaPipe FaceLandmarker 3D (478 landmark 3D + blendshapes)
+ * dengan negosiasi akselerasi GPU (WebGL2 shader delegate) -> fallback otomatis WASM SIMD CPU.
  */
 export function loadFaceMesh3dLandmarker(): Promise<FaceLandmarker> {
   if (!sharedLandmarkerPromise) {
     sharedLandmarkerPromise = (async () => {
+      const t0 = performance.now();
       const [capabilities, vision] = await Promise.all([
         probeHardwareBackends(),
         import('@mediapipe/tasks-vision')
@@ -206,15 +190,7 @@ export function loadFaceMesh3dLandmarker(): Promise<FaceLandmarker> {
         wasmBinaryPath: visionWasmBinaryPath
       };
       const modelAssetPath = `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task`;
-      const commonOptions = {
-        runningMode: 'VIDEO' as const,
-        numFaces: 2,
-        minFaceDetectionConfidence: 0.28,
-        minFacePresenceConfidence: 0.28,
-        minTrackingConfidence: 0.28,
-        outputFacialTransformationMatrixes: true,
-        outputFaceBlendshapes: true
-      };
+      const commonOptions = getCommonLandmarkerOptions();
 
       let landmarker: FaceLandmarker;
       let activeDelegateLabel: string;
@@ -225,6 +201,7 @@ export function loadFaceMesh3dLandmarker(): Promise<FaceLandmarker> {
             ...commonOptions,
             baseOptions: { modelAssetPath, delegate: 'GPU' }
           });
+          activeLandmarkerDelegate = 'GPU';
           activeDelegateLabel = capabilities.webgl2Available
             ? 'WebGL2-GPU'
             : 'WebGL-GPU';
@@ -237,6 +214,7 @@ export function loadFaceMesh3dLandmarker(): Promise<FaceLandmarker> {
             ...commonOptions,
             baseOptions: { modelAssetPath, delegate: 'CPU' }
           });
+          activeLandmarkerDelegate = 'CPU';
           activeDelegateLabel = capabilities.wasmSimdAvailable ? 'WASM-SIMD' : 'WASM';
         }
       } else {
@@ -244,18 +222,61 @@ export function loadFaceMesh3dLandmarker(): Promise<FaceLandmarker> {
           ...commonOptions,
           baseOptions: { modelAssetPath, delegate: 'CPU' }
         });
+        activeLandmarkerDelegate = 'CPU';
         activeDelegateLabel = capabilities.wasmSimdAvailable ? 'WASM-SIMD' : 'WASM';
       }
 
-      const warmupMs = warmupFaceLandmarker(landmarker);
-      recordEngineBackend('faceLandmarker3d', activeDelegateLabel, warmupMs);
+      recordEngineBackend('faceLandmarker3d', activeDelegateLabel, performance.now() - t0);
       return landmarker;
     })().catch((error: unknown) => {
       sharedLandmarkerPromise = null;
+      activeLandmarkerDelegate = null;
       throw error;
     });
   }
   return sharedLandmarkerPromise;
+}
+
+export function isFaceMesh3dUsingGpuDelegate(): boolean {
+  return activeLandmarkerDelegate === 'GPU';
+}
+
+/**
+ * Fallback runtime otomatis GPU -> CPU (WASM-SIMD) bila driver WebGL2 laptop
+ * gagal mengeksekusi detectForVideo secara normal.
+ */
+export function fallbackFaceMesh3dToCpu(): Promise<FaceLandmarker> {
+  if (activeLandmarkerDelegate === 'CPU' && sharedLandmarkerPromise) {
+    return sharedLandmarkerPromise;
+  }
+  if (!cpuFallbackPromise) {
+    cpuFallbackPromise = (async () => {
+      const t0 = performance.now();
+      const [capabilities, vision] = await Promise.all([
+        probeHardwareBackends(),
+        import('@mediapipe/tasks-vision')
+      ]);
+      cacheStaticConnections(vision.FaceLandmarker);
+      const wasmFiles = {
+        wasmLoaderPath: visionWasmLoaderPath,
+        wasmBinaryPath: visionWasmBinaryPath
+      };
+      const modelAssetPath = `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task`;
+      const landmarker = await vision.FaceLandmarker.createFromOptions(wasmFiles, {
+        ...getCommonLandmarkerOptions(),
+        baseOptions: { modelAssetPath, delegate: 'CPU' }
+      });
+      activeLandmarkerDelegate = 'CPU';
+      sharedLandmarkerPromise = Promise.resolve(landmarker);
+      const label = capabilities.wasmSimdAvailable ? 'WASM-SIMD (Fallback)' : 'WASM (Fallback)';
+      recordEngineBackend('faceLandmarker3d', label, performance.now() - t0);
+      return landmarker;
+    })().catch((err) => {
+      cpuFallbackPromise = null;
+      throw err;
+    });
+  }
+  return cpuFallbackPromise;
 }
 
 function sub3(a: Point3D, b: Point3D): Point3D {
@@ -393,10 +414,10 @@ export function analyzeFaceMesh3d(
   const noseToEyeRelief = eyeOuterMeanZ - noseTipZ;
   const is3dSurfaceValid =
     Number.isFinite(depthRelief) &&
-    depthRelief >= 0.36 &&
-    depthRelief <= 3.15 &&
-    noseToEyeRelief >= 0.12 &&
-    dot3(ey, { x: 0, y: 1, z: 0 }) > 0.25;
+    depthRelief >= 0.28 &&
+    depthRelief <= 3.25 &&
+    noseToEyeRelief >= 0.09 &&
+    dot3(ey, { x: 0, y: 1, z: 0 }) > 0.22;
 
   return {
     pose: {

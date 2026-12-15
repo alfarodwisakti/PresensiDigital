@@ -20,12 +20,14 @@ import {
   averageFace3dBiometricSamples,
   extractAlignedFace3dSampleOptimized,
   hybridFace3dDistance,
+  isFaceRecognitionModelReady,
   loadFaceRecognitionModel,
   type Face3dBiometricSample
 } from '../services/faceRecognition';
 import {
   detectFacesWithFallback,
   evaluateFaceFrame,
+  openCrispCameraStream,
   releaseFaceDetectionBuffers,
   selectPrimaryFace
 } from '../services/faceDetection';
@@ -217,8 +219,13 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     }
   };
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const warmupTimer = window.setTimeout(() => {
+      void loadFaceMesh3dLandmarker().catch(() => undefined);
+      void loadFaceRecognitionModel().catch(() => undefined);
+    }, 300);
+    return () => {
+      window.clearTimeout(warmupTimer);
       stopCamera();
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => undefined);
@@ -226,9 +233,8 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
       if (audioContextRef.current) void audioContextRef.current.close();
       stopVoiceAnnouncement();
-    },
-    []
-  );
+    };
+  }, []);
 
   const showFeedback = (next: Feedback) => {
     if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
@@ -312,6 +318,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         return 'tracking';
       }
 
+      if (!isFaceRecognitionModelReady()) {
+        setStatus('Jaring 3D terkunci · Menyiapkan mesin pencocokan wajah...');
+      }
       const extracted = await extractAlignedFace3dSampleOptimized(video, face);
       if (generation !== cameraGenerationRef.current || !scanningRef.current) return 'idle';
 
@@ -451,29 +460,18 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
     samplesRef.current = [];
 
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Browser ini tidak mendukung akses kamera.');
-      }
-      const modelsPromise = Promise.all([
-        loadFaceMesh3dLandmarker(),
-        loadFaceRecognitionModel()
-      ]);
+      // Muat 3D FaceLandmarker dan ResNet-34 secara paralel; jaring 3D langsung aktif begitu FaceLandmarker siap!
+      const landmarkerPromise = loadFaceMesh3dLandmarker();
+      void loadFaceRecognitionModel().catch(() => undefined);
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: requestedFacingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        }
-      });
+      const stream = await openCrispCameraStream(requestedFacingMode);
       streamRef.current = stream;
       const video = videoRef.current;
       if (!video) throw new Error('Pratinjau kamera tidak tersedia.');
       video.srcObject = stream;
       await video.play();
-      setStatus('Kamera aktif. Menyiapkan model wajah untuk pemindaian...');
-      const [landmarker] = await modelsPromise;
+      setStatus('Kamera aktif. Menyiapkan jaring vektor 3D Face Mesh...');
+      const landmarker = await landmarkerPromise;
       landmarkerRef.current = landmarker;
       scanningRef.current = true;
       setStarting(false);
@@ -484,9 +482,9 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
       loopHandleRef.current?.stop();
       loopHandleRef.current = startAdaptiveCameraLoop({
         video,
-        lockedIntervalMs: 52,
-        trackingIntervalMs: 74,
-        idleIntervalMs: 150,
+        lockedIntervalMs: 42,
+        trackingIntervalMs: 56,
+        idleIntervalMs: 120,
         onFrame: processSingleFrame
       });
     } catch (error) {
@@ -540,7 +538,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
         className={
           isFullscreen
             ? 'fixed inset-0 z-[999] flex h-[100dvh] w-[100dvw] flex-col justify-between overflow-hidden bg-black'
-            : `relative min-h-[340px] overflow-hidden rounded-2xl border sm:min-h-[380px] ${
+            : `relative aspect-[4/3] max-h-[520px] w-full overflow-hidden rounded-2xl border sm:aspect-video ${
                 scanning || starting
                   ? 'border-slate-800 bg-slate-950'
                   : 'border-slate-200 bg-slate-50'
@@ -552,16 +550,10 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
           autoPlay
           muted
           playsInline
-          width={1280}
-          height={720}
           aria-label="Pratinjau kamera presensi wajah 3D Mesh harian"
-          className={`${
-            isFullscreen
-              ? 'absolute inset-0 h-full w-full'
-              : 'h-full min-h-[340px] w-full sm:min-h-[380px]'
-          } object-cover ${facingMode === 'user' ? '-scale-x-100' : ''} ${
-            scanning || starting ? '' : 'invisible'
-          }`}
+          className={`absolute inset-0 h-full w-full object-cover ${
+            facingMode === 'user' ? '-scale-x-100' : ''
+          } ${scanning || starting ? '' : 'invisible'}`}
         />
         <canvas
           ref={meshCanvasRef}

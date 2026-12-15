@@ -1,6 +1,8 @@
 import type { FaceLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
 import {
   analyzeFaceMesh3d,
+  fallbackFaceMesh3dToCpu,
+  isFaceMesh3dUsingGpuDelegate,
   type FaceMesh3dAnalysis
 } from './faceMesh3d';
 import {
@@ -71,7 +73,7 @@ const DLIB_REL_SCALE = 0.45;
  * Menjaga presisi sub-piksel 478 landmark mata/mulut pada jarak berdiri 60-100 cm sekaligus
  * tetap memangkas beban unggah tekstur GPU hingga 4x dibanding video HD penuh.
  */
-const MAX_DETECTION_INFERENCE_DIM = 384;
+const MAX_DETECTION_INFERENCE_DIM = 640;
 
 /**
  * Throttling jalur cadangan YOLO11: jangan pernah memicu YOLO di setiap frame ruangan kosong!
@@ -86,6 +88,8 @@ let pooledCropCanvas: HTMLCanvasElement | null = null;
 let pooledLuminanceBuffer: Float32Array | null = null;
 let consecutiveEmptyFrames = 0;
 let lastYoloFallbackAttemptAt = 0;
+let runtimeLandmarkerOverride: FaceLandmarker | null = null;
+let gpuFailureCount = 0;
 
 function nextTimestamp(landmarker: FaceLandmarker): number {
   const timestamp = Math.max(performance.now(), (lastTimestamps.get(landmarker) ?? 1) + 1);
@@ -105,13 +109,18 @@ function getSourceDimensions(source: FaceDetectionSource): { width: number; heig
     : { width: source.naturalWidth, height: source.naturalHeight };
 }
 
-function prepareDownscaledInferenceFrame(source: FaceDetectionSource): HTMLCanvasElement {
+function prepareInferenceSurface(
+  source: FaceDetectionSource
+): HTMLVideoElement | HTMLImageElement | HTMLCanvasElement {
   const { width: vw, height: vh } = getSourceDimensions(source);
   const maxSide = Math.max(vw, vh);
-  const scale = maxSide > MAX_DETECTION_INFERENCE_DIM ? MAX_DETECTION_INFERENCE_DIM / maxSide : 1;
-  // Pastikan kelipatan genap agar ramah terhadap tekstur GPU / sub-sampling
-  const targetW = Math.max(160, Math.round((vw * scale) / 2) * 2);
-  const targetH = Math.max(120, Math.round((vh * scale) / 2) * 2);
+  // Zero-copy: jika resolusi kamera sudah <= 640px (misal webcam 640x480), langsung proses tanpa copy ke canvas
+  if (maxSide <= MAX_DETECTION_INFERENCE_DIM) {
+    return source;
+  }
+  const scale = MAX_DETECTION_INFERENCE_DIM / maxSide;
+  const targetW = Math.max(320, Math.round((vw * scale) / 2) * 2);
+  const targetH = Math.max(240, Math.round((vh * scale) / 2) * 2);
 
   if (!pooledInferenceCanvas) {
     pooledInferenceCanvas = document.createElement('canvas');
@@ -123,12 +132,67 @@ function prepareDownscaledInferenceFrame(source: FaceDetectionSource): HTMLCanva
 
   const ctx = pooledInferenceCanvas.getContext('2d', { alpha: false });
   if (!ctx) {
-    throw new Error('Gagal menyiapkan buffer inferensi kamera.');
+    return source;
   }
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'medium';
+  ctx.imageSmoothingQuality = 'low';
   ctx.drawImage(source, 0, 0, targetW, targetH);
   return pooledInferenceCanvas;
+}
+
+/**
+ * Membuka stream kamera tajam (HD 1280x720 dengan fallback mulus) yang optimal untuk webcam laptop maupun HP.
+ */
+export async function openCrispCameraStream(
+  facingMode: 'user' | 'environment' = 'user'
+): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('Browser ini tidak mendukung akses kamera.');
+  }
+  const isMobile =
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  const constraintAttempts: MediaStreamConstraints[] = [
+    {
+      audio: false,
+      video: isMobile
+        ? {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280, min: 640 },
+            height: { ideal: 720, min: 480 },
+            frameRate: { ideal: 30, max: 30 }
+          }
+        : {
+            ...(facingMode === 'environment' ? { facingMode: { ideal: 'environment' } } : {}),
+            width: { ideal: 1280, min: 640 },
+            height: { ideal: 720, min: 480 },
+            frameRate: { ideal: 30, max: 30 }
+          }
+    },
+    {
+      audio: false,
+      video: {
+        facingMode: { ideal: facingMode },
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      }
+    },
+    { audio: false, video: true }
+  ];
+
+  let lastError: unknown;
+  for (const constraints of constraintAttempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastError = err;
+      const errName = (err as { name?: string })?.name;
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || errName === 'NotFoundError') {
+        throw err;
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Kamera tidak dapat diakses.');
 }
 
 function averagePoints(landmarks: FaceMeshPoint[], indices: readonly number[]): Point2D {
@@ -204,7 +268,7 @@ function getLandmarkBoxes(
   if (fullWidth <= 0 || fullHeight <= 0) return [];
 
   const t0 = performance.now();
-  const inferenceSurface = prepareDownscaledInferenceFrame(source);
+  const inferenceSurface = prepareInferenceSurface(source);
   const result = landmarker.detectForVideo(inferenceSurface, nextTimestamp(landmarker));
   recordInferenceLatency('detect3d', performance.now() - t0);
 
@@ -521,7 +585,7 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
   }
 
   const meanY = sum / pixelCount;
-  if (meanY < 26) {
+  if (meanY < 24) {
     return {
       ok: false,
       status: 'Pencahayaan wajah terlalu gelap. Hadapkan wajah ke arah cahaya.'
@@ -540,7 +604,7 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
     varianceSum += diff * diff;
   }
   const stdY = Math.sqrt(varianceSum / pixelCount);
-  if (stdY < 9) {
+  if (stdY < 8) {
     return {
       ok: false,
       status: 'Wajah kurang terlihat jelas. Pastikan kamera bersih dan pencahayaan cukup.'
@@ -559,7 +623,7 @@ export function assessFaceCropQuality(crop: HTMLCanvasElement): { ok: boolean; s
     }
   }
   const meanAbsLaplacian = innerCount > 0 ? laplacianAbsSum / innerCount : 10;
-  if (meanAbsLaplacian < 0.75) {
+  if (meanAbsLaplacian < 0.55) {
     return { ok: false, status: 'Gambar wajah buram. Tahan posisi wajah agar kamera fokus.' };
   }
 
@@ -575,16 +639,33 @@ export async function detectFacesWithFallback(
   }
 
   let mediaPipeFailed = false;
-  // 1. Jalur utama cepat: MediaPipe 3D FaceLandmarker pada frame inferensi 416px (dipetakan kembali ke video HD)
+  const activeLandmarker = runtimeLandmarkerOverride ?? landmarker;
+  // 1. Jalur utama cepat: MediaPipe 3D FaceLandmarker pada frame tajam maks 640px (zero-copy bila <= 640px)
   try {
-    const mediaPipeFaces = getLandmarkBoxes(landmarker, video);
+    const mediaPipeFaces = getLandmarkBoxes(activeLandmarker, video);
     if (mediaPipeFaces.length > 0) {
       consecutiveEmptyFrames = 0;
+      gpuFailureCount = 0;
       return mediaPipeFaces;
     }
   } catch (error) {
     mediaPipeFailed = true;
+    gpuFailureCount += 1;
     console.warn('[WebML] Deteksi 3D Face Mesh gagal pada frame ini:', error);
+    if (isFaceMesh3dUsingGpuDelegate() && gpuFailureCount >= 2) {
+      try {
+        console.warn('[WebML] Beralih otomatis dari GPU delegate ke WASM-SIMD CPU untuk stabilitas webcam laptop.');
+        runtimeLandmarkerOverride = await fallbackFaceMesh3dToCpu();
+        gpuFailureCount = 0;
+        const retryFaces = getLandmarkBoxes(runtimeLandmarkerOverride, video);
+        if (retryFaces.length > 0) {
+          consecutiveEmptyFrames = 0;
+          return retryFaces;
+        }
+      } catch (fallbackErr) {
+        console.warn('[WebML] Fallback CPU FaceLandmarker gagal:', fallbackErr);
+      }
+    }
   }
 
   consecutiveEmptyFrames += 1;

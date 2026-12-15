@@ -22,12 +22,14 @@ import {
   appendConsistentFace3dSample,
   averageFace3dBiometricSamples,
   extractAlignedFace3dSampleOptimized,
+  isFaceRecognitionModelReady,
   loadFaceRecognitionModel,
   type Face3dBiometricSample
 } from '../services/faceRecognition';
 import {
   detectFacesWithFallback,
   evaluateFaceFrame,
+  openCrispCameraStream,
   releaseFaceDetectionBuffers,
   selectPrimaryFace
 } from '../services/faceDetection';
@@ -202,8 +204,13 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     }
   };
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const warmupTimer = window.setTimeout(() => {
+      void loadFaceMesh3dLandmarker().catch(() => undefined);
+      void loadFaceRecognitionModel().catch(() => undefined);
+    }, 300);
+    return () => {
+      window.clearTimeout(warmupTimer);
       scanningRef.current = false;
       if (loopHandleRef.current) {
         loopHandleRef.current.stop();
@@ -217,9 +224,8 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       }
       if (audioContextRef.current) void audioContextRef.current.close();
       stopVoiceAnnouncement();
-    },
-    []
-  );
+    };
+  }, []);
 
   const playFeedbackSound = (matched: boolean) => {
     const audioContext = audioContextRef.current;
@@ -428,6 +434,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         return 'tracking';
       }
 
+      if (!isFaceRecognitionModelReady()) {
+        setScanStatus('Jaring 3D terkunci · Menyiapkan mesin pencocokan wajah...');
+      }
       const extracted = await extractAlignedFace3dSampleOptimized(video, faceBox);
       if (!scanningRef.current) return 'idle';
 
@@ -492,22 +501,17 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         throw new Error('Browser ini tidak mendukung akses kamera.');
       }
 
-      const modelsPromise = Promise.all([
-        loadFaceMesh3dLandmarker(),
-        loadFaceRecognitionModel()
-      ]);
+      const landmarkerPromise = loadFaceMesh3dLandmarker();
+      void loadFaceRecognitionModel().catch(() => undefined);
 
       const video = videoRef.current;
       if (!video) throw new Error('Tampilan kamera tidak tersedia.');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
-      });
+      const stream = await openCrispCameraStream('user');
       streamRef.current = stream;
       video.srcObject = stream;
       await video.play();
-      setScanStatus('Kamera aktif. Menyiapkan model wajah untuk pemindaian...');
-      const [landmarker] = await modelsPromise;
+      setScanStatus('Kamera aktif. Menyiapkan jaring vektor 3D Face Mesh...');
+      const landmarker = await landmarkerPromise;
       landmarkerRef.current = landmarker;
       scanningRef.current = true;
       setCameraStarting(false);
@@ -516,9 +520,9 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       loopHandleRef.current?.stop();
       loopHandleRef.current = startAdaptiveCameraLoop({
         video,
-        lockedIntervalMs: 65,
-        trackingIntervalMs: 90,
-        idleIntervalMs: 160,
+        lockedIntervalMs: 45,
+        trackingIntervalMs: 60,
+        idleIntervalMs: 125,
         onFrame: processOnlineFrame
       });
     } catch (scanError) {
@@ -670,7 +674,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                       isFullscreen
                         ? 'absolute inset-0 h-full w-full object-cover'
                         : 'h-full w-full rounded-full object-cover'
-                    } -scale-x-100 ${isScanning ? '' : 'invisible'}`}
+                    } -scale-x-100 ${isScanning || cameraStarting ? '' : 'invisible'}`}
                   />
                   <canvas
                     ref={meshCanvasRef}

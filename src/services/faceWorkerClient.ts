@@ -145,7 +145,7 @@ export async function processAlignedFaceFrame(
   face: DetectedFaceBox
 ): Promise<AlignedFaceProcessResult> {
   const t0 = performance.now();
-  await probeHardwareBackends();
+  void probeHardwareBackends();
   const worker = ensureFaceWorker();
 
   if (!worker || video.videoWidth <= 0 || video.videoHeight <= 0) {

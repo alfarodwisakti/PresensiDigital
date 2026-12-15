@@ -203,13 +203,13 @@ function assessChipQualityFromRgba(
   }
 
   const meanY = sum / pixelCount;
-  if (meanY < 42) {
+  if (meanY < 24) {
     return {
       ok: false,
       status: 'Pencahayaan wajah terlalu gelap. Hadapkan wajah ke arah cahaya.'
     };
   }
-  if (meanY > 235) {
+  if (meanY > 246) {
     return {
       ok: false,
       status: 'Cahaya pada wajah terlalu silau. Kurangi cahaya berlebih.'
@@ -222,7 +222,7 @@ function assessChipQualityFromRgba(
     varianceSum += diff * diff;
   }
   const stdY = Math.sqrt(varianceSum / pixelCount);
-  if (stdY < 14) {
+  if (stdY < 8) {
     return {
       ok: false,
       status: 'Wajah kurang terlihat jelas. Pastikan kamera bersih dan pencahayaan cukup.'
@@ -241,7 +241,7 @@ function assessChipQualityFromRgba(
     }
   }
   const meanAbsLaplacian = innerCount > 0 ? laplacianAbsSum / innerCount : 10;
-  if (meanAbsLaplacian < 1.1) {
+  if (meanAbsLaplacian < 0.55) {
     return { ok: false, status: 'Gambar wajah buram. Tahan posisi wajah agar kamera fokus.' };
   }
 

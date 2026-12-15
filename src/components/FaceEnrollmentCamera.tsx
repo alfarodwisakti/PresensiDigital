@@ -27,6 +27,7 @@ import {
   detectFacesInImage,
   evaluateFaceFrame,
   extractFaceSampleFromImage,
+  openCrispCameraStream,
   releaseFaceDetectionBuffers,
   selectPrimaryFace,
 } from '../services/faceDetection';
@@ -611,10 +612,10 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Browser ini tidak mendukung akses kamera.');
         }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
-        });
+        const landmarkerPromise = loadFaceMesh3dLandmarker();
+        void loadFaceRecognitionModel().catch(() => undefined);
+
+        const stream = await openCrispCameraStream('user');
         if (!effectActive) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -624,11 +625,8 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         if (!video) throw new Error('Tampilan kamera tidak tersedia.');
         video.srcObject = stream;
         await video.play();
-        setStatus('Memuat model 3D Face Mesh (478 titik) & verifikasi liveness...');
-        const [landmarker] = await Promise.all([
-          loadFaceMesh3dLandmarker(),
-          loadFaceRecognitionModel()
-        ]);
+        setStatus('Kamera aktif. Menyiapkan jaring vektor 3D Face Mesh...');
+        const landmarker = await landmarkerPromise;
         landmarkerRef.current = landmarker;
         if (!effectActive) return;
         scanningRef.current = true;
@@ -637,9 +635,9 @@ export const FaceEnrollmentCamera: React.FC<FaceEnrollmentCameraProps> = ({
         loopHandleRef.current?.stop();
         loopHandleRef.current = startAdaptiveCameraLoop({
           video,
-          lockedIntervalMs: 70,
-          trackingIntervalMs: 85,
-          idleIntervalMs: 150,
+          lockedIntervalMs: 50,
+          trackingIntervalMs: 65,
+          idleIntervalMs: 130,
           onFrame: scanFrame
         });
       } catch (cameraError) {
