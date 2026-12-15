@@ -51,7 +51,7 @@ jobs:
           VITE_PUBLIC_WEB_URL: https://ayopresensi.my.id
         run: npm run build
 
-      - name: Pasang Capacitor Android & plugin native (tanpa mengubah package-lock.json)
+      - name: Pasang Capacitor Android & plugin native
         run: |
           npm install --no-save \
             @capacitor/core@7 \
@@ -63,11 +63,13 @@ jobs:
             @capacitor/share@7
           npx cap add android
 
-      - name: Konfigurasi deep link OAuth, izin kamera, MainActivity, ikon, dan signing APK
+      - name: Konfigurasi deep link OAuth, izin kamera, MainActivity, ikon, model .bin, dan signing APK
         shell: python
         run: |
           import os
+          import re
           import shutil
+          import textwrap
           from pathlib import Path
 
           # 1. Tambahkan izin kamera, audio, jaringan, dan deep link OAuth pada AndroidManifest.xml
@@ -89,12 +91,14 @@ jobs:
                   1,
               )
 
-          deep_link_filter = """            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="id.my.ayopresensi.app" android:host="auth-callback" />
-            </intent-filter>"""
+          deep_link_filter = textwrap.dedent('''
+              <intent-filter>
+                  <action android:name="android.intent.action.VIEW" />
+                  <category android:name="android.intent.category.DEFAULT" />
+                  <category android:name="android.intent.category.BROWSABLE" />
+                  <data android:scheme="id.my.ayopresensi.app" android:host="auth-callback" />
+              </intent-filter>
+          ''').strip()
           if 'android:scheme="id.my.ayopresensi.app"' not in manifest:
               manifest = manifest.replace(
                   "</activity>",
@@ -103,53 +107,51 @@ jobs:
               )
           manifest_path.write_text(manifest)
 
-          # 2. Patch MainActivity.java: minta izin kamera runtime & nonaktifkan zoom WebView agar UI tidak meluber
+          # 2. Patch MainActivity.java: minta izin kamera runtime & nonaktifkan zoom WebView
           main_act = next(Path("android/app/src/main/java").rglob("MainActivity.java"))
           package_line = next(
               line for line in main_act.read_text().splitlines() if line.startswith("package ")
           )
-          main_act.write_text(
-              f"""{package_line}
+          java_body = textwrap.dedent('''
+              import android.Manifest;
+              import android.content.pm.PackageManager;
+              import android.os.Bundle;
+              import android.webkit.WebSettings;
+              import androidx.core.app.ActivityCompat;
+              import androidx.core.content.ContextCompat;
+              import com.getcapacitor.BridgeActivity;
 
-import android.Manifest;
-import android.content.pm.PackageManager;
-import android.os.Bundle;
-import android.webkit.WebSettings;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
-import com.getcapacitor.BridgeActivity;
+              public class MainActivity extends BridgeActivity {
+                  private static final int CAMERA_PERMISSION_REQUEST = 1001;
 
-public class MainActivity extends BridgeActivity {{
-    private static final int CAMERA_PERMISSION_REQUEST = 1001;
+                  @Override
+                  public void onCreate(Bundle savedInstanceState) {
+                      super.onCreate(savedInstanceState);
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          ActivityCompat.requestPermissions(
+                              this,
+                              new String[]{Manifest.permission.CAMERA},
+                              CAMERA_PERMISSION_REQUEST
+                          );
+                      }
+                  }
 
-    @Override
-    public void onCreate(Bundle savedInstanceState) {{
-        super.onCreate(savedInstanceState);
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED) {{
-            ActivityCompat.requestPermissions(
-                this,
-                new String[]{{Manifest.permission.CAMERA}},
-                CAMERA_PERMISSION_REQUEST
-            );
-        }}
-    }}
-
-    @Override
-    public void onStart() {{
-        super.onStart();
-        if (this.bridge != null && this.bridge.getWebView() != null) {{
-            WebSettings settings = this.bridge.getWebView().getSettings();
-            settings.setSupportZoom(false);
-            settings.setBuiltInZoomControls(false);
-            settings.setDisplayZoomControls(false);
-            settings.setMediaPlaybackRequiresUserGesture(false);
-            settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        }}
-    }}
-}}
-"""
-          )
+                  @Override
+                  public void onStart() {
+                      super.onStart();
+                      if (this.bridge != null && this.bridge.getWebView() != null) {
+                          WebSettings settings = this.bridge.getWebView().getSettings();
+                          settings.setSupportZoom(false);
+                          settings.setBuiltInZoomControls(false);
+                          settings.setDisplayZoomControls(false);
+                          settings.setMediaPlaybackRequiresUserGesture(false);
+                          settings.setJavaScriptCanOpenWindowsAutomatically(true);
+                      }
+                  }
+              }
+          ''').lstrip()
+          main_act.write_text(package_line + "\n\n" + java_body)
 
           # 3. Pasang ikon asli Presensi 8.G ke semua mipmap Android
           src_icon = Path("public/icons/icon-512.png")
@@ -180,9 +182,7 @@ public class MainActivity extends BridgeActivity {{
               )
           gradle_path.write_text(gradle)
 
-          # 5. Tambahkan ekstensi .bin pada file shard model face-api.js di dist/face-models/
-          #    agar Capacitor WebViewLocalServer tidak mengembalikannya sebagai index.html (error 4704 vs 4170)
-          import re
+          # 5. Beri ekstensi .bin pada shard model face-api.js agar Capacitor tidak mengembalikan index.html
           fm_dir = Path("dist/face-models")
           if fm_dir.exists():
               for shard in list(fm_dir.glob("*-shard*")):
