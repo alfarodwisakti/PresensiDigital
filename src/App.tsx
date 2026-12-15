@@ -260,19 +260,36 @@ export default function App() {
         void (async () => {
           try {
             const parsed = new URL(callbackUrl);
-            const code = parsed.searchParams.get('code');
-            if (code) {
-              await supabase.auth.exchangeCodeForSession(code);
-              return;
-            }
             const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
-            const accessToken = hashParams.get('access_token');
-            const refreshToken = hashParams.get('refresh_token');
-            if (accessToken && refreshToken) {
-              await supabase.auth.setSession({
-                access_token: accessToken,
-                refresh_token: refreshToken
-              });
+            const code = parsed.searchParams.get('code') || hashParams.get('code');
+
+            let resolvedSession: any = null;
+            if (code) {
+              const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+              if (error) throw error;
+              resolvedSession = data?.session ?? null;
+            } else {
+              const accessToken = hashParams.get('access_token') || parsed.searchParams.get('access_token');
+              const refreshToken = hashParams.get('refresh_token') || parsed.searchParams.get('refresh_token');
+              if (accessToken && refreshToken) {
+                const { data, error } = await supabase.auth.setSession({
+                  access_token: accessToken,
+                  refresh_token: refreshToken
+                });
+                if (error) throw error;
+                resolvedSession = data?.session ?? null;
+              }
+            }
+
+            if (!resolvedSession) {
+              const { data } = await supabase.auth.getSession();
+              resolvedSession = data?.session ?? null;
+            }
+
+            if (resolvedSession && mounted) {
+              authEventVersion += 1;
+              await hydrateSupabaseUser(resolvedSession, authEventVersion);
+              handleSelectTab('dashboard');
             }
           } catch (err) {
             console.error('Gagal menyelesaikan login Google di APK:', err);

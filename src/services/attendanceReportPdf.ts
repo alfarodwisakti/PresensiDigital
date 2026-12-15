@@ -793,7 +793,7 @@ function renderReportSection(
 
 
 function savePdfDocument(doc: jsPDF, filename: string): void {
-  void saveBase64FileNatively(filename, doc.output('datauristring'), filename)
+  void saveBase64FileNatively(filename, doc.output('datauristring'), filename, 'application/pdf')
     .then((handled) => {
       if (!handled) {
         doc.save(filename);

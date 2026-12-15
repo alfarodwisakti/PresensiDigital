@@ -10,60 +10,123 @@ export const OTA_GITHUB_REPO =
     .trim();
 
 export const BUILTIN_OTA_VERSION =
-  ((import.meta.env.VITE_OTA_VERSION as string | undefined) || 'builtin-1.0.1').trim();
+  ((import.meta.env.VITE_OTA_VERSION as string | undefined) || 'builtin-1.0.3').trim();
 
 interface BundleInfo {
   id: string;
   version: string;
 }
 
+interface AppPlugin {
+  addListener: (
+    eventName: 'appUrlOpen',
+    listenerFunc: (event: { url: string }) => void
+  ) => Promise<{ remove: () => Promise<void> }>;
+}
+
+interface BrowserPlugin {
+  open: (options: { url: string; presentationStyle?: string }) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface FilesystemPlugin {
+  writeFile: (options: {
+    path: string;
+    data: string;
+    directory: string;
+    recursive?: boolean;
+  }) => Promise<{ uri: string }>;
+}
+
+interface SharePlugin {
+  share: (options: {
+    title?: string;
+    text?: string;
+    url?: string;
+    files?: string[];
+    dialogTitle?: string;
+  }) => Promise<void>;
+}
+
+interface CapacitorUpdaterPlugin {
+  notifyAppReady: () => Promise<BundleInfo>;
+  current: () => Promise<{ bundle: BundleInfo; native: string }>;
+  download: (options: { url: string; version: string }) => Promise<BundleInfo>;
+  set: (options: { id: string }) => Promise<void>;
+}
+
 interface CapacitorPluginMap {
-  App?: {
-    addListener: (
-      eventName: 'appUrlOpen',
-      listenerFunc: (event: { url: string }) => void
-    ) => Promise<{ remove: () => Promise<void> }>;
-  };
-  Browser?: {
-    open: (options: { url: string; presentationStyle?: string }) => Promise<void>;
-    close: () => Promise<void>;
-  };
-  Filesystem?: {
-    writeFile: (options: {
-      path: string;
-      data: string;
-      directory: string;
-      recursive?: boolean;
-    }) => Promise<{ uri: string }>;
-  };
-  Share?: {
-    share: (options: {
-      title?: string;
-      text?: string;
-      url?: string;
-      dialogTitle?: string;
-    }) => Promise<void>;
-  };
-  CapacitorUpdater?: {
-    notifyAppReady: () => Promise<BundleInfo>;
-    current: () => Promise<{ bundle: BundleInfo; native: string }>;
-    download: (options: { url: string; version: string }) => Promise<BundleInfo>;
-    set: (options: { id: string }) => Promise<void>;
-  };
+  App?: AppPlugin;
+  Browser?: BrowserPlugin;
+  Filesystem?: FilesystemPlugin;
+  Share?: SharePlugin;
+  CapacitorUpdater?: CapacitorUpdaterPlugin;
+  [key: string]: unknown;
 }
 
 interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
   Plugins?: CapacitorPluginMap;
+  registerPlugin?: <T = unknown>(pluginName: string) => T;
+}
+
+interface AndroidNativeBridgeGlobal {
+  saveFileToDownloads?: (filename: string, mimeType: string, base64Data: string) => boolean;
+  consumePendingOAuthUrl?: () => string;
+  openExternalUrl?: (url: string) => boolean;
+}
+
+interface WindowWithNativeGlobals extends Window {
+  Capacitor?: CapacitorGlobal;
+  AndroidNativeBridge?: AndroidNativeBridgeGlobal;
+  __handleNativeOAuthCallback?: (url: string) => void;
+}
+
+const registeredPluginCache = new Map<string, unknown>();
+
+function getNativeWindow(): WindowWithNativeGlobals | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return window as unknown as WindowWithNativeGlobals;
 }
 
 function getCapacitor(): CapacitorGlobal | undefined {
-  if (typeof window === 'undefined') return undefined;
-  return (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  return getNativeWindow()?.Capacitor;
+}
+
+function getAndroidBridge(): AndroidNativeBridgeGlobal | undefined {
+  return getNativeWindow()?.AndroidNativeBridge;
+}
+
+function getCapacitorPlugin<T>(pluginName: string): T | undefined {
+  const cap = getCapacitor();
+  if (!cap) return undefined;
+
+  const existing = cap.Plugins?.[pluginName];
+  if (existing) {
+    return existing as T;
+  }
+
+  if (registeredPluginCache.has(pluginName)) {
+    return registeredPluginCache.get(pluginName) as T;
+  }
+
+  if (typeof cap.registerPlugin === 'function') {
+    try {
+      const proxy = cap.registerPlugin<T>(pluginName);
+      if (proxy) {
+        registeredPluginCache.set(pluginName, proxy);
+        return proxy;
+      }
+    } catch {
+      // Abaikan jika plugin belum tersedia di runtime ini
+    }
+  }
+
+  return undefined;
 }
 
 export function isNativeApk(): boolean {
-  return Boolean(getCapacitor()?.isNativePlatform?.());
+  return Boolean(getCapacitor()?.isNativePlatform?.() || getAndroidBridge());
 }
 
 /**
@@ -81,18 +144,37 @@ export function getPublicWebOrigin(): string {
 }
 
 /**
- * Membuka halaman login Google di Chrome Custom Tab di dalam APK (bukan keluar ke browser web biasa).
+ * Membuka halaman login Google di Chrome Custom Tab (atau browser eksternal Android) di dalam APK.
  */
 export async function openNativeOAuthUrl(url: string): Promise<boolean> {
-  const browser = getCapacitor()?.Plugins?.Browser;
-  if (!browser) return false;
-  await browser.open({ url, presentationStyle: 'popover' });
-  return true;
+  const browser = getCapacitorPlugin<BrowserPlugin>('Browser');
+  if (browser && typeof browser.open === 'function') {
+    try {
+      await browser.open({ url, presentationStyle: 'popover' });
+      return true;
+    } catch {
+      // Lanjut ke fallback AndroidNativeBridge
+    }
+  }
+
+  const androidBridge = getAndroidBridge();
+  if (androidBridge && typeof androidBridge.openExternalUrl === 'function') {
+    try {
+      return Boolean(androidBridge.openExternalUrl(url));
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 export async function closeNativeBrowser(): Promise<void> {
   try {
-    await getCapacitor()?.Plugins?.Browser?.close();
+    const browser = getCapacitorPlugin<BrowserPlugin>('Browser');
+    if (browser && typeof browser.close === 'function') {
+      await browser.close();
+    }
   } catch {
     // Abaikan jika Chrome Custom Tab sudah tertutup
   }
@@ -100,69 +182,147 @@ export async function closeNativeBrowser(): Promise<void> {
 
 /**
  * Mendengarkan deep link id.my.ayopresensi.app://auth-callback setelah login Google selesai.
+ * Menggunakan jalur ganda: AndroidNativeBridge (onCreate/onNewIntent) + plugin Capacitor App.
  */
 export function registerNativeAuthCallbackListener(
   onAuthUrl: (url: string) => void
 ): () => void {
-  const appPlugin = getCapacitor()?.Plugins?.App;
-  if (!isNativeApk() || !appPlugin) {
+  const win = getNativeWindow();
+  if (!win || !isNativeApk()) {
     return () => {};
   }
 
   let removed = false;
-  let handle: { remove: () => Promise<void> } | null = null;
+  let lastHandledUrl = '';
+  let lastHandledAt = 0;
+  let capacitorHandle: { remove: () => Promise<void> } | null = null;
 
-  void appPlugin
-    .addListener('appUrlOpen', (event) => {
-      if (event?.url && event.url.startsWith('id.my.ayopresensi.app://')) {
-        void closeNativeBrowser();
-        onAuthUrl(event.url);
+  const dispatchIfValid = (rawUrl: string | null | undefined) => {
+    if (removed || !rawUrl || !rawUrl.startsWith('id.my.ayopresensi.app://')) {
+      return;
+    }
+    const now = Date.now();
+    if (rawUrl === lastHandledUrl && now - lastHandledAt < 5000) {
+      return;
+    }
+    lastHandledUrl = rawUrl;
+    lastHandledAt = now;
+    void closeNativeBrowser();
+    onAuthUrl(rawUrl);
+  };
+
+  // Jalur 1 (utama & paling andal): callback langsung dari MainActivity.java
+  win.__handleNativeOAuthCallback = (url: string) => {
+    dispatchIfValid(url);
+  };
+
+  const checkPendingFromAndroid = () => {
+    try {
+      const pending = getAndroidBridge()?.consumePendingOAuthUrl?.();
+      if (pending) {
+        dispatchIfValid(pending);
       }
-    })
-    .then((listenerHandle) => {
-      if (removed) {
-        void listenerHandle.remove();
-      } else {
-        handle = listenerHandle;
-      }
-    })
-    .catch(() => {
-      // Abaikan jika plugin App tidak tersedia
-    });
+    } catch {
+      // Abaikan jika bridge belum tersedia
+    }
+  };
+
+  checkPendingFromAndroid();
+
+  const onResumeCheck = () => {
+    if (document.visibilityState === 'visible') {
+      checkPendingFromAndroid();
+    }
+  };
+  document.addEventListener('visibilitychange', onResumeCheck);
+  window.addEventListener('focus', checkPendingFromAndroid);
+
+  // Jalur 2 (cadangan): listener resmi Capacitor App
+  const appPlugin = getCapacitorPlugin<AppPlugin>('App');
+  if (appPlugin && typeof appPlugin.addListener === 'function') {
+    void appPlugin
+      .addListener('appUrlOpen', (event) => {
+        dispatchIfValid(event?.url);
+      })
+      .then((listenerHandle) => {
+        if (removed) {
+          void listenerHandle.remove();
+        } else {
+          capacitorHandle = listenerHandle;
+        }
+      })
+      .catch(() => {
+        // Abaikan jika plugin App tidak tersedia
+      });
+  }
 
   return () => {
     removed = true;
-    if (handle) {
-      void handle.remove();
+    document.removeEventListener('visibilitychange', onResumeCheck);
+    window.removeEventListener('focus', checkPendingFromAndroid);
+    if (win.__handleNativeOAuthCallback) {
+      delete win.__handleNativeOAuthCallback;
+    }
+    if (capacitorHandle) {
+      void capacitorHandle.remove();
     }
   };
 }
 
+function guessMimeType(filename: string, explicitMimeType?: string): string {
+  if (explicitMimeType) return explicitMimeType;
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.xlsx')) {
+    return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  }
+  if (lower.endsWith('.csv')) return 'text/csv';
+  return 'application/octet-stream';
+}
+
 /**
- * Menyimpan file PDF/Excel (Base64) ke cache Android lalu membuka sheet Simpan/Buka/Bagikan native.
+ * Menyimpan file PDF/Excel (Base64) langsung ke folder Download Android dan membukanya secara native.
  */
 export async function saveBase64FileNatively(
   filename: string,
   base64Data: string,
-  title?: string
+  title?: string,
+  mimeType?: string
 ): Promise<boolean> {
   if (!isNativeApk()) return false;
-  const plugins = getCapacitor()?.Plugins;
-  if (!plugins?.Filesystem || !plugins?.Share) return false;
 
   const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
   const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const resolvedMime = guessMimeType(safeName, mimeType);
 
-  const written = await plugins.Filesystem.writeFile({
+  // Jalur 1 (utama): simpan langsung ke folder Download HP lewat AndroidNativeBridge
+  const androidBridge = getAndroidBridge();
+  if (androidBridge && typeof androidBridge.saveFileToDownloads === 'function') {
+    try {
+      const saved = androidBridge.saveFileToDownloads(safeName, resolvedMime, cleanBase64);
+      if (saved) {
+        return true;
+      }
+    } catch {
+      // Lanjut ke fallback Filesystem + Share
+    }
+  }
+
+  // Jalur 2 (cadangan): Capacitor Filesystem + Share (menggunakan `files: [uri]` untuk Android)
+  const filesystem = getCapacitorPlugin<FilesystemPlugin>('Filesystem');
+  const share = getCapacitorPlugin<SharePlugin>('Share');
+  if (!filesystem || !share) return false;
+
+  const written = await filesystem.writeFile({
     path: safeName,
     data: cleanBase64,
     directory: 'CACHE',
     recursive: true
   });
 
-  await plugins.Share.share({
+  await share.share({
     title: title || safeName,
-    url: written.uri,
+    files: [written.uri],
     dialogTitle: 'Buka atau Simpan File'
   });
 
@@ -175,7 +335,8 @@ export async function saveBase64FileNatively(
 export async function notifyOtaAppReady(): Promise<void> {
   if (!isNativeApk()) return;
   try {
-    await getCapacitor()?.Plugins?.CapacitorUpdater?.notifyAppReady();
+    const updater = getCapacitorPlugin<CapacitorUpdaterPlugin>('CapacitorUpdater');
+    await updater?.notifyAppReady();
   } catch {
     // Abaikan jika plugin belum terpasang di APK versi sebelumnya
   }
@@ -189,7 +350,7 @@ export async function checkAndApplySilentOtaUpdate(
   onStatus?: (message: string | null) => void
 ): Promise<boolean> {
   if (!isNativeApk()) return false;
-  const updater = getCapacitor()?.Plugins?.CapacitorUpdater;
+  const updater = getCapacitorPlugin<CapacitorUpdaterPlugin>('CapacitorUpdater');
   if (!updater) return false;
 
   try {

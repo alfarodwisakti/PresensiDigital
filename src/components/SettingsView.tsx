@@ -158,7 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Guru');
     const base64Workbook = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' }) as string;
-    void saveBase64FileNatively('template-import-guru.xlsx', base64Workbook, 'Template Import Guru')
+    void saveBase64FileNatively('template-import-guru.xlsx', base64Workbook, 'Template Import Guru', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       .then((handled) => {
         if (!handled) {
           XLSX.writeFile(workbook, 'template-import-guru.xlsx');
