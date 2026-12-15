@@ -1,0 +1,136 @@
+name: Build Android APK (Presensi Digital 8.G)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Nama versi APK (contoh: 1.0.0)'
+        required: false
+        default: '1.0.0'
+      version_code:
+        description: 'Nomor build versi (angka bulat, naikkan tiap rilis)'
+        required: false
+        default: '1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    env:
+      APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+      APP_VERSION_CODE: ${{ github.event.inputs.version_code || '1' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies proyek web
+        run: npm ci
+
+      - name: Build proyek asli Presensi Digital (dist/)
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+          VITE_APP_VERSION_CODE: ${{ env.APP_VERSION_CODE }}
+        run: npm run build
+
+      - name: Pasang Capacitor Android (tanpa mengubah package-lock.json)
+        run: |
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+
+      - name: Konfigurasi izin kamera, ikon aplikasi, dan signing APK
+        shell: python
+        run: |
+          import os
+          import shutil
+          from pathlib import Path
+
+          # 1. Tambahkan izin kamera & jaringan pada AndroidManifest.xml
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          manifest = manifest_path.read_text()
+          permissions = [
+              '    <uses-permission android:name="android.permission.CAMERA" />',
+              '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+              '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
+              '    <uses-feature android:name="android.hardware.camera.front" android:required="false" />',
+          ]
+          missing = [p for p in permissions if p.strip() not in manifest]
+          if missing:
+              manifest = manifest.replace(
+                  "<application",
+                  "\n".join(missing) + "\n\n    <application",
+                  1,
+              )
+              manifest_path.write_text(manifest)
+
+          # 2. Pasang ikon asli Presensi 8.G ke semua mipmap Android
+          src_icon = Path("public/icons/icon-512.png")
+          if src_icon.exists():
+              res_dir = Path("android/app/src/main/res")
+              anydpi = res_dir / "mipmap-anydpi-v26"
+              if anydpi.exists():
+                  shutil.rmtree(anydpi)
+              for mipmap in res_dir.glob("mipmap-*"):
+                  if mipmap.is_dir():
+                      for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                          target = mipmap / name
+                          if target.exists() or name != "ic_launcher_foreground.png":
+                              shutil.copy2(src_icon, target)
+
+          # 3. Atur versionCode, versionName, dan debug signing untuk release APK agar bisa langsung diinstal
+          gradle_path = Path("android/app/build.gradle")
+          gradle = gradle_path.read_text()
+          v_code = os.environ.get("APP_VERSION_CODE", "1")
+          v_name = os.environ.get("APP_VERSION_NAME", "1.0.0")
+          gradle = gradle.replace("versionCode 1", f"versionCode {v_code}", 1)
+          gradle = gradle.replace('versionName "1.0"', f'versionName "{v_name}"', 1)
+          if "signingConfig signingConfigs.debug" not in gradle:
+              gradle = gradle.replace(
+                  "buildTypes {\n        release {",
+                  "buildTypes {\n        release {\n            signingConfig signingConfigs.debug",
+                  1,
+              )
+          gradle_path.write_text(gradle)
+
+      - name: Sinkronkan hasil build dist/ ke dalam APK Android
+        run: npx cap sync android
+
+      - name: Build Release APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../Presensi8G-release.apk
+          ls -lh ../Presensi8G-release.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Presensi8G-APK
+          path: Presensi8G-release.apk
+          retention-days: 30
+
+      - name: Publish ke GitHub Releases (otomatis saat push tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Presensi8G-release.apk

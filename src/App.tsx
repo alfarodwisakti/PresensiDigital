@@ -16,6 +16,7 @@ import { RulesView } from './components/RulesView';
 import { LoginView } from './components/LoginView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
 import { DevClockPanel } from './components/DevClockPanel';
+import { AppUpdatePopup } from './components/AppUpdatePopup';
 import { getSession, clearSession, saveSession, isTeacherRole, getEffectiveUiRole } from './services/api';
 import { preloadFaceEngines } from './services/facePreload';
 import { supabase } from './lib/supabase';
@@ -314,7 +315,12 @@ export default function App() {
   }
 
   if (!user) {
-    return <LoginView onLoginSuccess={handleLoginSuccess} onEnterOnlineAttendance={handleEnterOnlineAttendance} />;
+    return (
+      <>
+        <LoginView onLoginSuccess={handleLoginSuccess} onEnterOnlineAttendance={handleEnterOnlineAttendance} />
+        <AppUpdatePopup />
+      </>
+    );
   }
 
   return (
@@ -377,6 +383,7 @@ export default function App() {
       {import.meta.env.DEV && devClockPanelOpen && (
         <DevClockPanel onClose={() => setDevClockPanelOpen(false)} />
       )}
+      <AppUpdatePopup />
     </div>
   );
 }
