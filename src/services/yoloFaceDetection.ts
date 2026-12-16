@@ -72,12 +72,9 @@ export function loadYoloFaceDetector(): Promise<OrtType.InferenceSession> {
       }
 
       const modelUrl = `${import.meta.env.BASE_URL}models/yunet_face_2023mar.onnx`;
-      const providerCandidates: Array<{ id: 'webgpu' | 'webgl' | 'wasm'; label: string }> = [];
+      const providerCandidates: Array<{ id: 'webgpu' | 'wasm'; label: string }> = [];
       if (capabilities.webgpuAvailable) {
         providerCandidates.push({ id: 'webgpu', label: 'WebGPU (YuNet ONNX)' });
-      }
-      if (capabilities.webgl2Available) {
-        providerCandidates.push({ id: 'webgl', label: 'WebGL2 (YuNet ONNX)' });
       }
       providerCandidates.push({ id: 'wasm', label: 'WASM-SIMD (YuNet ONNX)' });
 

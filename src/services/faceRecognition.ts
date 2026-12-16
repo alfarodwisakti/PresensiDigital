@@ -71,12 +71,10 @@ export function loadFaceRecognitionModel(): Promise<OrtType.InferenceSession> {
       }
 
       const modelUrl = `${import.meta.env.BASE_URL}models/w600k_mbf.onnx`;
-      const providerCandidates: Array<{ id: 'webgpu' | 'webgl' | 'wasm'; label: string }> = [];
+      // Hindari backend legacy 'webgl' karena tidak mendukung dimensi batch dinamis '[,3,112,112]' pada w600k_mbf.onnx
+      const providerCandidates: Array<{ id: 'webgpu' | 'wasm'; label: string }> = [];
       if (capabilities.webgpuAvailable) {
         providerCandidates.push({ id: 'webgpu', label: 'WebGPU (ArcFace 512D)' });
-      }
-      if (capabilities.webgl2Available) {
-        providerCandidates.push({ id: 'webgl', label: 'WebGL2 (ArcFace 512D)' });
       }
       providerCandidates.push({ id: 'wasm', label: 'WASM-SIMD (ArcFace 512D)' });
 
@@ -88,6 +86,18 @@ export function loadFaceRecognitionModel(): Promise<OrtType.InferenceSession> {
             executionProviders: [candidate.id],
             graphOptimizationLevel: 'all'
           });
+          // Uji 1 kali inferensi dummy untuk memastikan provider benar-benar berjalan mulus pada perangkat ini
+          const dummyInput = new ort.Tensor(
+            'float32',
+            new Float32Array(3 * ARCFACE_INPUT_SIZE * ARCFACE_INPUT_SIZE),
+            [1, 3, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE]
+          );
+          const inputName = session.inputNames[0] || 'input.1';
+          const warmupOut = await session.run({ [inputName]: dummyInput });
+          disposeOrtTensor(dummyInput);
+          for (const value of Object.values(warmupOut)) {
+            disposeOrtTensor(value);
+          }
           arcfaceModelReady = true;
           recordEngineBackend('faceRecognition128d', candidate.label, performance.now() - t0);
           return session;
