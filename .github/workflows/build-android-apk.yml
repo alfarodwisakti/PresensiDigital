@@ -22,8 +22,8 @@ jobs:
   build-android-apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.3' }}
-      APP_VERSION_CODE: ${{ github.event.inputs.version_code || '4' }}
+      APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.4' }}
+      APP_VERSION_CODE: ${{ github.event.inputs.version_code || '5' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
