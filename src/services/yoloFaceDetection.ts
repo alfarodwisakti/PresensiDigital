@@ -84,6 +84,7 @@ export function loadYoloFaceDetector(): Promise<OrtType.InferenceSession> {
     detectorPromise = (async () => {
       const [capabilities, ort] = await Promise.all([probeHardwareBackends(), loadOrtModule()]);
       try {
+        ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
         ort.env.wasm.simd = capabilities.wasmSimdAvailable;
       } catch {
         // Abaikan jika properti env dikunci
