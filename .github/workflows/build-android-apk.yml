@@ -134,6 +134,7 @@ jobs:
               '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
               '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
               '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+              '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
               '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
               '    <uses-feature android:name="android.hardware.camera.front" android:required="false" />',
           ]
@@ -188,12 +189,17 @@ jobs:
               import org.json.JSONObject;
               import java.io.File;
               import java.io.FileOutputStream;
+              import java.io.InputStream;
               import java.io.OutputStream;
+              import java.net.HttpURLConnection;
+              import java.net.URL;
+              import java.util.concurrent.atomic.AtomicBoolean;
 
               public class MainActivity extends BridgeActivity {
                   private static final int CAMERA_PERMISSION_REQUEST = 1001;
                   private volatile String pendingOAuthUrl = null;
                   private boolean nativeBridgeAttached = false;
+                  private final AtomicBoolean apkDownloadCancelled = new AtomicBoolean(false);
 
                   @Override
                   public void onCreate(Bundle savedInstanceState) {
@@ -351,6 +357,144 @@ jobs:
                           } catch (Exception e) {
                               return false;
                           }
+                      }
+
+                      private void emitApkProgress(final String state, final long downloaded, final long total, final int percent, final String message) {
+                          if (MainActivity.this.bridge == null || MainActivity.this.bridge.getWebView() == null) return;
+                          final WebView webView = MainActivity.this.bridge.getWebView();
+                          try {
+                              JSONObject payload = new JSONObject();
+                              payload.put("state", state);
+                              payload.put("downloadedBytes", downloaded);
+                              payload.put("totalBytes", total);
+                              payload.put("percent", percent);
+                              if (message != null) {
+                                  payload.put("message", message);
+                              }
+                              final String js = "if (window.__onNativeApkDownloadProgress) { window.__onNativeApkDownloadProgress("
+                                      + payload.toString() + "); }";
+                              webView.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      webView.evaluateJavascript(js, null);
+                                  }
+                              });
+                          } catch (Exception ignored) {
+                              // Abaikan jika WebView belum siap
+                          }
+                      }
+
+                      @JavascriptInterface
+                      public void cancelApkDownload() {
+                          apkDownloadCancelled.set(true);
+                      }
+
+                      @JavascriptInterface
+                      public boolean downloadAndInstallApk(final String urlStr) {
+                          if (urlStr == null || urlStr.trim().isEmpty()) return false;
+                          apkDownloadCancelled.set(false);
+                          new Thread(new Runnable() {
+                              @Override
+                              public void run() {
+                                  HttpURLConnection conn = null;
+                                  File outFile = new File(getCacheDir(), "Presensi8G-update.apk");
+                                  try {
+                                      String currentUrl = urlStr.trim();
+                                      int redirects = 0;
+                                      while (redirects < 6) {
+                                          URL u = new URL(currentUrl);
+                                          conn = (HttpURLConnection) u.openConnection();
+                                          conn.setInstanceFollowRedirects(true);
+                                          conn.setConnectTimeout(20000);
+                                          conn.setReadTimeout(30000);
+                                          conn.setRequestProperty("User-Agent", "Presensi8G-Android");
+                                          int code = conn.getResponseCode();
+                                          if (code == HttpURLConnection.HTTP_MOVED_PERM
+                                                  || code == HttpURLConnection.HTTP_MOVED_TEMP
+                                                  || code == HttpURLConnection.HTTP_SEE_OTHER
+                                                  || code == 307 || code == 308) {
+                                              String nextLoc = conn.getHeaderField("Location");
+                                              conn.disconnect();
+                                              if (nextLoc == null || nextLoc.isEmpty()) break;
+                                              currentUrl = nextLoc;
+                                              redirects++;
+                                              continue;
+                                          }
+                                          break;
+                                      }
+                                      if (conn == null || conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
+                                          emitApkProgress("error", 0, 0, 0, "Server unduhan tidak merespons.");
+                                          return;
+                                      }
+                                      long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                                              ? conn.getContentLengthLong()
+                                              : conn.getContentLength();
+                                      if (totalBytes < 0) totalBytes = 0;
+                                      emitApkProgress("downloading", 0, totalBytes, 0, null);
+
+                                      if (outFile.exists()) {
+                                          outFile.delete();
+                                      }
+                                      long downloaded = 0;
+                                      long lastEmit = 0;
+                                      byte[] buffer = new byte[32768];
+                                      try (InputStream in = conn.getInputStream();
+                                           FileOutputStream fos = new FileOutputStream(outFile)) {
+                                          int read;
+                                          while ((read = in.read(buffer)) != -1) {
+                                              if (apkDownloadCancelled.get()) {
+                                                  outFile.delete();
+                                                  emitApkProgress("cancelled", downloaded, totalBytes, 0, null);
+                                                  return;
+                                              }
+                                              fos.write(buffer, 0, read);
+                                              downloaded += read;
+                                              long now = System.currentTimeMillis();
+                                              if (now - lastEmit >= 120) {
+                                                  int pct = totalBytes > 0 ? (int) Math.min(99, (downloaded * 100L) / totalBytes) : 0;
+                                                  emitApkProgress("downloading", downloaded, totalBytes, pct, null);
+                                                  lastEmit = now;
+                                              }
+                                          }
+                                          fos.flush();
+                                      }
+
+                                      emitApkProgress("installing", downloaded, totalBytes > 0 ? totalBytes : downloaded, 100, null);
+                                      final Uri apkUri = FileProvider.getUriForFile(
+                                              MainActivity.this,
+                                              getPackageName() + ".fileprovider",
+                                              outFile
+                                      );
+                                      runOnUiThread(new Runnable() {
+                                          @Override
+                                          public void run() {
+                                              try {
+                                                  Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                                                  installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                                                  installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                                  startActivity(installIntent);
+                                              } catch (Exception err) {
+                                                  Toast.makeText(
+                                                          MainActivity.this,
+                                                          "Gagal membuka pemasang APK. Izinkan instalasi aplikasi di Pengaturan.",
+                                                          Toast.LENGTH_LONG
+                                                  ).show();
+                                              }
+                                          }
+                                      });
+                                  } catch (Exception e) {
+                                      if (outFile.exists()) outFile.delete();
+                                      if (apkDownloadCancelled.get()) {
+                                          emitApkProgress("cancelled", 0, 0, 0, null);
+                                      } else {
+                                          emitApkProgress("error", 0, 0, 0, "Unduhan terputus. Periksa koneksi internet Anda.");
+                                      }
+                                  } finally {
+                                      if (conn != null) conn.disconnect();
+                                  }
+                              }
+                          }).start();
+                          return true;
                       }
                   }
               }

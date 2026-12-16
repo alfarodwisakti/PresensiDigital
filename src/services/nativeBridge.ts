@@ -53,6 +53,10 @@ interface CapacitorUpdaterPlugin {
   current: () => Promise<{ bundle: BundleInfo; native: string }>;
   download: (options: { url: string; version: string }) => Promise<BundleInfo>;
   set: (options: { id: string }) => Promise<void>;
+  addListener?: (
+    eventName: 'download',
+    listenerFunc: (event: { percent?: number }) => void
+  ) => Promise<{ remove: () => Promise<void> }>;
 }
 
 interface CapacitorPluginMap {
@@ -74,12 +78,23 @@ interface AndroidNativeBridgeGlobal {
   saveFileToDownloads?: (filename: string, mimeType: string, base64Data: string) => boolean;
   consumePendingOAuthUrl?: () => string;
   openExternalUrl?: (url: string) => boolean;
+  downloadAndInstallApk?: (url: string) => boolean;
+  cancelApkDownload?: () => void;
+}
+
+export interface UpdateDownloadProgress {
+  state: 'downloading' | 'installing' | 'cancelled' | 'error';
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message?: string;
 }
 
 interface WindowWithNativeGlobals extends Window {
   Capacitor?: CapacitorGlobal;
   AndroidNativeBridge?: AndroidNativeBridgeGlobal;
   __handleNativeOAuthCallback?: (url: string) => void;
+  __onNativeApkDownloadProgress?: (progress: UpdateDownloadProgress) => void;
 }
 
 const registeredPluginCache = new Map<string, unknown>();
@@ -347,12 +362,15 @@ export async function notifyOtaAppReady(): Promise<void> {
  * lalu langsung menerapkan pembaruan tanpa perlu mengunduh/menginstal ulang file APK.
  */
 export async function checkAndApplySilentOtaUpdate(
-  onStatus?: (message: string | null) => void
+  onStatus?: (message: string | null) => void,
+  onProgress?: (progress: UpdateDownloadProgress) => void,
+  cancelSignal?: { cancelled: boolean }
 ): Promise<boolean> {
   if (!isNativeApk()) return false;
   const updater = getCapacitorPlugin<CapacitorUpdaterPlugin>('CapacitorUpdater');
   if (!updater) return false;
 
+  let listenerHandle: { remove: () => Promise<void> } | null = null;
   try {
     const res = await fetch(
       `https://api.github.com/repos/${OTA_GITHUB_REPO}/releases/tags/ota-latest`,
@@ -362,13 +380,14 @@ export async function checkAndApplySilentOtaUpdate(
 
     const release = (await res.json()) as {
       body?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
+      assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
     };
 
     const match = (release.body || '').match(/OTA_VERSION:([A-Za-z0-9._-]+)/);
     const remoteVersion = match?.[1]?.trim();
     const bundleAsset = (release.assets || []).find((a) => a.name === 'dist.zip');
     const bundleUrl = bundleAsset?.browser_download_url;
+    const totalBytes = typeof bundleAsset?.size === 'number' ? bundleAsset.size : 0;
 
     if (!remoteVersion || !bundleUrl) return false;
 
@@ -385,22 +404,105 @@ export async function checkAndApplySilentOtaUpdate(
     }
 
     onStatus?.(`Memperbarui aplikasi otomatis (${remoteVersion})...`);
+    onProgress?.({
+      state: 'downloading',
+      downloadedBytes: 0,
+      totalBytes,
+      percent: 0
+    });
+
+    if (typeof updater.addListener === 'function') {
+      try {
+        listenerHandle = await updater.addListener('download', (evt) => {
+          if (cancelSignal?.cancelled) return;
+          const pct = Math.max(0, Math.min(100, Number(evt?.percent ?? 0)));
+          const downloadedBytes = totalBytes > 0 ? Math.round((pct / 100) * totalBytes) : 0;
+          onProgress?.({
+            state: 'downloading',
+            downloadedBytes,
+            totalBytes,
+            percent: pct
+          });
+        });
+      } catch {
+        // Lanjutkan walau event progress tidak tersedia
+      }
+    }
+
     const downloaded = await updater.download({
       url: bundleUrl,
       version: remoteVersion
     });
 
+    if (cancelSignal?.cancelled) {
+      onProgress?.({
+        state: 'cancelled',
+        downloadedBytes: 0,
+        totalBytes,
+        percent: 0
+      });
+      return false;
+    }
+
     if (downloaded?.id) {
+      onProgress?.({
+        state: 'installing',
+        downloadedBytes: totalBytes,
+        totalBytes,
+        percent: 100
+      });
       localStorage.setItem('presensi8g_ota_version', remoteVersion);
       await updater.set({ id: downloaded.id });
       return true;
     }
   } catch {
-    // Abaikan jika offline atau gagal mengunduh, coba lagi pada pembukaan berikutnya
+    onProgress?.({
+      state: 'error',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      message: 'Gagal mengunduh pembaruan OTA.'
+    });
   } finally {
+    if (listenerHandle) {
+      void listenerHandle.remove().catch(() => undefined);
+    }
     onStatus?.(null);
   }
   return false;
+}
+
+/**
+ * Mengunduh file APK langsung di dalam aplikasi Android dengan progres real-time (MB),
+ * lalu otomatis membuka pemasang APK bawaan Android begitu selesai.
+ * Mengembalikan `true` jika menggunakan downloader native in-app, atau `false` jika fallback ke browser.
+ */
+export function startNativeApkDownload(
+  apkUrl: string,
+  onProgress: (progress: UpdateDownloadProgress) => void
+): boolean {
+  const win = getNativeWindow();
+  const bridge = getAndroidBridge();
+  if (win && typeof bridge?.downloadAndInstallApk === 'function') {
+    win.__onNativeApkDownloadProgress = (progress) => {
+      onProgress(progress);
+    };
+    const started = bridge.downloadAndInstallApk(apkUrl);
+    if (started) return true;
+  }
+
+  // Fallback untuk APK lama yang belum memiliki AndroidNativeBridge.downloadAndInstallApk
+  window.open(apkUrl, '_system');
+  return false;
+}
+
+export function cancelNativeApkDownload(): void {
+  const bridge = getAndroidBridge();
+  try {
+    bridge?.cancelApkDownload?.();
+  } catch {
+    // Abaikan jika bridge tidak tersedia
+  }
 }
 
 export interface OtaUpdateDetails {

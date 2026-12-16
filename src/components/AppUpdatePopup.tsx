@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { Download, RefreshCw, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Sparkles, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
+  cancelNativeApkDownload,
   checkAndApplySilentOtaUpdate,
   isNativeApk,
-  notifyOtaAppReady
+  notifyOtaAppReady,
+  startNativeApkDownload,
+  type UpdateDownloadProgress
 } from '../services/nativeBridge';
 
 interface AppReleaseRecord {
@@ -17,10 +20,18 @@ interface AppReleaseRecord {
 
 const CURRENT_APK_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE || '1') || 1;
 
+function formatMbIndonesian(bytes: number): string {
+  const mb = Math.max(0, bytes) / (1024 * 1024);
+  return mb.toFixed(1).replace('.', ',');
+}
+
 export const AppUpdatePopup: React.FC = () => {
   const [release, setRelease] = useState<AppReleaseRecord | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const [otaStatus, setOtaStatus] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [downloadMode, setDownloadMode] = useState<'ota' | 'apk' | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const otaCancelRef = useRef<{ cancelled: boolean }>({ cancelled: false });
 
   useEffect(() => {
     if (!isNativeApk()) return;
@@ -30,10 +41,26 @@ export const AppUpdatePopup: React.FC = () => {
       // 1. Konfirmasi ke plugin OTA bahwa bundle saat ini sehat (mencegah rollback)
       await notifyOtaAppReady();
 
-      // 2. Cek & terapkan OTA Live Update diam-diam (tanpa download APK)
-      const appliedOta = await checkAndApplySilentOtaUpdate((msg) => {
-        if (active) setOtaStatus(msg);
-      });
+      // 2. Cek & terapkan OTA Live Update dengan dialog progres langsung di aplikasi
+      otaCancelRef.current = { cancelled: false };
+      const appliedOta = await checkAndApplySilentOtaUpdate(
+        undefined,
+        (progress) => {
+          if (!active) return;
+          if (progress.state === 'cancelled') {
+            setDownloadProgress(null);
+            setDownloadMode(null);
+            return;
+          }
+          setDownloadMode('ota');
+          setDownloadProgress(progress);
+          if (progress.state === 'error') {
+            setDownloadProgress(null);
+            setDownloadMode(null);
+          }
+        },
+        otaCancelRef.current
+      );
       if (appliedOta || !active) return;
 
       // 3. Jika ada pembaruan APK native penuh di Supabase, tampilkan popup update APK
@@ -62,24 +89,108 @@ export const AppUpdatePopup: React.FC = () => {
     };
   }, []);
 
-  if (otaStatus) {
+  const handleCancelDownload = () => {
+    if (downloadMode === 'apk') {
+      cancelNativeApkDownload();
+    } else if (downloadMode === 'ota') {
+      otaCancelRef.current.cancelled = true;
+    }
+    setDownloadProgress(null);
+    setDownloadMode(null);
+  };
+
+  const handleDownloadApk = () => {
+    if (!release?.apk_url) return;
+    setDownloadError(null);
+    const startedNative = startNativeApkDownload(release.apk_url, (progress) => {
+      if (progress.state === 'cancelled') {
+        setDownloadProgress(null);
+        setDownloadMode(null);
+        return;
+      }
+      if (progress.state === 'error') {
+        setDownloadProgress(null);
+        setDownloadMode(null);
+        setDownloadError(progress.message || 'Gagal mengunduh pembaruan. Coba lagi.');
+        return;
+      }
+      setDownloadMode('apk');
+      setDownloadProgress(progress);
+      if (progress.state === 'installing') {
+        window.setTimeout(() => {
+          setDownloadProgress(null);
+          setDownloadMode(null);
+        }, 2500);
+      }
+    });
+
+    if (startedNative) {
+      setDownloadMode('apk');
+      setDownloadProgress({
+        state: 'downloading',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        percent: 0
+      });
+    }
+  };
+
+  // Modal progres mengunduh pembaruan langsung (tampilan ringkas di tengah layar)
+  if (downloadProgress) {
+    const pct = Math.max(0, Math.min(100, Math.round(downloadProgress.percent)));
+    const hasTotal = downloadProgress.totalBytes > 0;
+    const progressText =
+      downloadProgress.state === 'installing'
+        ? downloadMode === 'ota'
+          ? 'Menerapkan pembaruan...'
+          : 'Membuka pemasang APK...'
+        : hasTotal
+          ? `${formatMbIndonesian(downloadProgress.downloadedBytes)} dari ${formatMbIndonesian(downloadProgress.totalBytes)} MB`
+          : downloadProgress.downloadedBytes > 0
+            ? `${formatMbIndonesian(downloadProgress.downloadedBytes)} MB terunduh...`
+            : 'Menghubungkan ke server...';
+
     return (
       <div
-        role="status"
-        aria-live="polite"
-        className="fixed right-4 bottom-20 left-4 z-[100] mx-auto flex max-w-sm items-center gap-2.5 rounded-2xl border border-sky-200 bg-white/95 px-4 py-3 text-xs font-semibold text-sky-900 shadow-lg backdrop-blur-xs"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="downloading-update-title"
+        className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-6 backdrop-blur-xs"
       >
-        <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-sky-700" />
-        <span className="truncate">{otaStatus}</span>
+        <div className="w-full max-w-[300px] overflow-hidden rounded-2xl border border-white/12 bg-[#23252a]/95 text-white shadow-2xl">
+          <div className="px-5 pt-5 pb-4 text-center">
+            <h2
+              id="downloading-update-title"
+              className="text-[15px] font-semibold tracking-tight text-white"
+            >
+              Mengunduh pembaruan
+            </h2>
+
+            <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+              <div
+                className="h-full rounded-full bg-white transition-all duration-200 ease-out"
+                style={{ width: `${hasTotal || pct > 0 ? Math.max(2, pct) : 12}%` }}
+              />
+            </div>
+
+            <p className="mt-3 text-xs font-medium text-white/80 tabular-nums">
+              {progressText}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCancelDownload}
+            className="w-full border-t border-white/10 py-3.5 text-center text-sm font-semibold text-white transition hover:bg-white/10 active:bg-white/15"
+          >
+            Batal
+          </button>
+        </div>
       </div>
     );
   }
 
   if (!release || dismissed) return null;
-
-  const handleDownload = () => {
-    window.open(release.apk_url, '_system');
-  };
 
   return (
     <div
@@ -124,6 +235,12 @@ export const AppUpdatePopup: React.FC = () => {
           </p>
         </div>
 
+        {downloadError && (
+          <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            {downloadError}
+          </p>
+        )}
+
         <div className="mt-5 flex items-center justify-end gap-2.5">
           {!release.force_update && (
             <button
@@ -136,7 +253,7 @@ export const AppUpdatePopup: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={handleDownload}
+            onClick={handleDownloadApk}
             className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-800"
           >
             <Download className="h-4 w-4" />
