@@ -1,4 +1,4 @@
-export {};
+import { sendFonnteWhatsApp } from '../_shared/fonnte.ts';
 
 interface StudentFaceRow {
   nomor_qr: string;
@@ -296,12 +296,20 @@ async function addDailyAttendance(
           })
         }
       );
+      const whatsapp = await sendFonnteWhatsApp({
+        nama: student.nama,
+        status,
+        noHp: student.no_ortu,
+        jam: time.slice(0, 5),
+        tanggal: date
+      });
       return {
         success: true,
         duplicate: false,
         nama: student.nama,
         nomorQr: student.nomor_qr,
         status,
+        whatsapp,
         message: 'Presensi otomatis diperbarui menjadi Terlambat.'
       };
     }
@@ -343,16 +351,20 @@ async function addDailyAttendance(
       message: `${student.nama} sudah presensi hari ini; presensi tidak dicatat ulang.`
     };
   }
+  const whatsapp = await sendFonnteWhatsApp({
+    nama: student.nama,
+    status,
+    noHp: student.no_ortu,
+    jam: time.slice(0, 5),
+    tanggal: date
+  });
   return {
     success: true,
     duplicate: false,
     nama: student.nama,
     nomorQr: student.nomor_qr,
     status,
-    whatsapp: {
-      success: false,
-      message: 'Notifikasi WhatsApp belum diintegrasikan dengan backend Supabase.'
-    },
+    whatsapp,
     message: 'Presensi berhasil dicatat di Supabase.'
   };
 }
