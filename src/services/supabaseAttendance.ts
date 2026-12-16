@@ -76,26 +76,31 @@ function isNumberArray(value: unknown, length: number): value is number[] {
     value.every((item) => typeof item === 'number' && Number.isFinite(item));
 }
 
+function isFaceDescriptorVector(value: unknown): value is number[] {
+  return isNumberArray(value, 512) || isNumberArray(value, 128);
+}
+
 function isFacePoseGallery(value: unknown): value is number[][] {
-  return Array.isArray(value) && value.every((sample) => isNumberArray(sample, 128));
+  return Array.isArray(value) && value.every((sample) => isFaceDescriptorVector(sample));
 }
 
 function faceColumnsFromPayload(
   payload: Record<string, unknown>
 ): { columns: Record<string, unknown>; error: string | null } {
   const columns: Record<string, unknown> = {};
-  const fields = [
-    { payloadKey: 'faceDescriptor', column: 'face_descriptor', length: 128 },
-    { payloadKey: 'faceMesh3d', column: 'face_mesh3d', length: 64 }
-  ] as const;
-
-  for (const field of fields) {
-    if (!Object.prototype.hasOwnProperty.call(payload, field.payloadKey)) continue;
-    const value = payload[field.payloadKey];
-    if (value !== null && !isNumberArray(value, field.length)) {
-      return { columns: {}, error: `Data ${field.payloadKey} tidak valid.` };
+  if (Object.prototype.hasOwnProperty.call(payload, 'faceDescriptor')) {
+    const value = payload.faceDescriptor;
+    if (value !== null && !isFaceDescriptorVector(value)) {
+      return { columns: {}, error: 'Data faceDescriptor tidak valid (harus 512-D atau 128-D).' };
     }
-    columns[field.column] = value;
+    columns.face_descriptor = value;
+  }
+  if (Object.prototype.hasOwnProperty.call(payload, 'faceMesh3d')) {
+    const value = payload.faceMesh3d;
+    if (value !== null && !isNumberArray(value, 64)) {
+      return { columns: {}, error: 'Data faceMesh3d tidak valid.' };
+    }
+    columns.face_mesh3d = value;
   }
 
   if (Object.prototype.hasOwnProperty.call(payload, 'facePoseGallery')) {
@@ -363,7 +368,7 @@ async function getFaceGallery(kelas: string): Promise<ApiResponse> {
   return {
     success: true,
     data: rows
-      .filter((row) => isNumberArray(row.face_descriptor, 128))
+      .filter((row) => isFaceDescriptorVector(row.face_descriptor))
       .map((row) => ({
         nomorQr: row.nomor_qr,
         nama: row.nama,

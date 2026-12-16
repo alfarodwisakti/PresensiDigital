@@ -1,31 +1,29 @@
-import type * as FaceApi from 'face-api.js';
+import type * as OrtType from 'onnxruntime-web';
 import type { DetectedFaceBox } from './faceDetection';
 import {
-  averageFaceMesh3dDescriptors,
   computeFaceMesh3dDescriptor,
   FACE_MESH_3D_DESCRIPTOR_LENGTH,
+  averageFaceMesh3dDescriptors,
   faceMesh3dDistance
 } from './faceMesh3d';
+import { processAlignedFaceFrame } from './faceWorkerClient';
 import {
   probeHardwareBackends,
   recordEngineBackend,
-  recordInferenceLatency,
-  registerMemorySnapshotProvider
+  recordInferenceLatency
 } from './faceWebMlRuntime';
-import { processAlignedFaceFrame } from './faceWorkerClient';
+import { loadOrtModule } from './yoloFaceDetection';
+
+export const ARCFACE_EMBEDDING_LENGTH = 512;
+const ARCFACE_INPUT_SIZE = 112;
 
 export interface FallbackFaceKeypoints {
   leftEye: { x: number; y: number };
   rightEye: { x: number; y: number };
   mouth: { x: number; y: number };
-  noseTip: { x: number; y: number };
+  noseTip?: { x: number; y: number };
 }
 
-/**
- * Paket sampel biometrik wajah hibrida:
- * - `descriptor`: 128 angka embedding tekstur mendalam (ResNet-34 pada chip wajah terfrontalisasi 3D)
- * - `mesh3d`: 64 angka tanda tangan geometri kraniofasial 3D Face Mesh kanonik (478 titik)
- */
 export interface Face3dBiometricSample {
   descriptor: number[];
   mesh3d?: number[];
@@ -38,292 +36,206 @@ export interface MultiPoseEnrollmentResult {
   poseGallery: number[][];
 }
 
-let faceApiPromise: Promise<typeof FaceApi> | null = null;
-let faceApiResolved = false;
-let landmarkModelPromise: Promise<boolean> | null = null;
-let pooledFallbackPatchCanvas: HTMLCanvasElement | null = null;
+let arcfaceSessionPromise: Promise<OrtType.InferenceSession> | null = null;
+let arcfaceModelReady = false;
+let scratchResizeCanvas: HTMLCanvasElement | null = null;
+let scratchInputBuffer: Float32Array | null = null;
 
 export function isFaceRecognitionModelReady(): boolean {
-  return faceApiResolved;
+  return arcfaceModelReady;
 }
 
-function safeSetTfFlag(tf: any, flagName: string, value: boolean | number): void {
+function disposeOrtTensor(tensor: unknown): void {
   try {
-    const env = tf.ENV || (typeof tf.env === 'function' ? tf.env() : null);
-    if (!env) return;
-    if (env.registry && !(flagName in env.registry) && env.features && !(flagName in env.features)) {
-      return;
+    if (tensor && typeof (tensor as { dispose?: () => void }).dispose === 'function') {
+      (tensor as { dispose: () => void }).dispose();
     }
-    env.set(flagName, value);
   } catch {
-    // Abaikan jika flag tidak terdaftar pada versi tfjs-core ini
+    // Abaikan jika tensor sudah dibersihkan runtime
   }
 }
 
 /**
- * Menegosiasikan backend TensorFlow.js dengan prioritas ketat: WebGPU -> WebGL2 -> WASM -> CPU.
+ * Memuat model pengenalan wajah modern InsightFace ArcFace MobileFaceNet (`w600k_mbf.onnx`, 512-D)
+ * lewat 1 runtime ONNX (WebGPU -> WebGL2 -> WASM) tanpa TensorFlow.js / face-api.js.
  */
-async function negotiateTfBackend(faceapi: typeof FaceApi): Promise<string> {
-  const capabilities = await probeHardwareBackends();
-  const tf: any = faceapi.tf;
-  const registry: Record<string, unknown> = tf.engine?.()?.registryFactory ?? {};
-
-  const candidates: string[] = [];
-  if (capabilities.webgpuAvailable && 'webgpu' in registry) {
-    candidates.push('webgpu');
-  }
-  if ('webgl' in registry) {
-    candidates.push('webgl');
-  }
-  if ('wasm' in registry) {
-    candidates.push('wasm');
-  }
-  candidates.push('cpu');
-
-  // Optimasi shader WebGL2 sebelum backend diinisialisasi
-  safeSetTfFlag(tf, 'WEBGL_PACK', true);
-  safeSetTfFlag(tf, 'WEBGL_CONV_IM2COL', true);
-  safeSetTfFlag(tf, 'WEBGL_LAZILY_UNPACK', true);
-  // Jaga presisi FP32 agar jarak Euclidean embedding 128D tetap konsisten di semua perangkat
-  safeSetTfFlag(tf, 'WEBGL_FORCE_F16_TEXTURES', false);
-
-  for (const backendName of candidates) {
-    try {
-      const ok = await tf.setBackend(backendName);
-      if (!ok) continue;
-      await tf.ready();
-      const active = String(tf.getBackend?.() || backendName);
-      if (active === 'webgl') {
-        const glVersion = Number(tf.ENV?.getNumber?.('WEBGL_VERSION') ?? 1);
-        return glVersion >= 2 ? 'WebGL2 (TFJS)' : 'WebGL1 (TFJS)';
+export function loadFaceRecognitionModel(): Promise<OrtType.InferenceSession> {
+  if (!arcfaceSessionPromise) {
+    arcfaceSessionPromise = (async () => {
+      const [capabilities, ort] = await Promise.all([probeHardwareBackends(), loadOrtModule()]);
+      try {
+        ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+        ort.env.wasm.simd = capabilities.wasmSimdAvailable;
+      } catch {
+        // Abaikan jika properti env dikunci
       }
-      if (active === 'webgpu') return 'WebGPU (TFJS)';
-      if (active === 'wasm') return 'WASM (TFJS)';
-      return `${active.toUpperCase()} (TFJS)`;
-    } catch (err) {
-      console.warn(`[WebML] Gagal mengaktifkan backend TFJS '${backendName}', mencoba fallback.`, err);
-    }
+
+      const modelUrl = `${import.meta.env.BASE_URL}models/w600k_mbf.onnx`;
+      const providerCandidates: Array<{ id: 'webgpu' | 'webgl' | 'wasm'; label: string }> = [];
+      if (capabilities.webgpuAvailable) {
+        providerCandidates.push({ id: 'webgpu', label: 'WebGPU (ArcFace 512D)' });
+      }
+      if (capabilities.webgl2Available) {
+        providerCandidates.push({ id: 'webgl', label: 'WebGL2 (ArcFace 512D)' });
+      }
+      providerCandidates.push({ id: 'wasm', label: 'WASM-SIMD (ArcFace 512D)' });
+
+      let lastError: unknown = null;
+      for (const candidate of providerCandidates) {
+        try {
+          const t0 = performance.now();
+          const session = await ort.InferenceSession.create(modelUrl, {
+            executionProviders: [candidate.id],
+            graphOptimizationLevel: 'all'
+          });
+          arcfaceModelReady = true;
+          recordEngineBackend('faceRecognition128d', candidate.label, performance.now() - t0);
+          return session;
+        } catch (err) {
+          lastError = err;
+          console.warn(`[WebML] ArcFace gagal pada ${candidate.label}, mencoba fallback:`, err);
+        }
+      }
+
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('Gagal memuat model pengenalan wajah ArcFace MobileFaceNet (ONNX).');
+    })().catch((err) => {
+      arcfaceSessionPromise = null;
+      arcfaceModelReady = false;
+      throw err;
+    });
   }
-
-  await tf.ready();
-  return `${String(tf.getBackend?.() || 'cpu').toUpperCase()} (TFJS)`;
-}
-
-export function loadFaceRecognitionModel(): Promise<typeof FaceApi> {
-  if (!faceApiPromise) {
-    const t0 = performance.now();
-    faceApiPromise = import('face-api.js')
-      .then(async (faceapi) => {
-        const backendLabel = await negotiateTfBackend(faceapi);
-
-        registerMemorySnapshotProvider(() => {
-          try {
-            const mem: any = faceapi.tf.memory();
-            return {
-              numTensors: mem.numTensors ?? 0,
-              numBytes: mem.numBytes ?? 0,
-              numBytesInGPU: mem.numBytesInGPU
-            };
-          } catch {
-            return null;
-          }
-        });
-
-        const modelsUri = `${import.meta.env.BASE_URL}face-models`;
-        // Muat hanya ResNet-34 128D pada jalur utama; model landmark 68 tiny dimuat malas (lazy) hanya saat fallback YOLO aktif
-        await faceapi.nets.faceRecognitionNet.loadFromUri(modelsUri);
-        faceApiResolved = true;
-        recordEngineBackend('faceRecognition128d', backendLabel, performance.now() - t0);
-        return faceapi;
-      })
-      .catch((error: unknown) => {
-        faceApiPromise = null;
-        faceApiResolved = false;
-        throw error;
-      });
-  }
-  return faceApiPromise;
-}
-
-async function ensureFallbackLandmarkModel(faceapi: typeof FaceApi): Promise<boolean> {
-  if (!landmarkModelPromise) {
-    const modelsUri = `${import.meta.env.BASE_URL}face-models`;
-    landmarkModelPromise = faceapi.nets.faceLandmark68TinyNet
-      .loadFromUri(modelsUri)
-      .then(() => true)
-      .catch((landmarkError) => {
-        landmarkModelPromise = null;
-        console.warn(
-          '[WebML] Model landmark 68 tiny gagal dimuat; fallback alignment memakai kotak deteksi.',
-          landmarkError
-        );
-        return false;
-      });
-  }
-  return landmarkModelPromise;
-}
-
-function getPooledFallbackPatchCanvas(width: number, height: number): HTMLCanvasElement {
-  if (!pooledFallbackPatchCanvas) {
-    pooledFallbackPatchCanvas = document.createElement('canvas');
-  }
-  if (pooledFallbackPatchCanvas.width !== width || pooledFallbackPatchCanvas.height !== height) {
-    pooledFallbackPatchCanvas.width = width;
-    pooledFallbackPatchCanvas.height = height;
-  }
-  return pooledFallbackPatchCanvas;
-}
-
-export async function detectFallbackFaceKeypoints(
-  video: HTMLVideoElement,
-  box: { x: number; y: number; width: number; height: number }
-): Promise<FallbackFaceKeypoints | undefined> {
-  const faceapi = await loadFaceRecognitionModel();
-  if (video.videoWidth <= 0 || video.videoHeight <= 0) {
-    return undefined;
-  }
-  const landmarkReady = await ensureFallbackLandmarkModel(faceapi);
-  if (!landmarkReady) {
-    return undefined;
-  }
-
-  const padX = box.width * 0.15;
-  const padY = box.height * 0.15;
-  const sx = Math.max(0, Math.floor(box.x - padX));
-  const sy = Math.max(0, Math.floor(box.y - padY));
-  const sw = Math.min(video.videoWidth - sx, Math.ceil(box.width + padX * 2));
-  const sh = Math.min(video.videoHeight - sy, Math.ceil(box.height + padY * 2));
-  if (sw < 32 || sh < 32) return undefined;
-
-  const patch = getPooledFallbackPatchCanvas(sw, sh);
-  const context = patch.getContext('2d');
-  if (!context) return undefined;
-  context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-
-  const tf: any = faceapi.tf;
-  let inputTensor: FaceApi.tf.Tensor3D | null = null;
-  let landmarksResult: FaceApi.FaceLandmarks68 | undefined;
-
-  try {
-    inputTensor = tf.browser.fromPixels(patch);
-    const detected = await faceapi.nets.faceLandmark68TinyNet.detectLandmarks(inputTensor as any);
-    landmarksResult = Array.isArray(detected) ? detected[0] : detected;
-  } catch (gpuError) {
-    console.warn(
-      '[WebML] Backend GPU gagal saat mendeteksi landmark fallback; beralih ke backend CPU.',
-      gpuError
-    );
-    inputTensor?.dispose();
-    inputTensor = null;
-    const cpuReady = await faceapi.tf.setBackend('cpu');
-    if (!cpuReady) return undefined;
-    await faceapi.tf.ready();
-    recordEngineBackend('faceRecognition128d', 'CPU-Fallback (TFJS)');
-    inputTensor = tf.browser.fromPixels(patch);
-    const detected = await faceapi.nets.faceLandmark68TinyNet.detectLandmarks(inputTensor as any);
-    landmarksResult = Array.isArray(detected) ? detected[0] : detected;
-  } finally {
-    inputTensor?.dispose();
-  }
-
-  if (!landmarksResult || landmarksResult.positions.length < 68) {
-    return undefined;
-  }
-
-  const centroid = (points: Array<{ x: number; y: number }>) => {
-    const total = points.reduce(
-      (acc, point) => ({ x: acc.x + point.x, y: acc.y + point.y }),
-      { x: 0, y: 0 }
-    );
-    return { x: total.x / points.length, y: total.y / points.length };
-  };
-
-  const leftEyePts = landmarksResult.getLeftEye();
-  const rightEyePts = landmarksResult.getRightEye();
-  const mouthPts = landmarksResult.getMouth();
-  if (leftEyePts.length === 0 || rightEyePts.length === 0 || mouthPts.length === 0) {
-    return undefined;
-  }
-
-  const rawLeftEye = centroid(leftEyePts);
-  const rawRightEye = centroid(rightEyePts);
-  const rawMouth = centroid(mouthPts);
-
-  const eyes = [
-    { x: sx + rawLeftEye.x, y: sy + rawLeftEye.y },
-    { x: sx + rawRightEye.x, y: sy + rawRightEye.y }
-  ].sort((a, b) => a.x - b.x);
-  const mouth = { x: sx + rawMouth.x, y: sy + rawMouth.y };
-  const nosePoint = landmarksResult.positions[30];
-  const noseTip = { x: sx + nosePoint.x, y: sy + nosePoint.y };
-
-  return {
-    leftEye: eyes[0],
-    rightEye: eyes[1],
-    mouth,
-    noseTip
-  };
+  return arcfaceSessionPromise;
 }
 
 /**
- * Mengeksekusi forward pass ResNet-34 128D dengan pembersihan tensor deterministik (`tf.tidy` + `finally .dispose()`)
- * sehingga tidak ada kebocoran tekstur VRAM meskipun terjadi eksepsi asinkron.
+ * Fallback keypoints kini langsung dipasok oleh detektor YuNet (5 landmark) di `faceDetection.ts`,
+ * sehingga tidak lagi memuat model landmark TensorFlow.js yang berat.
  */
-async function runFaceRecognitionTensorPass(
-  faceapi: typeof FaceApi,
-  makeInputTensor: () => FaceApi.tf.Tensor3D
-): Promise<number[]> {
-  const t0 = performance.now();
-  const tf: any = faceapi.tf;
+export async function detectFallbackFaceKeypoints(
+  _video: HTMLVideoElement,
+  _box: Pick<DetectedFaceBox, 'x' | 'y' | 'width' | 'height'>
+): Promise<FallbackFaceKeypoints | undefined> {
+  return undefined;
+}
 
-  const executeOnce = async (): Promise<Float32Array> => {
-    let inputTensor: FaceApi.tf.Tensor3D | null = null;
-    let outputTensor: FaceApi.tf.Tensor2D | null = null;
-    try {
-      inputTensor = makeInputTensor();
-      const netInput = new faceapi.NetInput([inputTensor as any]);
-      outputTensor = tf.tidy(() => faceapi.nets.faceRecognitionNet.forwardInput(netInput));
-      const raw = await outputTensor!.data();
-      return raw instanceof Float32Array ? raw : Float32Array.from(raw);
-    } finally {
-      inputTensor?.dispose();
-      outputTensor?.dispose();
+function getResizeCanvas(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  if (!scratchResizeCanvas) {
+    scratchResizeCanvas = document.createElement('canvas');
+    scratchResizeCanvas.width = ARCFACE_INPUT_SIZE;
+    scratchResizeCanvas.height = ARCFACE_INPUT_SIZE;
+  }
+  const ctx = scratchResizeCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('Canvas 2D untuk normalisasi wajah ArcFace tidak tersedia.');
+  }
+  return { canvas: scratchResizeCanvas, ctx };
+}
+
+/**
+ * Normalisasi kecerahan & kontras adaptif ringan untuk membantu kamera buram/gelap
+ * tanpa merusak detail pada kamera yang sudah terang dan tajam.
+ */
+function buildArcFaceTensorBuffer(rgbaOrRgb: Uint8ClampedArray | Int32Array, stride: 3 | 4): Float32Array {
+  const planeSize = ARCFACE_INPUT_SIZE * ARCFACE_INPUT_SIZE;
+  if (!scratchInputBuffer || scratchInputBuffer.length !== 3 * planeSize) {
+    scratchInputBuffer = new Float32Array(3 * planeSize);
+  }
+
+  let minLum = 255;
+  let maxLum = 0;
+  let sumLum = 0;
+  for (let i = 0, p = 0; i < planeSize; i += 1, p += stride) {
+    const lum = 0.299 * rgbaOrRgb[p] + 0.587 * rgbaOrRgb[p + 1] + 0.114 * rgbaOrRgb[p + 2];
+    if (lum < minLum) minLum = lum;
+    if (lum > maxLum) maxLum = lum;
+    sumLum += lum;
+  }
+
+  const meanLum = sumLum / planeSize;
+  const spread = maxLum - minLum;
+  const shouldEnhance = (meanLum < 92 || spread < 95) && spread > 12;
+  const gain = shouldEnhance ? Math.min(1.85, 195 / spread) : 1;
+  const lift = shouldEnhance ? Math.max(0, 118 - meanLum * gain) * 0.45 : 0;
+
+  const rOffset = 0;
+  const gOffset = planeSize;
+  const bOffset = planeSize * 2;
+
+  for (let i = 0, p = 0; i < planeSize; i += 1, p += stride) {
+    let r = rgbaOrRgb[p];
+    let g = rgbaOrRgb[p + 1];
+    let b = rgbaOrRgb[p + 2];
+
+    if (shouldEnhance) {
+      r = Math.max(0, Math.min(255, (r - minLum) * gain + lift));
+      g = Math.max(0, Math.min(255, (g - minLum) * gain + lift));
+      b = Math.max(0, Math.min(255, (b - minLum) * gain + lift));
     }
-  };
 
-  let descriptor: Float32Array;
+    // ArcFace MobileFaceNet (w600k_mbf): RGB NCHW normalized ke [-1, 1]
+    scratchInputBuffer[rOffset + i] = (r - 127.5) / 127.5;
+    scratchInputBuffer[gOffset + i] = (g - 127.5) / 127.5;
+    scratchInputBuffer[bOffset + i] = (b - 127.5) / 127.5;
+  }
+
+  return scratchInputBuffer;
+}
+
+function l2Normalize(raw: Float32Array): number[] {
+  let normSq = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const v = raw[i];
+    if (!Number.isFinite(v)) {
+      throw new Error('Vektor wajah ArcFace tidak valid.');
+    }
+    normSq += v * v;
+  }
+  const norm = Math.sqrt(normSq);
+  if (!Number.isFinite(norm) || norm < 1e-6) {
+    throw new Error('Vektor wajah ArcFace kosong. Tambah pencahayaan lalu coba lagi.');
+  }
+  const out = new Array<number>(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = Number((raw[i] / norm).toFixed(5));
+  }
+  return out;
+}
+
+async function runArcFaceInference(inputBuffer: Float32Array): Promise<number[]> {
+  const [ort, session] = await Promise.all([loadOrtModule(), loadFaceRecognitionModel()]);
+  const inputName = session.inputNames[0] || 'input.1';
+  const outputName = session.outputNames[0] || '516';
+  const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE]);
+
+  let outputs: OrtType.InferenceSession.OnnxValueMapType | null = null;
+  const t0 = performance.now();
   try {
-    descriptor = await executeOnce();
-  } catch (gpuError) {
-    console.warn(
-      '[WebML] Backend GPU gagal saat mengekstrak vektor wajah 128D; beralih ke backend CPU.',
-      gpuError
-    );
-    const cpuReady = await faceapi.tf.setBackend('cpu');
-    if (!cpuReady) throw gpuError;
-    await faceapi.tf.ready();
-    recordEngineBackend('faceRecognition128d', 'CPU-Fallback (TFJS)');
-    descriptor = await executeOnce();
-  } finally {
+    outputs = await session.run({ [inputName]: tensor });
     recordInferenceLatency('embed128d', performance.now() - t0);
+    const outTensor = outputs[outputName];
+    if (!outTensor || !(outTensor.data instanceof Float32Array) || outTensor.data.length !== ARCFACE_EMBEDDING_LENGTH) {
+      throw new Error('Output embedding ArcFace 512-D tidak sesuai.');
+    }
+    return l2Normalize(outTensor.data);
+  } finally {
+    disposeOrtTensor(tensor);
+    if (outputs) {
+      for (const value of Object.values(outputs)) {
+        disposeOrtTensor(value);
+      }
+    }
   }
-
-  if (
-    !descriptor ||
-    descriptor.length !== 128 ||
-    Array.from(descriptor).some((value) => !Number.isFinite(value))
-  ) {
-    throw new Error(
-      'Vektor wajah tidak berhasil dibuat. Coba tambah pencahayaan dan hadapkan wajah ke kamera.'
-    );
-  }
-  return Array.from(descriptor);
 }
 
 export async function computeFaceDescriptor(canvas: HTMLCanvasElement): Promise<number[]> {
-  const faceapi = await loadFaceRecognitionModel();
-  const tf: any = faceapi.tf;
-  return runFaceRecognitionTensorPass(faceapi, () => tf.browser.fromPixels(canvas));
+  const { ctx } = getResizeCanvas();
+  ctx.clearRect(0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE);
+  ctx.drawImage(canvas, 0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE);
+  const rgba = ctx.getImageData(0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE).data;
+  const buffer = buildArcFaceTensorBuffer(rgba, 4);
+  return runArcFaceInference(buffer);
 }
 
 export async function computeFaceDescriptorFromRgbBuffer(
@@ -331,18 +243,39 @@ export async function computeFaceDescriptorFromRgbBuffer(
   width: number = 150,
   height: number = 150
 ): Promise<number[]> {
-  const faceapi = await loadFaceRecognitionModel();
-  const tf: any = faceapi.tf;
-  return runFaceRecognitionTensorPass(faceapi, () =>
-    tf.tensor3d(rgbBuffer, [height, width, 3], 'int32')
-  );
+  if (width === ARCFACE_INPUT_SIZE && height === ARCFACE_INPUT_SIZE) {
+    return runArcFaceInference(buildArcFaceTensorBuffer(rgbBuffer, 3));
+  }
+
+  // Resample bilinear cepat ke 112x112 untuk ArcFace MobileFaceNet
+  const { ctx } = getResizeCanvas();
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = width;
+  srcCanvas.height = height;
+  const srcCtx = srcCanvas.getContext('2d');
+  if (!srcCtx) {
+    throw new Error('Gagal menyiapkan kanvas resample wajah.');
+  }
+  const imgData = srcCtx.createImageData(width, height);
+  const dst = imgData.data;
+  for (let i = 0, s = 0, d = 0; i < width * height; i += 1, s += 3, d += 4) {
+    dst[d] = rgbBuffer[s];
+    dst[d + 1] = rgbBuffer[s + 1];
+    dst[d + 2] = rgbBuffer[s + 2];
+    dst[d + 3] = 255;
+  }
+  srcCtx.putImageData(imgData, 0, 0);
+  ctx.clearRect(0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE);
+  ctx.drawImage(srcCanvas, 0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE);
+  srcCanvas.width = 0;
+  srcCanvas.height = 0;
+
+  const rgba = ctx.getImageData(0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE).data;
+  return runArcFaceInference(buildArcFaceTensorBuffer(rgba, 4));
 }
 
 /**
- * Jalur terpadu berkecepatan tinggi berbasis Web Worker + OffscreenCanvas:
- * - Mengirim potongan ROI video ke Worker untuk alignment perspektif 3D (150x150),
- *   uji ketajaman Laplacian & pencahayaan, serta ekstraksi vektor geometri 3D Face Mesh (64D) di luar main thread.
- * - Mengeksekusi tensor ResNet-34 (128D) di GPU dengan pembersihan VRAM deterministik.
+ * Jalur terpadu berkecepatan tinggi berbasis Web Worker + ArcFace MobileFaceNet 512-D (ONNX).
  */
 export async function extractAlignedFace3dSampleOptimized(
   video: HTMLVideoElement,
@@ -376,9 +309,6 @@ export async function extractAlignedFace3dSampleOptimized(
   };
 }
 
-/**
- * Mengekstrak sampel biometrik hibrida 3D dari canvas crop yang sudah diselaraskan (kompatibilitas API lama).
- */
 export async function computeFace3dBiometricSample(
   crop: HTMLCanvasElement,
   face: DetectedFaceBox,
@@ -403,27 +333,34 @@ export async function computeFace3dBiometricSample(
 }
 
 export function releaseFaceRecognitionScratchBuffers(): void {
-  if (pooledFallbackPatchCanvas) {
-    pooledFallbackPatchCanvas.width = 0;
-    pooledFallbackPatchCanvas.height = 0;
-    pooledFallbackPatchCanvas = null;
+  scratchInputBuffer = null;
+  if (scratchResizeCanvas) {
+    scratchResizeCanvas.width = 0;
+    scratchResizeCanvas.height = 0;
+    scratchResizeCanvas = null;
   }
 }
 
-const TYPICAL_DLIB_RAW_NORM = 1.36;
+export function isSupportedDescriptorLength(length: number): boolean {
+  return length === ARCFACE_EMBEDDING_LENGTH || length === 128;
+}
 
+/**
+ * Jarak biometrik wajah:
+ * - Untuk ArcFace 512-D: Cosine Distance (`1 - cosSim`), sangat stabil di kamera buram/gelap maupun bagus.
+ * - Untuk 128-D lama: tetap didukung agar transisi aman tanpa error.
+ */
 export function faceDescriptorDistance(left: number[], right: number[]): number {
-  if (left.length !== 128 || right.length !== 128) return Infinity;
-  let sumSquares = 0;
+  if (!isSupportedDescriptorLength(left.length) || left.length !== right.length) {
+    return Infinity;
+  }
+
   let dot = 0;
   let leftNormSq = 0;
   let rightNormSq = 0;
-
-  for (let index = 0; index < 128; index += 1) {
-    const lv = left[index];
-    const rv = right[index];
-    const diff = lv - rv;
-    sumSquares += diff * diff;
+  for (let i = 0; i < left.length; i += 1) {
+    const lv = left[i];
+    const rv = right[i];
     dot += lv * rv;
     leftNormSq += lv * lv;
     rightNormSq += rv * rv;
@@ -435,26 +372,8 @@ export function faceDescriptorDistance(left: number[], right: number[]): number 
     return Infinity;
   }
 
-  // Normalisasi bila salah satu vektor lama tersimpan sebagai unit-norm (1.0)
-  const leftIsUnit = Math.abs(leftNorm - 1) <= 0.03;
-  const rightIsUnit = Math.abs(rightNorm - 1) <= 0.03;
-  let euclideanDist = Math.sqrt(sumSquares);
-  if (leftIsUnit || rightIsUnit) {
-    const targetNorm = !leftIsUnit ? leftNorm : !rightIsUnit ? rightNorm : TYPICAL_DLIB_RAW_NORM;
-    const ls = targetNorm / leftNorm;
-    const rs = targetNorm / rightNorm;
-    let scaledSq = 0;
-    for (let i = 0; i < 128; i += 1) {
-      const d = left[i] * ls - right[i] * rs;
-      scaledSq += d * d;
-    }
-    euclideanDist = Math.sqrt(scaledSq);
-  }
-
-  // Gabungkan jarak Euclidean dengan jarak sudut kosinus terkalibrasi (kebal fluktuasi kecerahan antar perangkat)
   const cosSim = Math.max(-1, Math.min(1, dot / (leftNorm * rightNorm)));
-  const angularChordDist = TYPICAL_DLIB_RAW_NORM * Math.sqrt(Math.max(0, 2 * (1 - cosSim)));
-  return 0.5 * euclideanDist + 0.5 * angularChordDist;
+  return Math.max(0, 1 - cosSim);
 }
 
 export function hybridFace3dDistance(
@@ -476,7 +395,7 @@ export function hybridFace3dDistance(
   if (gallery) {
     let bestPoseDist = Infinity;
     for (const poseVec of gallery) {
-      if (Array.isArray(poseVec) && poseVec.length === 128) {
+      if (Array.isArray(poseVec) && poseVec.length === probeDescriptor.length) {
         const d = faceDescriptorDistance(probeDescriptor, poseVec);
         if (d < bestPoseDist) bestPoseDist = d;
       }
@@ -498,7 +417,6 @@ export function hybridFace3dDistance(
     const meshDist = faceMesh3dDistance(left.mesh3d, right.mesh3d);
     if (Number.isFinite(meshDist)) {
       if (meshDist > 1.1) return Infinity;
-      // Koreksi struktural lembut agar variasi lensa HP vs webcam laptop tetap akurat
       const meshDelta = Math.max(-0.02, Math.min(0.025, (meshDist - 0.42) * 0.06));
       return Math.max(0, effectiveAppearance + meshDelta);
     }
@@ -509,9 +427,9 @@ export function hybridFace3dDistance(
 export function appendConsistentFaceSample(
   existingSamples: number[][],
   nextSample: number[],
-  maxSampleDistance: number = 0.30
+  maxSampleDistance: number = 0.32
 ): { samples: number[][]; stable: boolean } {
-  if (nextSample.length !== 128 || nextSample.some((value) => !Number.isFinite(value))) {
+  if (!isSupportedDescriptorLength(nextSample.length) || nextSample.some((v) => !Number.isFinite(v))) {
     return { samples: existingSamples, stable: false };
   }
 
@@ -537,11 +455,11 @@ export function appendConsistentFaceSample(
 export function appendConsistentFace3dSample(
   existingSamples: Face3dBiometricSample[],
   nextSample: Face3dBiometricSample,
-  maxAppearanceDistance: number = 0.30,
+  maxAppearanceDistance: number = 0.32,
   maxMesh3dDistance: number = 0.48
 ): { samples: Face3dBiometricSample[]; stable: boolean } {
   if (
-    nextSample.descriptor.length !== 128 ||
+    !isSupportedDescriptorLength(nextSample.descriptor.length) ||
     nextSample.descriptor.some((value) => !Number.isFinite(value))
   ) {
     return { samples: existingSamples, stable: false };
@@ -577,12 +495,15 @@ export function appendConsistentFace3dSample(
 }
 
 /**
- * Merata-ratakan sampel descriptor wajah sambil MEMPERTAHANKAN rata-rata panjang L2 asli
- * sampel inlier (mencegah penyusutan vektor ke titik pusat 0 saat menggabungkan banyak frame/sudut).
+ * Merata-ratakan sampel embedding ArcFace 512-D dengan menolak outlier lalu menormalisasi ke unit-norm (L2 = 1).
  */
 export function averageFaceDescriptors(samples: number[][]): number[] {
-  if (samples.length === 0 || samples.some((sample) => sample.length !== 128)) {
+  if (samples.length === 0) {
     throw new Error('Sampel descriptor wajah tidak lengkap.');
+  }
+  const dim = samples[0].length;
+  if (!isSupportedDescriptorLength(dim) || samples.some((sample) => sample.length !== dim)) {
+    throw new Error('Dimensi sampel descriptor wajah tidak konsisten.');
   }
 
   let selectedSamples = samples;
@@ -596,28 +517,25 @@ export function averageFaceDescriptors(samples: number[][]): number[] {
     });
     const sortedDistances = [...meanDistances].sort((a, b) => a - b);
     const medianDistance = sortedDistances[Math.floor(sortedDistances.length / 2)];
-    const outlierCutoff = Math.max(medianDistance * 1.45, 0.22);
+    const outlierCutoff = Math.max(medianDistance * 1.45, 0.24);
     const inliers = samples.filter((_, i) => meanDistances[i] <= outlierCutoff);
     if (inliers.length >= 3) {
       selectedSamples = inliers;
     }
   }
 
-  const meanSampleNorm =
-    selectedSamples.reduce((sum, sample) => sum + Math.hypot(...sample), 0) /
-    selectedSamples.length;
-
-  const average = selectedSamples[0].map(
-    (_, index) =>
-      selectedSamples.reduce((sum, sample) => sum + sample[index], 0) / selectedSamples.length
-  );
-  const rawAverageNorm = Math.hypot(...average);
-  if (!Number.isFinite(rawAverageNorm) || rawAverageNorm < 1e-6 || !Number.isFinite(meanSampleNorm)) {
+  const average = new Array<number>(dim).fill(0);
+  for (const sample of selectedSamples) {
+    for (let i = 0; i < dim; i += 1) {
+      average[i] += sample[i];
+    }
+  }
+  const rawNorm = Math.hypot(...average);
+  if (!Number.isFinite(rawNorm) || rawNorm < 1e-6) {
     throw new Error('Rata-rata descriptor wajah tidak valid.');
   }
 
-  const scale = meanSampleNorm / rawAverageNorm;
-  return average.map((val) => Number((val * scale).toFixed(5)));
+  return average.map((val) => Number((val / rawNorm).toFixed(5)));
 }
 
 export function averageFace3dBiometricSamples(
@@ -638,12 +556,7 @@ export function averageFace3dBiometricSamples(
 }
 
 /**
- * Menyusun profil biometrik Multi-Pose dari pemindaian liveness putar wajah 3D (gaya Face ID):
- * - Memvalidasi kontinuitas identitas antara pose tengah (frontal) dan setiap sudut tolehan.
- * - Menghasilkan `descriptor` utama 128D yang seimbang secara simetris (bias yaw/pitch saling meniadakan)
- *   dengan skala norm L2 asli tetap terjaga.
- * - Menghasilkan `poseGallery` (hingga 5 vektor referensi sudut: tengah, kiri, kanan, atas, bawah)
- *   untuk pencocokan presensi instan satu tatapan dari berbagai sudut kamera.
+ * Menyusun profil biometrik Multi-Pose (ArcFace 512-D) dari pemindaian putar wajah 3D.
  */
 export function synthesizeMultiPoseFaceProfile(input: {
   center: Face3dBiometricSample[];
@@ -672,8 +585,7 @@ export function synthesizeMultiPoseFaceProfile(input: {
     if (bucket.length === 0) continue;
     const anchor = averageFaceDescriptors(bucket.map((s) => s.descriptor));
     const distToFrontal = faceDescriptorDistance(frontalDescriptor, anchor);
-    // Tolak bila terjadi pergantian orang/foto di tengah putaran liveness
-    if (!Number.isFinite(distToFrontal) || distToFrontal > 0.56) {
+    if (!Number.isFinite(distToFrontal) || distToFrontal > 0.58) {
       throw new Error(
         'Konsistensi identitas berubah saat memutar wajah. Pastikan hanya satu wajah siswa yang sama di depan kamera.'
       );
@@ -691,15 +603,13 @@ export function synthesizeMultiPoseFaceProfile(input: {
     const blended = frontalDescriptor.map((val, idx) => 0.64 * val + 0.36 * dirMean[idx]);
     const blendedNorm = Math.hypot(...blended);
     if (Number.isFinite(blendedNorm) && blendedNorm > 1e-6) {
-      const scale = frontalNorm / blendedNorm;
-      masterDescriptor = blended.map((v) => Number((v * scale).toFixed(5)));
+      masterDescriptor = blended.map((v) => Number((v / blendedNorm).toFixed(5)));
     }
   }
 
-  // Prioritaskan sampel frontal + seluruh sudut valid untuk tanda tangan kraniofasial 3D Mesh 64D
   const allMeshCandidates = [
     ...input.center,
-    ...input.center, // Bobot ganda untuk frontal karena minim distorsi perspektif monokular
+    ...input.center,
     ...input.left,
     ...input.right,
     ...input.up,

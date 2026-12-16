@@ -5,18 +5,29 @@ import {
   recordInferenceLatency
 } from './faceWebMlRuntime';
 
+export interface YoloFaceKeypoints {
+  rightEye: { x: number; y: number };
+  leftEye: { x: number; y: number };
+  nose: { x: number; y: number };
+  rightMouth: { x: number; y: number };
+  leftMouth: { x: number; y: number };
+}
+
 export interface YoloFaceBox {
   x: number;
   y: number;
   width: number;
   height: number;
   confidence: number;
+  keypoints?: YoloFaceKeypoints;
 }
 
 type ImageSource = HTMLVideoElement | HTMLCanvasElement | OffscreenCanvas;
 
-const YOLO_INPUT_SIZE = 640;
-const YOLO_MIN_CONFIDENCE = 0.45;
+const YUNET_INPUT_SIZE = 640;
+const YUNET_MIN_CONFIDENCE = 0.55;
+const YUNET_NMS_IOU = 0.35;
+const YUNET_STRIDES = [8, 16, 32] as const;
 
 let ortModulePromise: Promise<typeof OrtType> | null = null;
 let detectorPromise: Promise<OrtType.InferenceSession> | null = null;
@@ -24,10 +35,9 @@ let scratchSurface: OffscreenCanvas | HTMLCanvasElement | null = null;
 let scratchInputBuffer: Float32Array | null = null;
 
 /**
- * Memuat modul ONNX Runtime dengan dukungan lengkap WebGPU + WebGL + WASM (`onnxruntime-web/all`),
- * dengan fallback aman ke paket standar `onnxruntime-web`.
+ * Memuat modul ONNX Runtime (WebGPU + WebGL + WASM) dengan fallback aman.
  */
-async function loadOrtModule(): Promise<typeof OrtType> {
+export async function loadOrtModule(): Promise<typeof OrtType> {
   if (!ortModulePromise) {
     ortModulePromise = import('onnxruntime-web/all')
       .then((mod) => mod as unknown as typeof OrtType)
@@ -46,38 +56,9 @@ function disposeOrtTensor(tensor: unknown): void {
   }
 }
 
-async function warmupYoloSession(
-  ort: typeof OrtType,
-  session: OrtType.InferenceSession
-): Promise<number> {
-  const t0 = performance.now();
-  const dummyData = new Float32Array(3 * YOLO_INPUT_SIZE * YOLO_INPUT_SIZE);
-  const dummyTensor = new ort.Tensor('float32', dummyData, [
-    1,
-    3,
-    YOLO_INPUT_SIZE,
-    YOLO_INPUT_SIZE
-  ]);
-  let outputs: OrtType.InferenceSession.OnnxValueMapType | null = null;
-  try {
-    const inputName = session.inputNames[0] || 'input';
-    outputs = await session.run({ [inputName]: dummyTensor });
-  } catch (warmupError) {
-    console.warn('[WebML] Warmup YOLO11 ONNX dilewati:', warmupError);
-  } finally {
-    disposeOrtTensor(dummyTensor);
-    if (outputs) {
-      for (const value of Object.values(outputs)) {
-        disposeOrtTensor(value);
-      }
-    }
-  }
-  return performance.now() - t0;
-}
-
 /**
- * Memuat sesi detektor cadangan YOLO11 dengan urutan akselerasi: WebGPU -> WebGL2 -> WASM,
- * diikuti proses warmup satu kali agar inferensi pertama bebas lag kompilasi grafik.
+ * Memuat detektor wajah ultra-ringan OpenCV YuNet (228 KB, ONNX)
+ * yang cepat di kamera jelek/gelap maupun bagus serta menghasilkan 5 titik landmark.
  */
 export function loadYoloFaceDetector(): Promise<OrtType.InferenceSession> {
   if (!detectorPromise) {
@@ -90,232 +71,234 @@ export function loadYoloFaceDetector(): Promise<OrtType.InferenceSession> {
         // Abaikan jika properti env dikunci
       }
 
-      const modelUrl = `${import.meta.env.BASE_URL}models/yolo11n-face.onnx`;
+      const modelUrl = `${import.meta.env.BASE_URL}models/yunet_face_2023mar.onnx`;
       const providerCandidates: Array<{ id: 'webgpu' | 'webgl' | 'wasm'; label: string }> = [];
-
       if (capabilities.webgpuAvailable) {
-        providerCandidates.push({ id: 'webgpu', label: 'WebGPU (ONNX)' });
+        providerCandidates.push({ id: 'webgpu', label: 'WebGPU (YuNet ONNX)' });
       }
       if (capabilities.webgl2Available) {
-        providerCandidates.push({ id: 'webgl', label: 'WebGL2 (ONNX)' });
+        providerCandidates.push({ id: 'webgl', label: 'WebGL2 (YuNet ONNX)' });
       }
-      providerCandidates.push({
-        id: 'wasm',
-        label: capabilities.wasmSimdAvailable ? 'WASM-SIMD (ONNX)' : 'WASM (ONNX)'
-      });
+      providerCandidates.push({ id: 'wasm', label: 'WASM-SIMD (YuNet ONNX)' });
 
-      let loadedSession: OrtType.InferenceSession | null = null;
-      let chosenLabel = 'WASM (ONNX)';
-
+      let lastError: unknown = null;
       for (const candidate of providerCandidates) {
         try {
-          loadedSession = await ort.InferenceSession.create(modelUrl, {
+          const t0 = performance.now();
+          const session = await ort.InferenceSession.create(modelUrl, {
             executionProviders: [candidate.id],
             graphOptimizationLevel: 'all'
           });
-          chosenLabel = candidate.label;
-          break;
-        } catch (error) {
-          console.warn(
-            `[WebML] Provider YOLO11 ${candidate.label} tidak dapat digunakan, beralih ke fallback berikutnya.`,
-            error
-          );
+          recordEngineBackend('yoloFallback', candidate.label, performance.now() - t0);
+          return session;
+        } catch (err) {
+          lastError = err;
+          console.warn(`[WebML] YuNet gagal pada ${candidate.label}, mencoba fallback:`, err);
         }
       }
 
-      if (!loadedSession) {
-        loadedSession = await ort.InferenceSession.create(modelUrl, {
-          executionProviders: ['wasm']
-        });
-        chosenLabel = 'WASM (ONNX)';
-      }
-
-      const warmupMs = await warmupYoloSession(ort, loadedSession);
-      recordEngineBackend('yoloFallback', chosenLabel, warmupMs);
-      return loadedSession;
-    })().catch((error: unknown) => {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('Gagal memuat model deteksi wajah YuNet ONNX.');
+    })().catch((err) => {
       detectorPromise = null;
-      throw error;
+      throw err;
     });
   }
-
   return detectorPromise;
 }
 
-function sourceSize(source: ImageSource) {
+function getSourceDimensions(source: ImageSource): { width: number; height: number } {
   if (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) {
     return { width: source.videoWidth, height: source.videoHeight };
   }
   return { width: source.width, height: source.height };
 }
 
-function intersectionOverUnion(left: YoloFaceBox, right: YoloFaceBox): number {
-  const x1 = Math.max(left.x, right.x);
-  const y1 = Math.max(left.y, right.y);
-  const x2 = Math.min(left.x + left.width, right.x + right.width);
-  const y2 = Math.min(left.y + left.height, right.y + right.height);
-  const intersection = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
-  const union = left.width * left.height + right.width * right.height - intersection;
-  return union > 0 ? intersection / union : 0;
-}
-
-function getScratchSurface(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
+function getScratchCanvas(): {
+  canvas: OffscreenCanvas | HTMLCanvasElement;
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+} {
   if (!scratchSurface) {
-    scratchSurface =
-      typeof OffscreenCanvas !== 'undefined'
-        ? new OffscreenCanvas(width, height)
-        : document.createElement('canvas');
+    if (typeof OffscreenCanvas !== 'undefined') {
+      scratchSurface = new OffscreenCanvas(YUNET_INPUT_SIZE, YUNET_INPUT_SIZE);
+    } else {
+      const canvas = document.createElement('canvas');
+      canvas.width = YUNET_INPUT_SIZE;
+      canvas.height = YUNET_INPUT_SIZE;
+      scratchSurface = canvas;
+    }
   }
-  if (scratchSurface.width !== width || scratchSurface.height !== height) {
-    scratchSurface.width = width;
-    scratchSurface.height = height;
+  const ctx = scratchSurface.getContext('2d', { willReadFrequently: true }) as
+    | OffscreenCanvasRenderingContext2D
+    | CanvasRenderingContext2D
+    | null;
+  if (!ctx) {
+    throw new Error('Canvas 2D untuk deteksi wajah YuNet tidak tersedia.');
   }
-  return scratchSurface;
+  return { canvas: scratchSurface, ctx };
 }
 
-export async function detectFaceBoxes(source: ImageSource): Promise<YoloFaceBox[]> {
-  const dimensions = sourceSize(source);
-  if (dimensions.width <= 0 || dimensions.height <= 0) {
-    return [];
-  }
+function boxIoU(a: YoloFaceBox, b: YoloFaceBox): number {
+  const x1 = Math.max(a.x, b.x);
+  const y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.width, b.x + b.width);
+  const y2 = Math.min(a.y + a.height, b.y + b.height);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  if (inter <= 0) return 0;
+  const union = a.width * a.height + b.width * b.height - inter;
+  return union > 0 ? inter / union : 0;
+}
 
-  const t0 = performance.now();
+function applyNms(boxes: YoloFaceBox[], iouThreshold: number): YoloFaceBox[] {
+  const sorted = [...boxes].sort((a, b) => b.confidence - a.confidence);
+  const kept: YoloFaceBox[] = [];
+  for (const box of sorted) {
+    if (kept.every((k) => boxIoU(k, box) <= iouThreshold)) {
+      kept.push(box);
+    }
+  }
+  return kept;
+}
+
+function clamp01(value: number): number {
+  if (value < 0) return 0;
+  if (value > 1) return 1;
+  return value;
+}
+
+/**
+ * Menjalankan deteksi wajah YuNet ONNX (228 KB) dengan letterbox 640x640 (BGR 0..255)
+ * dan mengembalikan bounding box beserta 5 landmark wajah.
+ */
+export async function detectFaceBoxes(
+  source: ImageSource,
+  minConfidence = YUNET_MIN_CONFIDENCE
+): Promise<YoloFaceBox[]> {
+  const { width: srcW, height: srcH } = getSourceDimensions(source);
+  if (srcW <= 0 || srcH <= 0) return [];
+
   const [ort, session] = await Promise.all([loadOrtModule(), loadYoloFaceDetector()]);
-  const width = YOLO_INPUT_SIZE;
-  const height = YOLO_INPUT_SIZE;
-  const surface = getScratchSurface(width, height);
+  const { ctx } = getScratchCanvas();
 
-  const context = surface.getContext('2d', { willReadFrequently: true }) as
-    | CanvasRenderingContext2D
-    | OffscreenCanvasRenderingContext2D
-    | null;
-  if (!context) throw new Error('Gagal menyiapkan buffer gambar untuk deteksi wajah.');
+  const scale = Math.min(YUNET_INPUT_SIZE / srcW, YUNET_INPUT_SIZE / srcH);
+  const drawW = Math.max(1, Math.round(srcW * scale));
+  const drawH = Math.max(1, Math.round(srcH * scale));
+  const padX = Math.floor((YUNET_INPUT_SIZE - drawW) / 2);
+  const padY = Math.floor((YUNET_INPUT_SIZE - drawH) / 2);
 
-  const scale = Math.min(width / dimensions.width, height / dimensions.height);
-  const drawnWidth = dimensions.width * scale;
-  const drawnHeight = dimensions.height * scale;
-  const padX = (width - drawnWidth) / 2;
-  const padY = (height - drawnHeight) / 2;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE);
+  ctx.drawImage(source as CanvasImageSource, padX, padY, drawW, drawH);
 
-  context.fillStyle = '#727272';
-  context.fillRect(0, 0, width, height);
-  context.drawImage(
-    source as CanvasImageSource,
-    0,
-    0,
-    dimensions.width,
-    dimensions.height,
-    padX,
-    padY,
-    drawnWidth,
-    drawnHeight
-  );
-
-  const imageData = context.getImageData(0, 0, width, height).data;
-  const pixelCount = width * height;
-  if (!scratchInputBuffer || scratchInputBuffer.length !== pixelCount * 3) {
-    scratchInputBuffer = new Float32Array(pixelCount * 3);
-  }
-  const input = scratchInputBuffer;
-  const inv255 = 1 / 255;
-
-  for (let index = 0; index < pixelCount; index += 1) {
-    const rgbaIndex = index * 4;
-    input[index] = imageData[rgbaIndex] * inv255;
-    input[index + pixelCount] = imageData[rgbaIndex + 1] * inv255;
-    input[index + pixelCount * 2] = imageData[rgbaIndex + 2] * inv255;
+  const imageData = ctx.getImageData(0, 0, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE).data;
+  const planeSize = YUNET_INPUT_SIZE * YUNET_INPUT_SIZE;
+  if (!scratchInputBuffer || scratchInputBuffer.length !== 3 * planeSize) {
+    scratchInputBuffer = new Float32Array(3 * planeSize);
   }
 
-  const tensor = new ort.Tensor('float32', input, [1, 3, height, width]);
-  let result: OrtType.InferenceSession.OnnxValueMapType | null = null;
+  // YuNet OpenCV memakai format NCHW BGR dengan rentang 0..255
+  const bOffset = 0;
+  const gOffset = planeSize;
+  const rOffset = planeSize * 2;
+  for (let i = 0, p = 0; i < planeSize; i += 1, p += 4) {
+    scratchInputBuffer[rOffset + i] = imageData[p];
+    scratchInputBuffer[gOffset + i] = imageData[p + 1];
+    scratchInputBuffer[bOffset + i] = imageData[p + 2];
+  }
 
+  const inputName = session.inputNames[0] || 'input';
+  const inputTensor = new ort.Tensor('float32', scratchInputBuffer, [
+    1,
+    3,
+    YUNET_INPUT_SIZE,
+    YUNET_INPUT_SIZE
+  ]);
+
+  let outputs: OrtType.InferenceSession.OnnxValueMapType | null = null;
+  const t0 = performance.now();
   try {
-    const inputName = session.inputNames[0] || 'input';
-    result = await session.run({ [inputName]: tensor });
-    const output = result[session.outputNames[0]];
-    if (!output || !(output.data instanceof Float32Array)) {
-      throw new Error('Format output model YOLO11 tidak valid.');
-    }
-
-    const [batchSize, firstDimension, secondDimension] = output.dims;
-    if (batchSize !== 1 || (firstDimension !== 5 && secondDimension !== 5)) {
-      throw new Error(`Bentuk output model YOLO11 tidak didukung: ${output.dims.join('x')}.`);
-    }
-
-    const channelsFirst = firstDimension === 5;
-    const candidateCount = channelsFirst ? secondDimension : firstDimension;
-    const channelCount = 5;
-    const detections = output.data;
-    const valueAt = (candidate: number, channel: number) =>
-      channelsFirst
-        ? detections[channel * candidateCount + candidate]
-        : detections[candidate * channelCount + channel];
+    outputs = await session.run({ [inputName]: inputTensor });
+    recordInferenceLatency('yoloFallback', performance.now() - t0);
 
     const candidates: YoloFaceBox[] = [];
-    for (let index = 0; index < candidateCount; index += 1) {
-      const x = valueAt(index, 0);
-      const y = valueAt(index, 1);
-      const boxWidth = valueAt(index, 2);
-      const boxHeight = valueAt(index, 3);
-      const confidence = valueAt(index, 4);
-      if (
-        ![x, y, boxWidth, boxHeight, confidence].every(Number.isFinite) ||
-        confidence < YOLO_MIN_CONFIDENCE
-      ) {
-        continue;
+    const mapX = (x: number) => Math.max(0, Math.min(srcW, (x - padX) / scale));
+    const mapY = (y: number) => Math.max(0, Math.min(srcH, (y - padY) / scale));
+
+    for (const stride of YUNET_STRIDES) {
+      const cls = outputs[`cls_${stride}`]?.data as Float32Array | undefined;
+      const obj = outputs[`obj_${stride}`]?.data as Float32Array | undefined;
+      const bbox = outputs[`bbox_${stride}`]?.data as Float32Array | undefined;
+      const kps = outputs[`kps_${stride}`]?.data as Float32Array | undefined;
+      if (!cls || !obj || !bbox || !kps) continue;
+
+      const cols = Math.floor(YUNET_INPUT_SIZE / stride);
+      const count = cls.length;
+
+      for (let i = 0; i < count; i += 1) {
+        const score = Math.sqrt(clamp01(cls[i]) * clamp01(obj[i]));
+        if (score < minConfidence) continue;
+
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        const bIdx = i * 4;
+        const cx = (col + bbox[bIdx]) * stride;
+        const cy = (row + bbox[bIdx + 1]) * stride;
+        const bw = Math.exp(bbox[bIdx + 2]) * stride;
+        const bh = Math.exp(bbox[bIdx + 3]) * stride;
+
+        const x1 = mapX(cx - bw / 2);
+        const y1 = mapY(cy - bh / 2);
+        const x2 = mapX(cx + bw / 2);
+        const y2 = mapY(cy + bh / 2);
+        const width = x2 - x1;
+        const height = y2 - y1;
+        if (width < 12 || height < 12) continue;
+
+        const kIdx = i * 10;
+        const keypoints: YoloFaceKeypoints = {
+          rightEye: {
+            x: mapX((col + kps[kIdx]) * stride),
+            y: mapY((row + kps[kIdx + 1]) * stride)
+          },
+          leftEye: {
+            x: mapX((col + kps[kIdx + 2]) * stride),
+            y: mapY((row + kps[kIdx + 3]) * stride)
+          },
+          nose: {
+            x: mapX((col + kps[kIdx + 4]) * stride),
+            y: mapY((row + kps[kIdx + 5]) * stride)
+          },
+          rightMouth: {
+            x: mapX((col + kps[kIdx + 6]) * stride),
+            y: mapY((row + kps[kIdx + 7]) * stride)
+          },
+          leftMouth: {
+            x: mapX((col + kps[kIdx + 8]) * stride),
+            y: mapY((row + kps[kIdx + 9]) * stride)
+          }
+        };
+
+        candidates.push({ x: x1, y: y1, width, height, confidence: score, keypoints });
       }
-
-      const left = (x - boxWidth / 2 - padX) / scale;
-      const top = (y - boxHeight / 2 - padY) / scale;
-      const rectWidth = boxWidth / scale;
-      const rectHeight = boxHeight / scale;
-      if (rectWidth <= 0 || rectHeight <= 0) continue;
-
-      const x1 = Math.max(0, left);
-      const y1 = Math.max(0, top);
-      const x2 = Math.min(dimensions.width, left + rectWidth);
-      const y2 = Math.min(dimensions.height, top + rectHeight);
-      if (x2 <= x1 || y2 <= y1) continue;
-
-      candidates.push({
-        x: x1,
-        y: y1,
-        width: x2 - x1,
-        height: y2 - y1,
-        confidence
-      });
     }
 
-    const selected: YoloFaceBox[] = [];
-    candidates.sort((left, right) => right.confidence - left.confidence);
-    for (const candidate of candidates) {
-      if (selected.every((face) => intersectionOverUnion(face, candidate) <= 0.5)) {
-        selected.push(candidate);
-      }
-    }
-
-    return selected;
+    return applyNms(candidates, YUNET_NMS_IOU);
   } finally {
-    disposeOrtTensor(tensor);
-    if (result) {
-      for (const value of Object.values(result)) {
+    disposeOrtTensor(inputTensor);
+    if (outputs) {
+      for (const value of Object.values(outputs)) {
         disposeOrtTensor(value);
       }
     }
-    recordInferenceLatency('yoloFallback', performance.now() - t0);
   }
-}
-
-export async function detectBestFaceBox(video: HTMLVideoElement): Promise<YoloFaceBox | null> {
-  const faces = await detectFaceBoxes(video);
-  return faces[0] ?? null;
 }
 
 export function releaseYoloScratchBuffers(): void {
+  scratchInputBuffer = null;
   if (scratchSurface) {
-    scratchSurface.width = 1;
-    scratchSurface.height = 1;
+    scratchSurface.width = 0;
+    scratchSurface.height = 0;
     scratchSurface = null;
   }
-  scratchInputBuffer = null;
 }

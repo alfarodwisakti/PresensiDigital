@@ -33,10 +33,10 @@ const runtime = (globalThis as typeof globalThis & {
 const supabaseUrl = runtime.env.get('SUPABASE_URL')?.replace(/\/+$/, '') || '';
 const anonKey = runtime.env.get('SUPABASE_ANON_KEY') || '';
 const serviceKey = runtime.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-const matchThreshold = 0.53;
-const minMatchMargin = 0.025;
-const maxMatchRatio = 0.94;
-const maxHybridAppearance = 0.55;
+const matchThreshold = 0.45;
+const minMatchMargin = 0.05;
+const maxMatchRatio = 0.88;
+const maxHybridAppearance = 0.48;
 const maxMeshDistance = 1.1;
 
 const corsHeaders = {
@@ -56,17 +56,20 @@ function validNumberArray(value: unknown, length: number): value is number[] {
     value.every((item) => typeof item === 'number' && Number.isFinite(item));
 }
 
+function validDescriptorVector(value: unknown): value is number[] {
+  return validNumberArray(value, 512) || validNumberArray(value, 128);
+}
+
 function descriptorDistance(left: number[], right: number[]): number {
-  if (!validNumberArray(left, 128) || !validNumberArray(right, 128)) return Infinity;
-  let sumSquares = 0;
+  if (!validDescriptorVector(left) || !validDescriptorVector(right) || left.length !== right.length) {
+    return Infinity;
+  }
   let dot = 0;
   let leftNormSq = 0;
   let rightNormSq = 0;
-  for (let index = 0; index < 128; index += 1) {
+  for (let index = 0; index < left.length; index += 1) {
     const lv = left[index];
     const rv = right[index];
-    const difference = lv - rv;
-    sumSquares += difference * difference;
     dot += lv * rv;
     leftNormSq += lv * lv;
     rightNormSq += rv * rv;
@@ -75,23 +78,8 @@ function descriptorDistance(left: number[], right: number[]): number {
   const leftNorm = Math.sqrt(leftNormSq);
   const rightNorm = Math.sqrt(rightNormSq);
   if (leftNorm < 1e-6 || rightNorm < 1e-6) return Infinity;
-  const leftUnit = Math.abs(leftNorm - 1) <= 0.03;
-  const rightUnit = Math.abs(rightNorm - 1) <= 0.03;
-  let euclidean = Math.sqrt(sumSquares);
-  if (leftUnit || rightUnit) {
-    const targetNorm = !leftUnit ? leftNorm : !rightUnit ? rightNorm : 1.36;
-    const leftScale = targetNorm / leftNorm;
-    const rightScale = targetNorm / rightNorm;
-    let scaledSquares = 0;
-    for (let index = 0; index < 128; index += 1) {
-      const difference = left[index] * leftScale - right[index] * rightScale;
-      scaledSquares += difference * difference;
-    }
-    euclidean = Math.sqrt(scaledSquares);
-  }
   const cosine = Math.max(-1, Math.min(1, dot / (leftNorm * rightNorm)));
-  const angular = 1.36 * Math.sqrt(Math.max(0, 2 * (1 - cosine)));
-  return 0.5 * euclidean + 0.5 * angular;
+  return Math.max(0, 1 - cosine);
 }
 
 function normalize(vector: number[]): number[] {
@@ -115,7 +103,7 @@ function effectiveAppearance(probe: number[], student: StudentFaceRow): number {
   const gallery = Array.isArray(student.face_pose_gallery) ? student.face_pose_gallery : [];
   let bestPose = Infinity;
   for (const pose of gallery) {
-    if (validNumberArray(pose, 128)) bestPose = Math.min(bestPose, descriptorDistance(probe, pose));
+    if (validDescriptorVector(pose) && pose.length === probe.length) bestPose = Math.min(bestPose, descriptorDistance(probe, pose));
   }
   return Number.isFinite(bestPose) ? Math.min(master, 0.35 * master + 0.65 * bestPose) : master;
 }
@@ -243,7 +231,7 @@ async function getStudentGallery(kelas: string): Promise<StudentFaceRow[]> {
   const rows = await databaseRequest<StudentFaceRow[]>(
     `presensi8g_students?select=nomor_qr,nama,kelas,no_ortu,face_descriptor,face_mesh3d,face_pose_gallery&active=eq.true&kelas=eq.${encodeURIComponent(kelas)}&face_descriptor=not.is.null&order=nama.asc`
   );
-  return rows.filter((row) => validNumberArray(row.face_descriptor, 128));
+  return rows.filter((row) => validDescriptorVector(row.face_descriptor));
 }
 
 function matchError(reason: MatchResult['reason']): string {
@@ -257,7 +245,7 @@ async function resolveStudent(
   descriptor: unknown,
   mesh3d: unknown
 ): Promise<StudentFaceRow> {
-  if (!validNumberArray(descriptor, 128)) throw new Error('Descriptor wajah tidak valid.');
+  if (!validDescriptorVector(descriptor)) throw new Error('Descriptor wajah tidak valid (harus 512-D ArcFace atau 128-D).');
   if (mesh3d !== undefined && mesh3d !== null && !validNumberArray(mesh3d, 64)) {
     throw new Error('Descriptor Face Mesh 3D tidak valid.');
   }

@@ -329,11 +329,25 @@ function getLandmarkBoxes(
 }
 
 function toDetectedBox(box: YoloFaceBox): DetectedFaceBox {
+  let keypoints: FaceAlignmentKeypoints | undefined;
+  if (box.keypoints) {
+    const { rightEye, leftEye, nose, rightMouth, leftMouth } = box.keypoints;
+    keypoints = {
+      leftEye: rightEye,
+      rightEye: leftEye,
+      mouth: {
+        x: (rightMouth.x + leftMouth.x) / 2,
+        y: (rightMouth.y + leftMouth.y) / 2
+      },
+      noseTip: nose
+    };
+  }
   return {
     x: box.x,
     y: box.y,
     width: box.width,
-    height: box.height
+    height: box.height,
+    keypoints
   };
 }
 
@@ -690,7 +704,7 @@ export async function detectFacesWithFallback(
         video.videoWidth,
         video.videoHeight
       );
-      if (filtered.length === 1) {
+      if (filtered.length === 1 && !filtered[0].keypoints) {
         filtered[0].keypoints = await detectFallbackFaceKeypoints(video, filtered[0]);
       }
       consecutiveEmptyFrames = 0;

@@ -44,10 +44,10 @@ export interface FaceMatchResult {
 }
 
 const DEFAULT_THRESHOLDS: FaceGalleryThresholds = {
-  match: 0.53,
-  minMargin: 0.025,
-  maxRatio: 0.94,
-  hybridMaxAppearance: 0.55,
+  match: 0.45,
+  minMargin: 0.05,
+  maxRatio: 0.88,
+  hybridMaxAppearance: 0.48,
   mesh3dMax: 1.1
 };
 
@@ -64,13 +64,13 @@ function unitNormalize(vec: number[]): number[] {
 }
 
 function sanitizeEntry(raw: any): FaceGalleryEntry | null {
-  if (!raw || !Array.isArray(raw.faceDescriptor) || raw.faceDescriptor.length !== 128) return null;
+  if (!raw || !Array.isArray(raw.faceDescriptor) || (raw.faceDescriptor.length !== 512 && raw.faceDescriptor.length !== 128)) return null;
   const mesh =
     Array.isArray(raw.faceMesh3d) && raw.faceMesh3d.length === FACE_MESH_3D_DESCRIPTOR_LENGTH
       ? unitNormalize(raw.faceMesh3d)
       : null;
   const pose = Array.isArray(raw.facePoseGallery)
-    ? raw.facePoseGallery.filter((v: unknown) => Array.isArray(v) && v.length === 128)
+    ? raw.facePoseGallery.filter((v: unknown) => Array.isArray(v) && (v.length === 512 || v.length === 128))
     : null;
   return {
     nomorQr: String(raw.nomorQr ?? '').trim(),

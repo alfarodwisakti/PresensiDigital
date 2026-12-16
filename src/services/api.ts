@@ -463,7 +463,7 @@ function executeLocalAction(action: string, payload: any): ApiResponse {
       barcode: cleanBarcode || nomorQr.trim(),
       nama: nama.trim(),
       kelas: kelas.trim(),
-      faceRegistered: Array.isArray(payload.faceDescriptor) && payload.faceDescriptor.length === 128,
+      faceRegistered: Array.isArray(payload.faceDescriptor) && (payload.faceDescriptor.length === 512 || payload.faceDescriptor.length === 128),
       faceMeshRegistered: Array.isArray(payload.faceMesh3d) && payload.faceMesh3d.length === 64
     });
     saveLocalSiswa(list);
