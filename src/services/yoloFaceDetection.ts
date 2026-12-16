@@ -4,6 +4,7 @@ import {
   recordEngineBackend,
   recordInferenceLatency
 } from './faceWebMlRuntime';
+import { fetchCachedOnnxModel } from './onnxModelCache';
 
 export interface YoloFaceKeypoints {
   rightEye: { x: number; y: number };
@@ -24,7 +25,7 @@ export interface YoloFaceBox {
 
 type ImageSource = HTMLVideoElement | HTMLCanvasElement | OffscreenCanvas;
 
-const YUNET_INPUT_SIZE = 640;
+const YUNET_INPUT_SIZE = 320;
 const YUNET_MIN_CONFIDENCE = 0.55;
 const YUNET_NMS_IOU = 0.35;
 const YUNET_STRIDES = [8, 16, 32] as const;
@@ -35,15 +36,25 @@ let scratchSurface: OffscreenCanvas | HTMLCanvasElement | null = null;
 let scratchInputBuffer: Float32Array | null = null;
 
 /**
- * Memuat modul ONNX Runtime (WebGPU + WebGL + WASM) dengan fallback aman.
+ * Memuat modul ONNX Runtime khusus WASM ringan (`ort-wasm-simd-threaded.wasm`, 15 MB lokal)
+ * agar tidak mengunduh runtime JSEP/WebGPU 29 MB dari CDN eksternal.
  */
 export async function loadOrtModule(): Promise<typeof OrtType> {
   if (!ortModulePromise) {
-    ortModulePromise = import('onnxruntime-web/all')
+    ortModulePromise = import('onnxruntime-web/wasm')
       .then((mod) => mod as unknown as typeof OrtType)
       .catch(() => import('onnxruntime-web'));
   }
   return ortModulePromise;
+}
+
+export function configureOrtWasmEnv(ort: typeof OrtType, wasmSimdAvailable: boolean): void {
+  try {
+    ort.env.wasm.wasmPaths = `${import.meta.env.BASE_URL}ort/`;
+    ort.env.wasm.simd = wasmSimdAvailable;
+  } catch {
+    // Abaikan jika properti env dikunci
+  }
 }
 
 function disposeOrtTensor(tensor: unknown): void {
@@ -57,49 +68,29 @@ function disposeOrtTensor(tensor: unknown): void {
 }
 
 /**
- * Memuat detektor wajah ultra-ringan OpenCV YuNet (228 KB, ONNX)
- * yang cepat di kamera jelek/gelap maupun bagus serta menghasilkan 5 titik landmark.
+ * Memuat detektor wajah ultra-ringan OpenCV YuNet 320x320 (228 KB, ONNX)
+ * yang ~5x lebih cepat dari 640x640, disimpan di Cache API permanen, dan menghasilkan 5 landmark.
  */
 export function loadYoloFaceDetector(): Promise<OrtType.InferenceSession> {
   if (!detectorPromise) {
     detectorPromise = (async () => {
       const [capabilities, ort] = await Promise.all([probeHardwareBackends(), loadOrtModule()]);
-      try {
-        ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-        ort.env.wasm.simd = capabilities.wasmSimdAvailable;
-      } catch {
-        // Abaikan jika properti env dikunci
-      }
+      configureOrtWasmEnv(ort, capabilities.wasmSimdAvailable);
 
-      const modelUrl = `${import.meta.env.BASE_URL}models/yunet_face_2023mar.onnx`;
-      const providerCandidates: Array<{ id: 'webgpu' | 'wasm'; label: string }> = [];
-      if (capabilities.webgpuAvailable) {
-        providerCandidates.push({ id: 'webgpu', label: 'WebGPU (YuNet ONNX)' });
-      }
-      providerCandidates.push({ id: 'wasm', label: 'WASM-SIMD (YuNet ONNX)' });
-
-      let lastError: unknown = null;
-      for (const candidate of providerCandidates) {
-        try {
-          const t0 = performance.now();
-          const session = await ort.InferenceSession.create(modelUrl, {
-            executionProviders: [candidate.id],
-            graphOptimizationLevel: 'all'
-          });
-          recordEngineBackend('yoloFallback', candidate.label, performance.now() - t0);
-          return session;
-        } catch (err) {
-          lastError = err;
-          console.warn(`[WebML] YuNet gagal pada ${candidate.label}, mencoba fallback:`, err);
-        }
-      }
-
-      throw lastError instanceof Error
-        ? lastError
-        : new Error('Gagal memuat model deteksi wajah YuNet ONNX.');
+      const modelUrl = `${import.meta.env.BASE_URL}models/yunet_face_320.onnx`;
+      const t0 = performance.now();
+      const modelBytes = await fetchCachedOnnxModel(modelUrl);
+      const session = await ort.InferenceSession.create(modelBytes, {
+        executionProviders: ['wasm'],
+        graphOptimizationLevel: 'all'
+      });
+      recordEngineBackend('yoloFallback', 'WASM-SIMD (YuNet 320)', performance.now() - t0);
+      return session;
     })().catch((err) => {
       detectorPromise = null;
-      throw err;
+      throw err instanceof Error
+        ? err
+        : new Error('Gagal memuat model deteksi wajah YuNet ONNX.');
     });
   }
   return detectorPromise;
@@ -165,7 +156,7 @@ function clamp01(value: number): number {
 }
 
 /**
- * Menjalankan deteksi wajah YuNet ONNX (228 KB) dengan letterbox 640x640 (BGR 0..255)
+ * Menjalankan deteksi wajah YuNet ONNX (228 KB) dengan letterbox 320x320 (BGR 0..255)
  * dan mengembalikan bounding box beserta 5 landmark wajah.
  */
 export async function detectFaceBoxes(

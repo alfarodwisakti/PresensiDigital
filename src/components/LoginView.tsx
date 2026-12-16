@@ -4,6 +4,8 @@ import {
   AlertCircle,
   ArrowRight,
   Chrome,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Lock,
@@ -71,6 +73,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [statsLoading, setStatsLoading] = useState(true);
@@ -454,18 +457,31 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
                 <div className="relative">
                   <input
                     id="inputLoginPassword"
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Masukkan kata sandi"
-                    className="control-input min-h-[44px] w-full py-2.5 pr-3.5 pl-10 text-sm font-medium"
+                    className="control-input min-h-[44px] w-full py-2.5 pr-11 pl-10 text-sm font-medium"
                     required
                   />
                   <Lock
                     aria-hidden="true"
                     className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-slate-600"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    title={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-600/30"
+                  >
+                    {showPassword ? (
+                      <EyeOff aria-hidden="true" className="h-4 w-4" />
+                    ) : (
+                      <Eye aria-hidden="true" className="h-4 w-4" />
+                    )}
+                  </button>
                 </div>
               </div>
 

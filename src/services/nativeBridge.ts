@@ -402,3 +402,110 @@ export async function checkAndApplySilentOtaUpdate(
   }
   return false;
 }
+
+export interface OtaUpdateDetails {
+  platform: 'apk' | 'web';
+  builtinVersion: string;
+  activeVersion: string;
+  remoteVersion: string | null;
+  remotePublishedAt: string | null;
+  remoteNotes: string | null;
+  bundleSizeBytes: number | null;
+  hasUpdate: boolean;
+  checkedAt: string;
+  error?: string;
+}
+
+/**
+ * Mengambil rincian lengkap status OTA Live Update (versi aktif di perangkat vs rilis ota-latest di GitHub).
+ * Aman dipanggil dari APK maupun browser web untuk ditampilkan pada menu Sistem.
+ */
+export async function getOtaUpdateDetails(): Promise<OtaUpdateDetails> {
+  const native = isNativeApk();
+  const checkedAt = new Date().toISOString();
+  let activeVersion =
+    (typeof localStorage !== 'undefined' && localStorage.getItem('presensi8g_ota_version')) ||
+    BUILTIN_OTA_VERSION;
+
+  if (native) {
+    try {
+      const updater = getCapacitorPlugin<CapacitorUpdaterPlugin>('CapacitorUpdater');
+      const currentInfo = await updater?.current();
+      if (currentInfo?.bundle?.version && currentInfo.bundle.version !== 'builtin') {
+        activeVersion = currentInfo.bundle.version;
+      }
+    } catch {
+      // Gunakan fallback localStorage / BUILTIN_OTA_VERSION
+    }
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${OTA_GITHUB_REPO}/releases/tags/ota-latest`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) {
+      return {
+        platform: native ? 'apk' : 'web',
+        builtinVersion: BUILTIN_OTA_VERSION,
+        activeVersion,
+        remoteVersion: null,
+        remotePublishedAt: null,
+        remoteNotes: null,
+        bundleSizeBytes: null,
+        hasUpdate: false,
+        checkedAt,
+        error: `Belum dapat membaca rilis OTA (HTTP ${res.status}).`
+      };
+    }
+
+    const release = (await res.json()) as {
+      name?: string;
+      body?: string;
+      published_at?: string;
+      assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
+    };
+
+    const rawBody = release.body || '';
+    const match = rawBody.match(/OTA_VERSION:([A-Za-z0-9._-]+)/);
+    const remoteVersion = match?.[1]?.trim() || release.name?.trim() || null;
+    const bundleAsset = (release.assets || []).find((a) => a.name === 'dist.zip');
+    const cleanedNotes = rawBody
+      .split(/\r?\n/)
+      .filter((line) => !line.includes('OTA_VERSION:'))
+      .join('\n')
+      .trim();
+
+    const hasUpdate = Boolean(
+      native &&
+        remoteVersion &&
+        remoteVersion !== BUILTIN_OTA_VERSION &&
+        remoteVersion !== activeVersion
+    );
+
+    return {
+      platform: native ? 'apk' : 'web',
+      builtinVersion: BUILTIN_OTA_VERSION,
+      activeVersion,
+      remoteVersion,
+      remotePublishedAt: release.published_at || null,
+      remoteNotes: cleanedNotes || null,
+      bundleSizeBytes: typeof bundleAsset?.size === 'number' ? bundleAsset.size : null,
+      hasUpdate,
+      checkedAt
+    };
+  } catch {
+    return {
+      platform: native ? 'apk' : 'web',
+      builtinVersion: BUILTIN_OTA_VERSION,
+      activeVersion,
+      remoteVersion: null,
+      remotePublishedAt: null,
+      remoteNotes: null,
+      bundleSizeBytes: null,
+      hasUpdate: false,
+      checkedAt,
+      error: 'Gagal terhubung ke server rilis OTA. Periksa koneksi internet perangkat.'
+    };
+  }
+}

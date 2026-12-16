@@ -12,7 +12,8 @@ import {
   recordEngineBackend,
   recordInferenceLatency
 } from './faceWebMlRuntime';
-import { loadOrtModule } from './yoloFaceDetection';
+import { fetchCachedOnnxModel } from './onnxModelCache';
+import { configureOrtWasmEnv, loadOrtModule } from './yoloFaceDetection';
 
 export const ARCFACE_EMBEDDING_LENGTH = 512;
 const ARCFACE_INPUT_SIZE = 112;
@@ -56,64 +57,54 @@ function disposeOrtTensor(tensor: unknown): void {
 }
 
 /**
- * Memuat model pengenalan wajah modern InsightFace ArcFace MobileFaceNet (`w600k_mbf.onnx`, 512-D)
- * lewat 1 runtime ONNX (WebGPU -> WebGL2 -> WASM) tanpa TensorFlow.js / face-api.js.
+ * Memuat model pengenalan wajah modern InsightFace ArcFace MobileFaceNet FP16 (`w600k_mbf_fp16.onnx`, 6.8 MB)
+ * dengan Cache API permanen dan runtime WASM lokal ringan (tanpa unduh 29 MB dari CDN).
  */
 export function loadFaceRecognitionModel(): Promise<OrtType.InferenceSession> {
   if (!arcfaceSessionPromise) {
     arcfaceSessionPromise = (async () => {
       const [capabilities, ort] = await Promise.all([probeHardwareBackends(), loadOrtModule()]);
-      try {
-        ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-        ort.env.wasm.simd = capabilities.wasmSimdAvailable;
-      } catch {
-        // Abaikan jika properti env dikunci
-      }
+      configureOrtWasmEnv(ort, capabilities.wasmSimdAvailable);
 
-      const modelUrl = `${import.meta.env.BASE_URL}models/w600k_mbf.onnx`;
-      // Hindari backend legacy 'webgl' karena tidak mendukung dimensi batch dinamis '[,3,112,112]' pada w600k_mbf.onnx
-      const providerCandidates: Array<{ id: 'webgpu' | 'wasm'; label: string }> = [];
-      if (capabilities.webgpuAvailable) {
-        providerCandidates.push({ id: 'webgpu', label: 'WebGPU (ArcFace 512D)' });
-      }
-      providerCandidates.push({ id: 'wasm', label: 'WASM-SIMD (ArcFace 512D)' });
+      const modelUrl = `${import.meta.env.BASE_URL}models/w600k_mbf_fp16.onnx`;
+      const t0 = performance.now();
+      const modelBytes = await fetchCachedOnnxModel(modelUrl);
+      const session = await ort.InferenceSession.create(modelBytes, {
+        executionProviders: ['wasm'],
+        graphOptimizationLevel: 'all'
+      });
 
-      let lastError: unknown = null;
-      for (const candidate of providerCandidates) {
-        try {
-          const t0 = performance.now();
-          const session = await ort.InferenceSession.create(modelUrl, {
-            executionProviders: [candidate.id],
-            graphOptimizationLevel: 'all'
+      arcfaceModelReady = true;
+      recordEngineBackend('faceRecognition128d', 'WASM-SIMD (ArcFace FP16)', performance.now() - t0);
+
+      // Warmup 1 frame dijalankan di latar belakang agar kamera langsung terbuka tanpa jeda
+      window.setTimeout(() => {
+        const dummyInput = new ort.Tensor(
+          'float32',
+          new Float32Array(3 * ARCFACE_INPUT_SIZE * ARCFACE_INPUT_SIZE),
+          [1, 3, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE]
+        );
+        const inputName = session.inputNames[0] || 'input.1';
+        void session
+          .run({ [inputName]: dummyInput })
+          .then((warmupOut) => {
+            for (const value of Object.values(warmupOut)) {
+              disposeOrtTensor(value);
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            disposeOrtTensor(dummyInput);
           });
-          // Uji 1 kali inferensi dummy untuk memastikan provider benar-benar berjalan mulus pada perangkat ini
-          const dummyInput = new ort.Tensor(
-            'float32',
-            new Float32Array(3 * ARCFACE_INPUT_SIZE * ARCFACE_INPUT_SIZE),
-            [1, 3, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE]
-          );
-          const inputName = session.inputNames[0] || 'input.1';
-          const warmupOut = await session.run({ [inputName]: dummyInput });
-          disposeOrtTensor(dummyInput);
-          for (const value of Object.values(warmupOut)) {
-            disposeOrtTensor(value);
-          }
-          arcfaceModelReady = true;
-          recordEngineBackend('faceRecognition128d', candidate.label, performance.now() - t0);
-          return session;
-        } catch (err) {
-          lastError = err;
-          console.warn(`[WebML] ArcFace gagal pada ${candidate.label}, mencoba fallback:`, err);
-        }
-      }
+      }, 0);
 
-      throw lastError instanceof Error
-        ? lastError
-        : new Error('Gagal memuat model pengenalan wajah ArcFace MobileFaceNet (ONNX).');
+      return session;
     })().catch((err) => {
       arcfaceSessionPromise = null;
       arcfaceModelReady = false;
-      throw err;
+      throw err instanceof Error
+        ? err
+        : new Error('Gagal memuat model pengenalan wajah ArcFace MobileFaceNet (ONNX).');
     });
   }
   return arcfaceSessionPromise;
