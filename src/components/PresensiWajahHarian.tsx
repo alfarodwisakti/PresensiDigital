@@ -51,7 +51,7 @@ import {
   stopVoiceAnnouncement
 } from '../services/voiceService';
 
-const REQUIRED_FACE_SAMPLES = 1;
+const REQUIRED_FACE_SAMPLES = 2;
 const REQUIRED_STABLE_LOCK_FRAMES = 2;
 const POST_ATTENDANCE_COOLDOWN_MS = 1400;
 const UNMATCHED_COOLDOWN_MS = 850;

@@ -44,11 +44,11 @@ export interface FaceMatchResult {
 }
 
 const DEFAULT_THRESHOLDS: FaceGalleryThresholds = {
-  match: 0.50,
-  minMargin: 0.05,
-  maxRatio: 0.88,
-  hybridMaxAppearance: 0.52,
-  mesh3dMax: 1.15
+  match: 0.42,
+  minMargin: 0.08,
+  maxRatio: 0.82,
+  hybridMaxAppearance: 0.45,
+  mesh3dMax: 1.05
 };
 
 /** Setelah umur ini galeri disegarkan diam-diam di latar belakang (siswa baru direkam tetap muncul). */

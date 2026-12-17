@@ -33,11 +33,11 @@ const runtime = (globalThis as typeof globalThis & {
 const supabaseUrl = runtime.env.get('SUPABASE_URL')?.replace(/\/+$/, '') || '';
 const anonKey = runtime.env.get('SUPABASE_ANON_KEY') || '';
 const serviceKey = runtime.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-const matchThreshold = 0.45;
-const minMatchMargin = 0.05;
-const maxMatchRatio = 0.88;
-const maxHybridAppearance = 0.48;
-const maxMeshDistance = 1.1;
+const matchThreshold = 0.42;
+const minMatchMargin = 0.08;
+const maxMatchRatio = 0.82;
+const maxHybridAppearance = 0.45;
+const maxMeshDistance = 1.05;
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
