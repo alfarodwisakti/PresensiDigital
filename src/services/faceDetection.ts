@@ -79,8 +79,8 @@ const MAX_DETECTION_INFERENCE_DIM = 640;
  * Throttling jalur cadangan YOLO11: jangan pernah memicu YOLO di setiap frame ruangan kosong!
  * Hanya jalankan maksimal sekali tiap 2200 ms setelah beberapa frame berturut-turut tanpa deteksi MediaPipe.
  */
-const YOLO_FALLBACK_COOLDOWN_MS = 2200;
-const YOLO_FALLBACK_MIN_EMPTY_STREAK = 14;
+const YOLO_FALLBACK_COOLDOWN_MS = 600;
+const YOLO_FALLBACK_MIN_EMPTY_STREAK = 3;
 
 const lastTimestamps = new WeakMap<FaceLandmarker, number>();
 let pooledInferenceCanvas: HTMLCanvasElement | null = null;
@@ -232,8 +232,8 @@ function filterSignificantFaces(
   frameWidth: number,
   frameHeight: number
 ): DetectedFaceBox[] {
-  const minValidWidth = frameWidth * 0.06;
-  const minValidHeight = frameHeight * 0.06;
+  const minValidWidth = frameWidth * 0.035;
+  const minValidHeight = frameHeight * 0.035;
   const valid = faces.filter((box) => box.width >= minValidWidth && box.height >= minValidHeight);
   if (valid.length <= 1) return valid;
 
@@ -423,7 +423,7 @@ export function evaluateFaceFrame(
     const maxPitch = options.maxPitchDeg ?? 26;
     const maxRoll = options.maxRollDeg ?? 30;
 
-    if (interOcular3dPx < 14) {
+    if (interOcular3dPx < 9) {
       return { fits: false, status: 'Dekatkan wajah sedikit agar jaring 3D terbaca tajam.' };
     }
 
@@ -470,7 +470,7 @@ export function evaluateFaceFrame(
   const dx = keypoints.rightEye.x - keypoints.leftEye.x;
   const dy = keypoints.rightEye.y - keypoints.leftEye.y;
   const eyeDist = Math.hypot(dx, dy);
-  if (eyeDist < 13) {
+  if (eyeDist < 8) {
     return { fits: false, status: 'Dekatkan wajah sedikit agar terlihat jelas.' };
   }
 

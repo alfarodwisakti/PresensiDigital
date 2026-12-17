@@ -881,37 +881,21 @@ async function recordAttendance(payload: Record<string, unknown>): Promise<ApiRe
   }
   const response = data as ApiResponse;
   if (response.success && !response.duplicate) {
-    try {
-      const { data: waData, error: waError } = await supabase.functions.invoke('send-whatsapp', {
-        body: {
-          nomorQr: String(payload.nomorQr || response.nomorQr || '').trim(),
-          nama: response.nama,
-          status: String(response.status || payload.status || 'Hadir')
-        }
+    // Kirim WhatsApp Fonnte secara asinkron (latar belakang) agar konfirmasi presensi & suara siswa langsung instan (<0,5 dtk)
+    const waPayload = {
+      nomorQr: String(payload.nomorQr || response.nomorQr || '').trim(),
+      nama: response.nama,
+      status: String(response.status || payload.status || 'Hadir')
+    };
+    response.whatsapp = {
+      success: true,
+      message: 'Notifikasi WhatsApp sedang dikirim di latar belakang.'
+    };
+    void supabase.functions
+      .invoke('send-whatsapp', { body: waPayload })
+      .catch((err) => {
+        console.warn('[WhatsApp] Pengiriman latar belakang gagal:', err);
       });
-      if (waError) {
-        response.whatsapp = {
-          success: false,
-          message: waError.message || 'Gagal memanggil Edge Function send-whatsapp.'
-        };
-      } else if (waData && typeof waData === 'object') {
-        const parsedWa = waData as { success?: boolean; message?: string };
-        response.whatsapp = {
-          success: Boolean(parsedWa.success),
-          message: parsedWa.message || (parsedWa.success ? 'Permintaan pesan diterima Fonnte.' : 'Pengiriman WhatsApp gagal.')
-        };
-      } else {
-        response.whatsapp = {
-          success: false,
-          message: 'Respons pengiriman WhatsApp tidak valid.'
-        };
-      }
-    } catch (err) {
-      response.whatsapp = {
-        success: false,
-        message: err instanceof Error ? err.message : 'Gagal menghubungi layanan WhatsApp.'
-      };
-    }
   }
   return response;
 }

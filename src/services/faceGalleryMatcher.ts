@@ -44,18 +44,43 @@ export interface FaceMatchResult {
 }
 
 const DEFAULT_THRESHOLDS: FaceGalleryThresholds = {
-  match: 0.45,
+  match: 0.50,
   minMargin: 0.05,
   maxRatio: 0.88,
-  hybridMaxAppearance: 0.48,
-  mesh3dMax: 1.1
+  hybridMaxAppearance: 0.52,
+  mesh3dMax: 1.15
 };
 
 /** Setelah umur ini galeri disegarkan diam-diam di latar belakang (siswa baru direkam tetap muncul). */
 const GALLERY_REFRESH_AFTER_MS = 3 * 60 * 1000;
+const GALLERY_STORAGE_KEY_PREFIX = 'presensi8g_face_gallery_v1_';
 
 let snapshot: FaceGallerySnapshot | null = null;
 let inflight: Promise<FaceGallerySnapshot | null> | null = null;
+
+function readPersistedGallery(kelas: string): FaceGallerySnapshot | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(`${GALLERY_STORAGE_KEY_PREFIX}${kelas}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as FaceGallerySnapshot;
+    if (!parsed || parsed.kelas !== kelas || !Array.isArray(parsed.entries) || parsed.entries.length === 0) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function persistGallery(data: FaceGallerySnapshot): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(`${GALLERY_STORAGE_KEY_PREFIX}${data.kelas}`, JSON.stringify(data));
+  } catch {
+    // Abaikan bila kuota penyimpanan penuh
+  }
+}
 
 function unitNormalize(vec: number[]): number[] {
   const norm = Math.hypot(...vec);
@@ -108,13 +133,20 @@ async function fetchGallery(kelas: string): Promise<FaceGallerySnapshot | null> 
  * Mengembalikan null bila server belum mendukung aksi galeri (pakai jalur pencocokan server sebagai cadangan).
  */
 export function loadFaceGallery(kelas: string, force = false): Promise<FaceGallerySnapshot | null> {
+  if (!snapshot || snapshot.kelas !== kelas) {
+    const persisted = readPersistedGallery(kelas);
+    if (persisted) snapshot = persisted;
+  }
   const cached = snapshot && snapshot.kelas === kelas ? snapshot : null;
 
   if (cached && !force) {
     if (Date.now() - cached.loadedAt > GALLERY_REFRESH_AFTER_MS && !inflight) {
       inflight = fetchGallery(kelas)
         .then((fresh) => {
-          if (fresh) snapshot = fresh;
+          if (fresh) {
+            snapshot = fresh;
+            persistGallery(fresh);
+          }
           return snapshot;
         })
         .catch(() => snapshot)
@@ -128,10 +160,13 @@ export function loadFaceGallery(kelas: string, force = false): Promise<FaceGalle
   if (inflight) return inflight;
   inflight = fetchGallery(kelas)
     .then((fresh) => {
-      if (fresh) snapshot = fresh;
+      if (fresh) {
+        snapshot = fresh;
+        persistGallery(fresh);
+      }
       return fresh;
     })
-    .catch(() => null)
+    .catch(() => cached)
     .finally(() => {
       inflight = null;
     });
@@ -144,6 +179,18 @@ export function getCachedFaceGallery(kelas: string): FaceGallerySnapshot | null 
 
 export function clearFaceGalleryCache(): void {
   snapshot = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(GALLERY_STORAGE_KEY_PREFIX)) {
+          localStorage.removeItem(k);
+        }
+      }
+    }
+  } catch {
+    // Abaikan
+  }
 }
 
 function effectiveAppearanceDistance(
