@@ -17,6 +17,7 @@ import { LoginView } from './components/LoginView';
 import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
 import { DevClockPanel } from './components/DevClockPanel';
 import { AppUpdatePopup } from './components/AppUpdatePopup';
+import { OfflineQueueBanner } from './components/OfflineQueueBanner';
 import { registerNativeAuthCallbackListener } from './services/nativeBridge';
 import { getSession, clearSession, saveSession, isTeacherRole, getEffectiveUiRole } from './services/api';
 import { preloadFaceEngines } from './services/facePreload';
@@ -426,6 +427,7 @@ export default function App() {
       {import.meta.env.DEV && devClockPanelOpen && (
         <DevClockPanel onClose={() => setDevClockPanelOpen(false)} />
       )}
+      <OfflineQueueBanner />
       <AppUpdatePopup />
     </div>
   );

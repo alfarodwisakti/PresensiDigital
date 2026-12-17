@@ -123,6 +123,7 @@ export interface RekapMapelData {
 
 export interface ApiResponse<T = any> {
   success: boolean;
+  queuedOffline?: boolean;
   message?: string;
   data?: T;
   attendanceSession?: {

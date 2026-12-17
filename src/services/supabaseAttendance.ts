@@ -1,3 +1,9 @@
+import {
+  enqueueOfflineAttendance,
+  flushOfflineAttendanceQueue,
+  isDeviceOnline,
+  isLikelyNetworkError
+} from './offlineAttendanceQueue';
 import { deriveTokenFromSessionCode, generateSessionCode, resolveSessionInputToToken } from './sessionCode';
 import type {
   ApiResponse,
@@ -866,16 +872,74 @@ async function getPeriodReport(payload: Record<string, unknown>): Promise<ApiRes
   return { success: true, data };
 }
 
-async function recordAttendance(payload: Record<string, unknown>): Promise<ApiResponse> {
+async function recordAttendance(
+  payload: Record<string, unknown>,
+  options: { skipOfflineEnqueue?: boolean } = {}
+): Promise<ApiResponse> {
   if (!supabase) return failure('Supabase belum dikonfigurasi.');
-  const { data, error } = await supabase.rpc('record_attendance', {
-    p_nomor_qr: String(payload.nomorQr || '').trim(),
-    p_status: String(payload.status || 'Hadir'),
-    p_metode: String(payload.metode || 'Scan'),
-    p_keterangan: String(payload.keterangan || '')
-  });
 
-  if (error) return failure(`Presensi tidak tersimpan di Supabase: ${error.message}`);
+  const nomorQr = String(payload.nomorQr || '').trim();
+  const nama = String(payload.nama || '').trim();
+  const status = String(payload.status || 'Hadir');
+  const metode = String(payload.metode || 'Scan');
+  const keterangan = String(payload.keterangan || '');
+
+  const queueLocally = (): ApiResponse => {
+    const queued = enqueueOfflineAttendance({
+      nomorQr,
+      nama,
+      kelas: String(payload.kelas || '8.G'),
+      status,
+      metode,
+      keterangan,
+      tanggal: typeof payload.tanggal === 'string' ? payload.tanggal : undefined,
+      jam: typeof payload.jam === 'string' ? payload.jam : undefined
+    });
+    return {
+      success: true,
+      queuedOffline: true,
+      duplicate: queued.duplicate,
+      nomorQr,
+      nama: queued.item.nama || nama || nomorQr,
+      status,
+      message: queued.duplicate
+        ? `${queued.item.nama} sudah masuk antrean offline hari ini.`
+        : `Tersimpan di antrean offline (${queued.item.nama}). Otomatis terkirim saat sinyal kembali.`,
+      whatsapp: {
+        success: true,
+        message: 'Menunggu koneksi internet untuk mengirim notifikasi WhatsApp.'
+      }
+    };
+  };
+
+  if (!options.skipOfflineEnqueue && !isDeviceOnline() && nomorQr) {
+    return queueLocally();
+  }
+
+  let data: unknown = null;
+  let error: { message?: string } | null = null;
+  try {
+    const rpcRes = await supabase.rpc('record_attendance', {
+      p_nomor_qr: nomorQr,
+      p_status: status,
+      p_metode: metode,
+      p_keterangan: keterangan
+    });
+    data = rpcRes.data;
+    error = rpcRes.error;
+  } catch (err) {
+    if (!options.skipOfflineEnqueue && nomorQr && isLikelyNetworkError(err)) {
+      return queueLocally();
+    }
+    return failure(err instanceof Error ? err.message : 'Gagal menghubungi server presensi.');
+  }
+
+  if (error) {
+    if (!options.skipOfflineEnqueue && nomorQr && isLikelyNetworkError(error.message)) {
+      return queueLocally();
+    }
+    return failure(`Presensi tidak tersimpan di Supabase: ${error.message}`);
+  }
   if (!data || typeof data !== 'object') {
     return failure('Supabase mengirim respons presensi yang tidak valid.');
   }
@@ -898,6 +962,29 @@ async function recordAttendance(payload: Record<string, unknown>): Promise<ApiRe
       });
   }
   return response;
+}
+
+export async function syncOfflineAttendanceQueue(): Promise<{ synced: number; remaining: number }> {
+  return flushOfflineAttendanceQueue(async (item) => {
+    const res = await recordAttendance(
+      {
+        nomorQr: item.nomorQr,
+        nama: item.nama,
+        kelas: item.kelas,
+        status: item.status,
+        metode: item.metode,
+        keterangan: item.keterangan,
+        tanggal: item.tanggal,
+        jam: item.jam
+      },
+      { skipOfflineEnqueue: true }
+    );
+    return {
+      success: res.success,
+      duplicate: res.duplicate,
+      message: res.message
+    };
+  });
 }
 
 function getRealtimeStatus(): ApiResponse {
