@@ -392,11 +392,13 @@ export function evaluateFaceFrame(
   const faceCenterX = face.x + face.width / 2;
   const faceCenterY = face.y + face.height / 2;
 
-  const maxRadialSpan = Math.max(viewport.width, viewport.height) * 0.44;
-  const allowedCenterDist = Math.max(circleRadius * 0.85, maxRadialSpan);
-  const distFromCenter = Math.hypot(faceCenterX - circleCenterX, faceCenterY - circleCenterY);
-  if (circleRadius > 0 && distFromCenter > allowedCenterDist) {
-    return { fits: false, status: 'Arahkan wajah ke tengah area pindai 3D.' };
+  // Pastikan pusat wajah benar-benar berada di dalam bingkai tengah sebelum mulai memproses
+  const maxOffsetX = viewport.width * 0.18;
+  const maxOffsetY = viewport.height * 0.20;
+  const offsetX = Math.abs(faceCenterX - circleCenterX);
+  const offsetY = Math.abs(faceCenterY - circleCenterY);
+  if (circleRadius > 0 && (offsetX > maxOffsetX || offsetY > maxOffsetY)) {
+    return { fits: false, status: 'Posisikan wajah tepat di tengah bingkai terlebih dahulu.' };
   }
 
   const keypoints = face.keypoints;

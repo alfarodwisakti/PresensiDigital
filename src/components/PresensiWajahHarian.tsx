@@ -341,7 +341,7 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
 
       if (!frame.fits) {
         stableLockFramesRef.current = 0;
-        if (samplesRef.current.length > 1) samplesRef.current = samplesRef.current.slice(-1);
+        samplesRef.current = [];
         setStatus(frame.status);
         return 'tracking';
       }
