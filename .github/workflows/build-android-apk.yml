@@ -107,7 +107,7 @@ jobs:
 
       - name: Pasang Capacitor Android & plugin native (termasuk OTA Updater)
         run: |
-          npm install --no-save \
+          npm install --save \
             @capacitor/core@7 \
             @capacitor/cli@7 \
             @capacitor/android@7 \
@@ -532,7 +532,11 @@ jobs:
           gradle_path.write_text(gradle)
 
       - name: Sinkronkan hasil build dist/ ke dalam APK Android
-        run: npx cap sync android
+        run: |
+          npx cap sync android
+          echo "=== Daftar Plugin Capacitor Terdaftar di APK ==="
+          cat android/app/src/main/assets/capacitor.plugins.json
+          grep -q "CapacitorUpdater" android/app/src/main/assets/capacitor.plugins.json
 
       - name: Build Release APK
         run: |

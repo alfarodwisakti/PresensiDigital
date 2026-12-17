@@ -369,7 +369,19 @@ export async function checkAndApplySilentOtaUpdate(
 ): Promise<boolean> {
   if (!isNativeApk()) return false;
   const updater = getCapacitorPlugin<CapacitorUpdaterPlugin>('CapacitorUpdater');
-  if (!updater) return false;
+  if (!updater) {
+    const missingMsg =
+      'Plugin OTA belum tertanam di APK ini. Instal APK rilis terbaru sekali agar OTA aktif otomatis.';
+    onStatus?.(missingMsg);
+    onProgress?.({
+      state: 'error',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      message: missingMsg
+    });
+    return false;
+  }
 
   let listenerHandle: { remove: () => Promise<void> } | null = null;
   try {
