@@ -199,18 +199,34 @@ export default function App() {
           return;
         }
 
-        let role = 'Pengunjung';
-        const { data, error } = await supabase
-          .from('presensi8g_staff_roles')
-          .select('role, username, display_name')
-          .eq('user_id', session.user.id)
-          .maybeSingle();
-        if (error) {
-          console.error('Gagal memuat peran petugas dari Supabase:', error);
-        } else if (data?.role === 'admin') {
-          role = 'Admin';
-        } else if (data?.role === 'teacher') {
-          role = 'Guru';
+        const savedOffline = getSession();
+        let role =
+          savedOffline?.provider === 'supabase' && savedOffline.role && savedOffline.role !== 'Pengunjung'
+            ? savedOffline.role
+            : 'Pengunjung';
+        let data: { role?: string; username?: string; display_name?: string } | null = null;
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          try {
+            const res = await supabase
+              .from('presensi8g_staff_roles')
+              .select('role, username, display_name')
+              .eq('user_id', session.user.id)
+              .maybeSingle();
+            if (res.error) {
+              console.warn('Gagal memuat peran petugas dari Supabase (mempertahankan peran cache):', res.error);
+            } else {
+              data = res.data;
+              if (data?.role === 'admin') {
+                role = 'Admin';
+              } else if (data?.role === 'teacher') {
+                role = 'Guru';
+              } else {
+                role = 'Pengunjung';
+              }
+            }
+          } catch (err) {
+            console.warn('Mode offline: mempertahankan peran petugas tersimpan.', err);
+          }
         }
 
         if (!mounted || authEventVersion !== requestVersion) return;
@@ -219,11 +235,13 @@ export default function App() {
           : undefined;
         const resolvedUsername =
           data?.username ||
+          (savedOffline?.provider === 'supabase' ? savedOffline.username : '') ||
           session.user.user_metadata?.username ||
           session.user.email ||
           'user';
         const resolvedName =
           data?.display_name ||
+          (savedOffline?.provider === 'supabase' ? savedOffline.nama : '') ||
           session.user.user_metadata?.full_name ||
           data?.username ||
           session.user.email ||

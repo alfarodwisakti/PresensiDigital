@@ -197,18 +197,93 @@ function scheduleFromRow(row: TeacherScheduleRow, clock = getJakartaClock()): Te
   };
 }
 
+const STAFF_ROLE_CACHE_KEY = 'presensi8g_staff_role_cache_v1';
+
+function readCachedStaffRole(expectedUserId?: string): { userId: string; role: 'admin' | 'teacher' } | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(STAFF_ROLE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { userId?: string; role?: string };
+    if (
+      !parsed?.userId ||
+      (parsed.role !== 'admin' && parsed.role !== 'teacher') ||
+      (expectedUserId && parsed.userId !== expectedUserId)
+    ) {
+      return null;
+    }
+    return { userId: parsed.userId, role: parsed.role };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedStaffRole(staff: { userId: string; role: 'admin' | 'teacher' } | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (!staff) {
+      localStorage.removeItem(STAFF_ROLE_CACHE_KEY);
+    } else {
+      localStorage.setItem(STAFF_ROLE_CACHE_KEY, JSON.stringify(staff));
+    }
+  } catch {
+    // Abaikan
+  }
+}
+
 async function getStaffRole(): Promise<{ userId: string; role: 'admin' | 'teacher' } | null> {
   if (!supabase) return null;
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData.user) return null;
 
-  const { data, error } = await supabase
-    .from('presensi8g_staff_roles')
-    .select('role')
-    .eq('user_id', userData.user.id)
-    .maybeSingle();
-  if (error || (data?.role !== 'admin' && data?.role !== 'teacher')) return null;
-  return { userId: userData.user.id, role: data.role };
+  // Baca sesi lokal terlebih dahulu agar tetap berfungsi saat perangkat offline
+  let userId = '';
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    userId = sessionData.session?.user?.id || '';
+  } catch {
+    // Abaikan
+  }
+
+  if (!isDeviceOnline()) {
+    return readCachedStaffRole(userId || undefined);
+  }
+
+  if (!userId) {
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError || !userData.user) {
+        return isLikelyNetworkError(userError?.message) ? readCachedStaffRole() : null;
+      }
+      userId = userData.user.id;
+    } catch (err) {
+      return isLikelyNetworkError(err) ? readCachedStaffRole() : null;
+    }
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('presensi8g_staff_roles')
+      .select('role')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) {
+      if (isLikelyNetworkError(error.message)) {
+        return readCachedStaffRole(userId);
+      }
+      return null;
+    }
+    if (data?.role !== 'admin' && data?.role !== 'teacher') {
+      writeCachedStaffRole(null);
+      return null;
+    }
+    const staff = { userId, role: data.role as 'admin' | 'teacher' };
+    writeCachedStaffRole(staff);
+    return staff;
+  } catch (err) {
+    if (isLikelyNetworkError(err)) {
+      return readCachedStaffRole(userId);
+    }
+    return null;
+  }
 }
 
 function emptySubjectReport(): RekapMapelData {
@@ -880,7 +955,7 @@ async function recordAttendance(
 
   const nomorQr = String(payload.nomorQr || '').trim();
   const nama = String(payload.nama || '').trim();
-  const status = String(payload.status || 'Hadir');
+  const status = String(payload.status || 'Hadir') as NonNullable<ApiResponse['status']>;
   const metode = String(payload.metode || 'Scan');
   const keterangan = String(payload.keterangan || '');
 
