@@ -40,6 +40,12 @@ import {
   speakStudentSpinCall,
   STUDENT_VOICE_CLIPS
 } from '../services/voiceService';
+import {
+  getFaceGallerySyncStatus,
+  subscribeFaceGallery,
+  syncFaceGalleryNow,
+  type FaceGallerySyncStatus
+} from '../services/faceGalleryMatcher';
 import type { StaffAccount } from '../types';
 
 interface SettingsViewProps {
@@ -117,6 +123,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [importFileName, setImportFileName] = useState<string>('');
   const [importing, setImporting] = useState<boolean>(false);
   const [importSummary, setImportSummary] = useState<BulkImportSummary | null>(null);
+
+  // Status Salinan Data Wajah Lokal di HP
+  const [faceSyncStatus, setFaceSyncStatus] = useState<FaceGallerySyncStatus>(() =>
+    getFaceGallerySyncStatus(DEFAULT_KELAS)
+  );
+  const [faceSyncing, setFaceSyncing] = useState<boolean>(false);
+
+  useEffect(() => {
+    return subscribeFaceGallery(DEFAULT_KELAS, (next) => setFaceSyncStatus(next));
+  }, []);
+
+  const handleManualFaceSync = async () => {
+    if (faceSyncing) return;
+    setFaceSyncing(true);
+    try {
+      const next = await syncFaceGalleryNow(DEFAULT_KELAS);
+      setFaceSyncStatus(next);
+    } finally {
+      setFaceSyncing(false);
+    }
+  };
 
   // Rincian Pembaruan OTA Live Update
   const [otaDetails, setOtaDetails] = useState<OtaUpdateDetails | null>(null);
@@ -972,6 +999,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <RotateCcw aria-hidden="true" className="h-4 w-4" />
           </span>
           <span>Pemeliharaan Cache Lokal</span>
+        </div>
+
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 sm:flex-row sm:items-center">
+          <div>
+            <div className="text-xs font-bold text-slate-900">
+              Data Wajah Lokal di Perangkat ({faceSyncStatus.count} siswa tersimpan)
+            </div>
+            <div className="mt-0.5 text-xs text-slate-600">
+              Otomatis diperbarui dari Supabase setiap perangkat online. Terakhir sinkron:{' '}
+              <span className="font-semibold text-slate-800">
+                {faceSyncStatus.loadedAt
+                  ? formatOtaDate(new Date(faceSyncStatus.loadedAt).toISOString())
+                  : 'Belum tersinkron'}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={faceSyncing}
+            onClick={() => void handleManualFaceSync()}
+            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-sky-800 disabled:opacity-50"
+          >
+            <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${faceSyncing ? 'animate-spin' : ''}`} />
+            <span>{faceSyncing ? 'Menyinkronkan...' : 'Sinkronkan Wajah'}</span>
+          </button>
         </div>
 
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">

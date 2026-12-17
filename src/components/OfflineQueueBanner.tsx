@@ -6,6 +6,8 @@ import {
   subscribeOfflineQueue,
   type OfflineQueueSnapshot
 } from '../services/offlineAttendanceQueue';
+import { DEFAULT_KELAS } from '../services/api';
+import { loadFaceGallery, syncFaceGalleryNow } from '../services/faceGalleryMatcher';
 import { syncOfflineAttendanceQueue } from '../services/supabaseAttendance';
 
 export const OfflineQueueBanner: React.FC = () => {
@@ -29,6 +31,17 @@ export const OfflineQueueBanner: React.FC = () => {
     const handleOnline = () => {
       setOnline(true);
       void triggerSync();
+      // Perbarui salinan lokal data wajah di HP otomatis saat kembali online
+      void syncFaceGalleryNow(DEFAULT_KELAS).catch(() => undefined);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && isDeviceOnline()) {
+        void loadFaceGallery(DEFAULT_KELAS).catch(() => undefined);
+        if (getOfflineQueueSnapshot().items.length > 0) {
+          void triggerSync();
+        }
+      }
     };
 
     const handleOffline = () => {
@@ -37,6 +50,10 @@ export const OfflineQueueBanner: React.FC = () => {
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (isDeviceOnline()) {
+      void loadFaceGallery(DEFAULT_KELAS).catch(() => undefined);
+    }
 
     // Sinkronkan antrean tersisa saat aplikasi dibuka dalam kondisi online
     if (isDeviceOnline() && getOfflineQueueSnapshot().items.length > 0) {
@@ -54,6 +71,7 @@ export const OfflineQueueBanner: React.FC = () => {
       unsubscribe();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearInterval(intervalId);
     };
   }, []);

@@ -147,6 +147,7 @@ export function loadFaceGallery(kelas: string, force = false): Promise<FaceGalle
             snapshot = fresh;
             persistGallery(fresh);
           }
+          notifyGalleryListeners(kelas);
           return snapshot;
         })
         .catch(() => snapshot)
@@ -164,6 +165,7 @@ export function loadFaceGallery(kelas: string, force = false): Promise<FaceGalle
         snapshot = fresh;
         persistGallery(fresh);
       }
+      notifyGalleryListeners(kelas);
       return fresh;
     })
     .catch(() => cached)
@@ -258,4 +260,63 @@ export function matchSampleToGallery(
   }
 
   return { ok: true, entry: best.entry, distance: best.distance };
+}
+
+export interface FaceGallerySyncStatus {
+  kelas: string;
+  count: number;
+  loadedAt: number | null;
+  syncing: boolean;
+}
+
+type GallerySyncListener = (status: FaceGallerySyncStatus) => void;
+const galleryListeners = new Set<GallerySyncListener>();
+
+function notifyGalleryListeners(kelas = '8.G'): void {
+  const status = getFaceGallerySyncStatus(kelas);
+  for (const listener of galleryListeners) {
+    try {
+      listener(status);
+    } catch {
+      // Abaikan error listener UI
+    }
+  }
+}
+
+export function getFaceGallerySyncStatus(kelas = '8.G'): FaceGallerySyncStatus {
+  if (!snapshot || snapshot.kelas !== kelas) {
+    const persisted = readPersistedGallery(kelas);
+    if (persisted) snapshot = persisted;
+  }
+  const active = snapshot && snapshot.kelas === kelas ? snapshot : null;
+  return {
+    kelas,
+    count: active ? active.entries.length : 0,
+    loadedAt: active ? active.loadedAt : null,
+    syncing: Boolean(inflight)
+  };
+}
+
+export function subscribeFaceGallery(
+  kelas: string,
+  listener: GallerySyncListener
+): () => void {
+  galleryListeners.add(listener);
+  listener(getFaceGallerySyncStatus(kelas));
+  return () => {
+    galleryListeners.delete(listener);
+  };
+}
+
+export async function syncFaceGalleryNow(kelas = '8.G'): Promise<FaceGallerySyncStatus> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return getFaceGallerySyncStatus(kelas);
+  }
+  notifyGalleryListeners(kelas);
+  try {
+    await loadFaceGallery(kelas, true);
+  } finally {
+    notifyGalleryListeners(kelas);
+  }
+  return getFaceGallerySyncStatus(kelas);
 }

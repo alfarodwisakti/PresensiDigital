@@ -37,7 +37,7 @@ import {
   renderFaceMesh3dOverlay,
   type FaceMesh3dAnalysis
 } from '../services/faceMesh3d';
-import { loadFaceGallery } from '../services/faceGalleryMatcher';
+import { getCachedFaceGallery, loadFaceGallery, matchSampleToGallery } from '../services/faceGalleryMatcher';
 import {
   logFaceWebMlPerfSummary,
   startAdaptiveCameraLoop,
@@ -51,9 +51,9 @@ import {
   stopVoiceAnnouncement
 } from '../services/voiceService';
 
-const REQUIRED_FACE_SAMPLES = 2;
-const REQUIRED_STABLE_LOCK_FRAMES = 2;
-const POST_ATTENDANCE_COOLDOWN_MS = 1400;
+const REQUIRED_FACE_SAMPLES = 1;
+const REQUIRED_STABLE_LOCK_FRAMES = 1;
+const POST_ATTENDANCE_COOLDOWN_MS = 1100;
 const UNMATCHED_COOLDOWN_MS = 850;
 const MAX_SAMPLE_DISTANCE = 0.30;
 const MAX_MESH3D_SAMPLE_DISTANCE = 0.52;
@@ -394,6 +394,65 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
             matchingRef.current = false;
             return 'tracking';
           }
+          // Mode Real-Time Instan: cocokkan langsung dengan salinan galeri lokal di HP (<2 ms, tanpa tunggu server)
+          const localGallery = getCachedFaceGallery('8.G') || (await loadFaceGallery('8.G'));
+          if (localGallery && localGallery.entries.length > 0) {
+            const localMatch = matchSampleToGallery(
+              { descriptor: averagedSample.descriptor, mesh3d: averagedSample.mesh3d },
+              localGallery.entries,
+              localGallery.thresholds
+            );
+            if (!localMatch.ok || !localMatch.entry) {
+              lastUnmatchedAtRef.current = Date.now();
+              const errMsg =
+                localMatch.reason === 'ambiguous'
+                  ? 'Wajah terlalu mirip dengan lebih dari satu siswa. Dekatkan wajah lurus ke kamera.'
+                  : 'Wajah belum cocok dengan data siswa. Pastikan cahaya cukup dan menghadap lurus.';
+              showFeedback({ type: 'error', message: errMsg });
+              setStatus(errMsg);
+              stableLockFramesRef.current = 0;
+              matchingRef.current = false;
+              return 'tracking';
+            }
+
+            const matched = localMatch.entry;
+            if (attendedStudentsRef.current.has(matched.nomorQr)) {
+              attendedFaceSamplesRef.current.push(averagedSample);
+              cooldownUntilRef.current = Date.now() + 1100;
+              stableLockFramesRef.current = 0;
+              matchingRef.current = false;
+              showFeedback({ type: 'duplicate', nama: matched.nama, message: 'Sudah presensi hari ini' });
+              setStatus(`${matched.nama} sudah diproses. Silakan siswa berikutnya maju.`);
+              return 'tracking';
+            }
+
+            // Konfirmasi instan (0 ms jeda jaringan): tampilkan berhasil & bunyikan suara siswa seketika
+            attendedStudentsRef.current.add(matched.nomorQr);
+            attendedFaceSamplesRef.current.push(averagedSample);
+            cooldownUntilRef.current = Date.now() + POST_ATTENDANCE_COOLDOWN_MS;
+            stableLockFramesRef.current = 0;
+            showFeedback({ type: 'success', nama: matched.nama, message: 'Hadir' });
+            setStatus(`Presensi ${matched.nama} berhasil dicatat · Siswa berikutnya silakan maju.`);
+            playSuccessFeedback(matched.nama);
+            matchingRef.current = false;
+
+            // Simpan ke Supabase & kirim WhatsApp di latar belakang (otomatis masuk Antrean Offline bila sinyal mati)
+            void onAttendance(
+              matched.nomorQr,
+              'Hadir',
+              'Wajah',
+              'Presensi wajah 3D Mesh harian',
+              { playSuccessSound: false, playErrorSound: false }
+            )
+              .then((bgRes) => {
+                if (bgRes?.duplicate && scanningRef.current) {
+                  setStatus(`${matched.nama} sudah tercatat hari ini · Siswa berikutnya silakan maju.`);
+                }
+              })
+              .catch(() => undefined);
+            return 'tracking';
+          }
+
           setStatus('Mencocokkan geometri 3D Face Mesh & menyimpan presensi...');
           try {
             const result = await onAttendance(
