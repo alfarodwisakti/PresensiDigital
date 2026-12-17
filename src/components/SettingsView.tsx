@@ -169,12 +169,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (otaApplying) return;
     setOtaApplying(true);
     setOtaApplyMessage('Memeriksa & mengunduh paket OTA terbaru...');
+    let lastError: string | null = null;
     try {
-      const applied = await checkAndApplySilentOtaUpdate((msg) => {
-        if (msg) setOtaApplyMessage(msg);
-      });
+      const applied = await checkAndApplySilentOtaUpdate(
+        (msg) => {
+          if (msg) setOtaApplyMessage(msg);
+        },
+        (progress) => {
+          if (progress.state === 'downloading' && progress.totalBytes > 0) {
+            const dlMb = (progress.downloadedBytes / (1024 * 1024)).toFixed(1).replace('.', ',');
+            const totMb = (progress.totalBytes / (1024 * 1024)).toFixed(1).replace('.', ',');
+            setOtaApplyMessage(`Mengunduh OTA: ${dlMb} dari ${totMb} MB (${progress.percent}%)...`);
+          } else if (progress.state === 'installing') {
+            setOtaApplyMessage('Menerapkan paket OTA & memuat ulang aplikasi...');
+          } else if (progress.state === 'error') {
+            lastError = progress.message || 'Gagal mengunduh atau menerapkan paket OTA.';
+          }
+        }
+      );
       if (applied) {
         setOtaApplyMessage('Pembaruan OTA berhasil diterapkan. Memuat ulang aplikasi...');
+      } else if (lastError) {
+        setOtaApplyMessage(`Pembaruan OTA gagal: ${lastError}`);
+        await loadOtaDetails();
       } else {
         setOtaApplyMessage('Aplikasi sudah menggunakan versi OTA terbaru.');
         await loadOtaDetails();

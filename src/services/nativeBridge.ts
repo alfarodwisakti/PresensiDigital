@@ -53,6 +53,7 @@ interface CapacitorUpdaterPlugin {
   current: () => Promise<{ bundle: BundleInfo; native: string }>;
   download: (options: { url: string; version: string }) => Promise<BundleInfo>;
   set: (options: { id: string }) => Promise<void>;
+  reload?: () => Promise<void>;
   addListener?: (
     eventName: 'download',
     listenerFunc: (event: { percent?: number }) => void
@@ -392,18 +393,22 @@ export async function checkAndApplySilentOtaUpdate(
     if (!remoteVersion || !bundleUrl) return false;
 
     const currentInfo = await updater.current().catch(() => null);
-    const activeVersion = currentInfo?.bundle?.version;
-    const appliedStorageVersion = localStorage.getItem('presensi8g_ota_version') || BUILTIN_OTA_VERSION;
+    const nativeBundleVer = currentInfo?.bundle?.version?.trim();
+    const isRunningBuiltin = !nativeBundleVer || nativeBundleVer === 'builtin';
+    if (isRunningBuiltin) {
+      try {
+        localStorage.removeItem('presensi8g_ota_version');
+      } catch {
+        // Abaikan jika storage terbatas
+      }
+    }
+    const activeVersion = isRunningBuiltin ? BUILTIN_OTA_VERSION : nativeBundleVer;
 
-    if (
-      remoteVersion === BUILTIN_OTA_VERSION ||
-      remoteVersion === activeVersion ||
-      remoteVersion === appliedStorageVersion
-    ) {
+    if (remoteVersion === BUILTIN_OTA_VERSION || remoteVersion === activeVersion) {
       return false;
     }
 
-    onStatus?.(`Memperbarui aplikasi otomatis (${remoteVersion})...`);
+    onStatus?.(`Mengunduh pembaruan OTA (${remoteVersion})...`);
     onProgress?.({
       state: 'downloading',
       downloadedBytes: 0,
@@ -445,23 +450,50 @@ export async function checkAndApplySilentOtaUpdate(
     }
 
     if (downloaded?.id) {
+      onStatus?.(`Menerapkan paket OTA (${remoteVersion})...`);
       onProgress?.({
         state: 'installing',
         downloadedBytes: totalBytes,
         totalBytes,
         percent: 100
       });
-      localStorage.setItem('presensi8g_ota_version', remoteVersion);
+
+      // Pastikan tidak ada Service Worker / cache PWA lama yang menahan bundle WebView
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.unregister()));
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(
+            keys.filter((k) => k.startsWith('presensi-8g-pwa')).map((k) => caches.delete(k))
+          );
+        }
+      } catch {
+        // Lanjutkan menerapkan bundle meski pembersihan SW gagal
+      }
+
       await updater.set({ id: downloaded.id });
+      try {
+        localStorage.setItem('presensi8g_ota_version', remoteVersion);
+      } catch {
+        // Abaikan jika storage terbatas
+      }
+      if (typeof updater.reload === 'function') {
+        await updater.reload().catch(() => undefined);
+      }
       return true;
     }
-  } catch {
+  } catch (err) {
+    const errText = err instanceof Error ? err.message : 'Gagal mengunduh pembaruan OTA.';
+    onStatus?.(`Gagal menerapkan OTA: ${errText}`);
     onProgress?.({
       state: 'error',
       downloadedBytes: 0,
       totalBytes: 0,
       percent: 0,
-      message: 'Gagal mengunduh pembaruan OTA.'
+      message: errText
     });
   } finally {
     if (listenerHandle) {
@@ -525,19 +557,23 @@ export interface OtaUpdateDetails {
 export async function getOtaUpdateDetails(): Promise<OtaUpdateDetails> {
   const native = isNativeApk();
   const checkedAt = new Date().toISOString();
-  let activeVersion =
-    (typeof localStorage !== 'undefined' && localStorage.getItem('presensi8g_ota_version')) ||
-    BUILTIN_OTA_VERSION;
+  let activeVersion = BUILTIN_OTA_VERSION;
 
   if (native) {
     try {
       const updater = getCapacitorPlugin<CapacitorUpdaterPlugin>('CapacitorUpdater');
       const currentInfo = await updater?.current();
-      if (currentInfo?.bundle?.version && currentInfo.bundle.version !== 'builtin') {
-        activeVersion = currentInfo.bundle.version;
+      const bundleVer = currentInfo?.bundle?.version?.trim();
+      if (bundleVer && bundleVer !== 'builtin') {
+        activeVersion = bundleVer;
+      } else {
+        activeVersion = BUILTIN_OTA_VERSION;
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem('presensi8g_ota_version');
+        }
       }
     } catch {
-      // Gunakan fallback localStorage / BUILTIN_OTA_VERSION
+      activeVersion = BUILTIN_OTA_VERSION;
     }
   }
 
