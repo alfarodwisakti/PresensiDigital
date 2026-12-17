@@ -17,11 +17,15 @@ interface BundleInfo {
   version: string;
 }
 
+interface PluginListenerHandle {
+  remove: () => Promise<void> | void;
+}
+
 interface AppPlugin {
   addListener: (
     eventName: 'appUrlOpen',
     listenerFunc: (event: { url: string }) => void
-  ) => Promise<{ remove: () => Promise<void> }>;
+  ) => PluginListenerHandle | Promise<PluginListenerHandle>;
 }
 
 interface BrowserPlugin {
@@ -57,7 +61,7 @@ interface CapacitorUpdaterPlugin {
   addListener?: (
     eventName: 'download',
     listenerFunc: (event: { percent?: number }) => void
-  ) => Promise<{ remove: () => Promise<void> }>;
+  ) => PluginListenerHandle | Promise<PluginListenerHandle>;
 }
 
 interface CapacitorPluginMap {
@@ -211,7 +215,7 @@ export function registerNativeAuthCallbackListener(
   let removed = false;
   let lastHandledUrl = '';
   let lastHandledAt = 0;
-  let capacitorHandle: { remove: () => Promise<void> } | null = null;
+  let capacitorHandle: PluginListenerHandle | null = null;
 
   const dispatchIfValid = (rawUrl: string | null | undefined) => {
     if (removed || !rawUrl || !rawUrl.startsWith('id.my.ayopresensi.app://')) {
@@ -253,23 +257,29 @@ export function registerNativeAuthCallbackListener(
   document.addEventListener('visibilitychange', onResumeCheck);
   window.addEventListener('focus', checkPendingFromAndroid);
 
-  // Jalur 2 (cadangan): listener resmi Capacitor App
+  // Jalur 2 (cadangan): listener resmi Capacitor App (native-bridge mengembalikan objek langsung, bukan Promise)
   const appPlugin = getCapacitorPlugin<AppPlugin>('App');
   if (appPlugin && typeof appPlugin.addListener === 'function') {
-    void appPlugin
-      .addListener('appUrlOpen', (event) => {
-        dispatchIfValid(event?.url);
-      })
-      .then((listenerHandle) => {
-        if (removed) {
-          void listenerHandle.remove();
-        } else {
-          capacitorHandle = listenerHandle;
-        }
-      })
-      .catch(() => {
-        // Abaikan jika plugin App tidak tersedia
-      });
+    try {
+      void Promise.resolve(
+        appPlugin.addListener('appUrlOpen', (event) => {
+          dispatchIfValid(event?.url);
+        })
+      )
+        .then((listenerHandle) => {
+          if (!listenerHandle || typeof listenerHandle.remove !== 'function') return;
+          if (removed) {
+            void Promise.resolve(listenerHandle.remove()).catch(() => undefined);
+          } else {
+            capacitorHandle = listenerHandle;
+          }
+        })
+        .catch(() => {
+          // Abaikan jika plugin App tidak tersedia
+        });
+    } catch {
+      // Abaikan jika plugin App gagal mendaftarkan listener
+    }
   }
 
   return () => {
@@ -280,7 +290,7 @@ export function registerNativeAuthCallbackListener(
       delete win.__handleNativeOAuthCallback;
     }
     if (capacitorHandle) {
-      void capacitorHandle.remove();
+      void Promise.resolve(capacitorHandle.remove()).catch(() => undefined);
     }
   };
 }
@@ -383,7 +393,7 @@ export async function checkAndApplySilentOtaUpdate(
     return false;
   }
 
-  let listenerHandle: { remove: () => Promise<void> } | null = null;
+  let listenerHandle: PluginListenerHandle | null = null;
   try {
     const res = await fetch(
       `https://api.github.com/repos/${OTA_GITHUB_REPO}/releases/tags/ota-latest`,
@@ -509,7 +519,7 @@ export async function checkAndApplySilentOtaUpdate(
     });
   } finally {
     if (listenerHandle) {
-      void listenerHandle.remove().catch(() => undefined);
+      void Promise.resolve(listenerHandle.remove()).catch(() => undefined);
     }
     onStatus?.(null);
   }
