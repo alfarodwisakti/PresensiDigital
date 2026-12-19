@@ -1,4 +1,4 @@
-const CACHE_NAME = 'presensi-8g-pwa-v3';
+const CACHE_NAME = 'presensi-8g-pwa-v4';
 const MODEL_CACHE_NAME = 'presensi-8g-ai-models-v1';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE_ASSETS = [
@@ -11,7 +11,6 @@ const PRECACHE_ASSETS = [
 function isAiModelAsset(pathname) {
   return (
     pathname.startsWith('/mediapipe/') ||
-    pathname.startsWith('/face-models/') ||
     pathname.startsWith('/models/') ||
     pathname.endsWith('.wasm') ||
     pathname.endsWith('.task') ||
@@ -45,16 +44,14 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/auth') || url.pathname.startsWith('/.well-known')) return;
 
-  // Cache-First untuk model AI (FaceLandmarker 3D, ResNet-34, WASM) agar pemuatan ulang < 300ms
   if (isAiModelAsset(url.pathname)) {
     event.respondWith(
       caches.open(MODEL_CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const response = await fetch(request);
-        if (response && response.status === 200 && response.type === 'basic') {
+        if (response.ok) {
           cache.put(request, response.clone());
         }
         return response;
@@ -65,7 +62,10 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match(OFFLINE_URL))
+      fetch(request).catch(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        return (await cache.match(OFFLINE_URL)) || Response.error();
+      })
     );
     return;
   }
@@ -73,9 +73,9 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.status === 200 && response.type === 'basic') {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        if (response.ok && (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/'))) {
+          const cloned = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, cloned));
         }
         return response;
       })
