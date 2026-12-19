@@ -109,6 +109,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
   const samplesRef = useRef<Face3dBiometricSample[]>([]);
   const scanningRef = useRef(false);
   const attendanceRequestRef = useRef(false);
+  const unmatchedCooldownUntilRef = useRef(0);
   const cameraStartRequestRef = useRef(false);
 
   useEffect(() => {
@@ -315,24 +316,46 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
     };
   }, [session, stopCamera, token]);
 
+  const isHardSessionError = (message: string): boolean => {
+    const lower = message.toLowerCase();
+    return (
+      lower.includes('tenggat') ||
+      lower.includes('berakhir') ||
+      lower.includes('ditutup') ||
+      lower.includes('kedaluwarsa') ||
+      lower.includes('tidak aktif') ||
+      lower.includes('tautan sesi') ||
+      lower.includes('belum dibuka')
+    );
+  };
+
   const verifyAttendance = async (sample: Face3dBiometricSample) => {
     if (attendanceRequestRef.current) return;
     attendanceRequestRef.current = true;
-    stopCamera();
-    if (isFullscreen) void exitFullscreen();
     setSubmitting(true);
-    setScanStatus('Mencocokkan geometri 3D Face Mesh dengan data terdaftar di server...');
-    setSubmission(null);
+    setScanStatus('Memeriksa kecocokan 3D Face Mesh...');
     try {
       const response = await verifyOnlineAttendance(token, sample.descriptor, sample.mesh3d);
       if (!response.success) {
-        setSubmission({
-          message: response.message || 'Wajah tidak dapat diverifikasi. Coba lagi.',
-          error: true
-        });
-        playFeedbackSound(false);
+        const msg = response.message || '';
+        if (isHardSessionError(msg)) {
+          stopCamera();
+          if (isFullscreen) void exitFullscreen();
+          setSubmission({
+            message: msg,
+            error: true
+          });
+          playFeedbackSound(false);
+          return;
+        }
+        // Wajah belum cocok: jangan hentikan kamera dan jangan tampilkan popup error — lanjut memindai diam-diam
+        samplesRef.current = [];
+        unmatchedCooldownUntilRef.current = Date.now() + 600;
+        setScanStatus('Posisikan wajah di tengah kamera untuk pemetaan 3D.');
         return;
       }
+      stopCamera();
+      if (isFullscreen) void exitFullscreen();
       setVerifiedAttendance({
         descriptor: sample.descriptor,
         mesh3d: sample.mesh3d,
@@ -340,11 +363,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
       });
       playFeedbackSound(true);
     } catch {
-      setSubmission({
-        message: 'Tidak dapat menghubungi server presensi. Periksa koneksi lalu coba lagi.',
-        error: true
-      });
-      playFeedbackSound(false);
+      // Gangguan jaringan sesaat saat memindai: lanjutkan pemindaian tanpa popup error yang mengganggu
+      samplesRef.current = [];
+      unmatchedCooldownUntilRef.current = Date.now() + 1000;
+      setScanStatus('Posisikan wajah di tengah kamera untuk pemetaan 3D.');
     } finally {
       attendanceRequestRef.current = false;
       setSubmitting(false);
@@ -434,6 +456,10 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
         return 'tracking';
       }
 
+      if (attendanceRequestRef.current || Date.now() < unmatchedCooldownUntilRef.current) {
+        return 'tracking';
+      }
+
       if (!isFaceRecognitionModelReady()) {
         setScanStatus('Jaring 3D terkunci · Menyiapkan mesin pencocokan wajah...');
       }
@@ -468,13 +494,11 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
           : `Tahan posisi wajah tetap stabil (${samplesRef.current.length}/${VERIFICATION_REQUIRED_SAMPLES})...`
       );
       return 'locked';
-    } catch (scanError) {
-      stopCamera();
-      if (isFullscreen) void exitFullscreen();
-      const detail =
-        scanError instanceof Error ? scanError.message : 'Kesalahan tidak diketahui.';
-      setSubmission({ message: `Pemindaian 3D Face Mesh gagal: ${detail}`, error: true });
-      return 'idle';
+    } catch {
+      samplesRef.current = [];
+      unmatchedCooldownUntilRef.current = Date.now() + 500;
+      setScanStatus('Posisikan wajah di tengah kamera untuk pemetaan 3D.');
+      return 'tracking';
     }
   };
 
@@ -706,11 +730,11 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
                     </div>
                   )}
 
-                  {(cameraStarting || submitting) && (
+                  {cameraStarting && (
                     <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65">
                       <p className="flex items-center gap-2 rounded-xl bg-slate-950/90 px-4 py-2 text-sm font-semibold text-white">
                         <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-sky-300" />
-                        {submitting ? 'Memeriksa 3D Face Mesh...' : 'Membuka kamera...'}
+                        Membuka kamera...
                       </p>
                     </div>
                   )}
