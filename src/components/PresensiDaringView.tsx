@@ -227,7 +227,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
 
   const publicOrigin = getPublicWebOrigin();
   const sessionUrl = session
-    ? `${publicOrigin}/#presensiDaring=${encodeURIComponent(session.sessionCode || session.token)}`
+    ? `${publicOrigin}/daring?presensiDaring=${encodeURIComponent(session.sessionCode || session.token)}`
     : '';
   const shareSubject = session?.attendanceMode === 'perMapel'
     ? `Mapel ${session.mapel || 'yang dijadwalkan'}`

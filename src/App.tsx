@@ -106,28 +106,38 @@ export default function App() {
   const [devClockPanelOpen, setDevClockPanelOpen] = useState(false);
   const brandClickCount = useRef(0);
   const brandClickTimer = useRef<number | null>(null);
+  const readAttendanceTokenFromLocation = (): string | null => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const fromQuery = searchParams.get('presensiDaring') || searchParams.get('token');
+    if (fromQuery && fromQuery.trim()) return fromQuery.trim();
+    const fromHash = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring');
+    return fromHash && fromHash.trim() ? fromHash.trim() : null;
+  };
+
   const [attendanceToken, setAttendanceToken] = useState<string | null>(() =>
-    new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring')
+    readAttendanceTokenFromLocation()
   );
 
   useEffect(() => {
-    const syncTokenFromHash = () => {
-      setAttendanceToken(
-        new URLSearchParams(window.location.hash.replace(/^#/, '')).get('presensiDaring')
-      );
+    const syncTokenFromLocation = () => {
+      setAttendanceToken(readAttendanceTokenFromLocation());
     };
-    window.addEventListener('hashchange', syncTokenFromHash);
-    return () => window.removeEventListener('hashchange', syncTokenFromHash);
+    window.addEventListener('hashchange', syncTokenFromLocation);
+    window.addEventListener('popstate', syncTokenFromLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncTokenFromLocation);
+      window.removeEventListener('popstate', syncTokenFromLocation);
+    };
   }, []);
 
   const handleEnterOnlineAttendance = (token: string) => {
     setAttendanceToken(token);
-    window.history.replaceState(null, '', `#presensiDaring=${encodeURIComponent(token)}`);
+    window.history.replaceState(null, '', `/daring?presensiDaring=${encodeURIComponent(token)}`);
   };
 
   const handleExitOnlineAttendance = () => {
     setAttendanceToken(null);
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    window.history.replaceState(null, '', '/');
   };
   const effectiveRole = getEffectiveUiRole(user);
   const isTeacher = isTeacherRole(effectiveRole);
