@@ -1,2 +1,19 @@
-(empty)
-node_modules
+# Dependencies & build outputs
+node_modules/
+dist/
+dist.zip
+*.apk
+
+# Environment secrets (tetap simpan .env.example sebagai templat)
+.env
+.env.*
+!.env.example
+
+# Native build folders
+android/
+ios/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
