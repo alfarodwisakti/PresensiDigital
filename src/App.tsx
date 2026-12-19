@@ -162,7 +162,7 @@ export default function App() {
     window.history.replaceState(null, '', '/');
   };
   const effectiveRole = getEffectiveUiRole(user);
-  const isTeacher = isTeacherRole(effectiveRole);
+  const isActualTeacher = isTeacherRole(user?.role);
 
   // Muat Lenis & GSAP secara dinamis hanya setelah user masuk (tidak membebani halaman Login)
   useEffect(() => {
@@ -467,7 +467,7 @@ export default function App() {
             <Suspense fallback={<PageLoadingFallback />}>
               <MotionPage key={currentTab}>
                 <div className="page-enter">
-                  {currentTab === 'dashboard' && (isTeacher
+                  {currentTab === 'dashboard' && (isActualTeacher
                     ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
                     : <DashboardView onNavigate={handleSelectTab} userRole={effectiveRole} />)}
                   {(currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel') && (

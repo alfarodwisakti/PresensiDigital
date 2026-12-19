@@ -13,7 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { UserSession } from '../types';
-import { getDisplayRoleLabel, getEffectiveUiRole, isTeacherRole } from '../services/api';
+import { getDisplayRoleLabel, getEffectiveUiRole, getTeacherAdminViewOverride, isTeacherRole } from '../services/api';
 
 export type NavTab =
   | 'dashboard'
@@ -122,6 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const effectiveRole = getEffectiveUiRole(user);
   const isTeacher = isTeacherRole(effectiveRole);
+  const isPriorityTeacher = Boolean(getTeacherAdminViewOverride(user));
   const displayRoleLabel = getDisplayRoleLabel(user);
 
   const visibleNavItems =
@@ -150,7 +151,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ? { ...item, label: 'Rekap Mapel', shortLabel: 'Rekap', desc: 'Rekap mapel Anda' }
               : item
       )
-    : visibleNavItems;
+    : isPriorityTeacher
+      ? visibleNavItems.map((item) =>
+          item.id === 'dashboard'
+            ? { ...item, label: 'Ruang Guru', shortLabel: 'Guru', desc: 'Jadwal mengajar aktif' }
+            : item
+        )
+      : visibleNavItems;
 
   const isItemActive = (id: NavTab) => {
     if (id === 'presensi') {
