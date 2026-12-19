@@ -67,23 +67,30 @@ jobs:
           VITE_OTA_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
-      - name: Patch model wajah .bin & buat paket OTA dist.zip
+      - name: Rampingkan aset dist/ untuk APK & buat paket OTA dist.zip
         shell: python
         run: |
-          import re
+          import shutil
           import zipfile
           from pathlib import Path
 
-          # 1. Beri ekstensi .bin pada shard model face-api.js agar Capacitor tidak mengembalikan index.html
-          fm_dir = Path("dist/face-models")
-          if fm_dir.exists():
-              for shard in list(fm_dir.glob("*-shard*")):
-                  if shard.is_file() and not shard.name.endswith(".bin"):
-                      shard.rename(shard.with_name(shard.name + ".bin"))
-              for mf in fm_dir.glob("*-weights_manifest.json"):
-                  txt = mf.read_text()
-                  txt = re.sub(r'("[^"]*-shard\d+")', lambda m: m.group(1)[:-1] + '.bin"', txt)
-                  mf.write_text(txt)
+          # 1. Buang aset khusus web / duplikat / model lama agar ukuran APK & OTA turun drastis (~14-17 MB)
+          for rel_dir in ("dist/barcode-template", "dist/face-models", "dist/og-mapel"):
+              p = Path(rel_dir)
+              if p.is_dir():
+                  shutil.rmtree(p)
+          for rel_file in (
+              "dist/og-website.jpg",
+              "dist/og-presensi-daring.jpg",
+              "dist/robots.txt",
+              "dist/_headers",
+              "dist/sw.js",
+              "dist/offline.html",
+              "dist/PRESENSI DIGITAL.xlsx",
+          ):
+              p = Path(rel_file)
+              if p.is_file():
+                  p.unlink()
 
           # 2. Bungkus seluruh isi dist/ ke dist.zip (index.html tepat di root ZIP) untuk OTA Live Update
           dist_dir = Path("dist")
