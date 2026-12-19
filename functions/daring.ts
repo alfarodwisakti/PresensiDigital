@@ -45,7 +45,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const ogDescription = codeLabel
     ? `Klik tautan ini untuk melakukan presensi daring Kelas 8.G SMP Negeri 18 Padang (Kode Sesi: ${codeLabel}) dengan verifikasi wajah 3D dan lokasi.`
     : 'Klik tautan ini untuk melakukan presensi daring Kelas 8.G SMP Negeri 18 Padang dengan verifikasi wajah 3D dan lokasi secara langsung.';
-  const ogImage = `${origin}/og-presensi-daring.jpg`;
+  const ogImage = `${origin}/og-presensi-daring.jpg?v=2`;
   const ogUrl = url.toString();
 
   const indexResp = await context.env.ASSETS.fetch(new URL('/', url));
