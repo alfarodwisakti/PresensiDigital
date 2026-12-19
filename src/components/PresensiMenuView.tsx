@@ -1,10 +1,21 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { ClipboardCheck, Globe, ScanFace } from 'lucide-react';
-import { PresensiView } from './PresensiView';
-import { PresensiDaringView } from './PresensiDaringView';
-import { PresensiMapelView } from './PresensiMapelView';
 import { isTeacherRole } from '../services/api';
 import type { NavTab } from './Sidebar';
+
+const PresensiView = lazy(() => import('./PresensiView').then((m) => ({ default: m.PresensiView })));
+const PresensiDaringView = lazy(() =>
+  import('./PresensiDaringView').then((m) => ({ default: m.PresensiDaringView }))
+);
+const PresensiMapelView = lazy(() =>
+  import('./PresensiMapelView').then((m) => ({ default: m.PresensiMapelView }))
+);
+
+const SectionLoadingFallback = () => (
+  <div role="status" aria-live="polite" className="surface-card flex min-h-[240px] items-center justify-center p-6 text-sm font-medium text-slate-600">
+    Memuat modul presensi...
+  </div>
+);
 
 interface PresensiMenuViewProps {
   activeTab: NavTab;
@@ -108,11 +119,13 @@ export const PresensiMenuView: React.FC<PresensiMenuViewProps> = ({
         </nav>
       )}
 
-      {section === 'daily' && <PresensiView />}
-      {section === 'online' && <PresensiDaringView userRole={userRole} currentUsername={currentUsername} />}
-      {section === 'subject' && (
-        <PresensiMapelView guruNama={guruNama} userRole={userRole} />
-      )}
+      <Suspense fallback={<SectionLoadingFallback />}>
+        {section === 'daily' && <PresensiView />}
+        {section === 'online' && <PresensiDaringView userRole={userRole} currentUsername={currentUsername} />}
+        {section === 'subject' && (
+          <PresensiMapelView guruNama={guruNama} userRole={userRole} />
+        )}
+      </Suspense>
     </div>
   );
 };

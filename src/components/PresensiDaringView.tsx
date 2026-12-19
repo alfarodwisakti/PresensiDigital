@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Globe, KeyRound, Link2, Loader2, MessageCircle, QrCode, ShieldCheck, XCircle } from 'lucide-react';
 import { formatSessionCode } from '../services/sessionCode';
+import { resolveSubjectKey } from '../services/subjectThemes';
 import {
   closeOnlineAttendanceSession,
   createOnlineAttendanceSession,
@@ -226,20 +227,29 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
   }, [session?.token, session?.expiresAt]);
 
   const publicOrigin = getPublicWebOrigin();
+  const sessionMapelKey =
+    session?.attendanceMode === 'perMapel' && session.mapel
+      ? resolveSubjectKey(session.mapel)
+      : null;
   const sessionUrl = session
-    ? `${publicOrigin}/daring?presensiDaring=${encodeURIComponent(session.sessionCode || session.token)}`
+    ? `${publicOrigin}/daring?presensiDaring=${encodeURIComponent(session.sessionCode || session.token)}${
+        sessionMapelKey && sessionMapelKey !== 'umum'
+          ? `&mapel=${encodeURIComponent(sessionMapelKey)}`
+          : ''
+      }`
     : '';
   const shareSubject = session?.attendanceMode === 'perMapel'
     ? `Mapel ${session.mapel || 'yang dijadwalkan'}`
     : `kelas ${session?.kelas || DEFAULT_KELAS}`;
   const shareMessage = session
     ? [
-        `Ananda semua silahkan lakukan Presensi kehadiran ${shareSubject} pada hari ini melalui scan wajah.`,
+        sessionUrl,
+        '',
+        `Ananda semua silakan lakukan Presensi kehadiran ${shareSubject} melalui scan wajah.`,
         `Tenggat waktu: ${formatWibDateTime(session.expiresAt)} WIB`,
         ...(session.sessionCode
-          ? [`Kode Sesi (buka ${publicOrigin} tanpa login): *${formatSessionCode(session.sessionCode)}*`]
-          : []),
-        `Atau klik tautan langsung:\n${sessionUrl}`
+          ? [`Kode Sesi: *${formatSessionCode(session.sessionCode)}*`]
+          : [])
       ].join('\n')
     : '';
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;

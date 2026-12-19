@@ -3,30 +3,39 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Sidebar, NavTab } from './components/Sidebar';
-import { DashboardView } from './components/DashboardView';
-import { GuruDashboardView } from './components/GuruDashboardView';
-import { PresensiMenuView } from './components/PresensiMenuView';
-import { RekapView } from './components/RekapView';
-import { SiswaView } from './components/SiswaView';
-import { RandomCallView } from './components/RandomCallView';
-import { SettingsView } from './components/SettingsView';
-import { RulesView } from './components/RulesView';
+import React, { Suspense, lazy, useState, useEffect, useRef } from 'react';
+import type { NavTab } from './components/Sidebar';
 import { LoginView } from './components/LoginView';
-import { PresensiDaringSiswaView } from './components/PresensiDaringSiswaView';
-import { DevClockPanel } from './components/DevClockPanel';
 import { AppUpdatePopup } from './components/AppUpdatePopup';
-import { OfflineQueueBanner } from './components/OfflineQueueBanner';
 import { registerNativeAuthCallbackListener } from './services/nativeBridge';
 import { getSession, clearSession, saveSession, isTeacherRole, getEffectiveUiRole } from './services/api';
-import { preloadFaceEngines } from './services/facePreload';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
-import { MotionPage } from './components/MotionPage';
-import Lenis from 'lenis';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
+
+// Lazy-load semua tampilan berat agar halaman Login tampil instan (<200 KB JS awal)
+const Sidebar = lazy(() => import('./components/Sidebar').then((m) => ({ default: m.Sidebar })));
+const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const GuruDashboardView = lazy(() => import('./components/GuruDashboardView').then((m) => ({ default: m.GuruDashboardView })));
+const PresensiMenuView = lazy(() => import('./components/PresensiMenuView').then((m) => ({ default: m.PresensiMenuView })));
+const RekapView = lazy(() => import('./components/RekapView').then((m) => ({ default: m.RekapView })));
+const SiswaView = lazy(() => import('./components/SiswaView').then((m) => ({ default: m.SiswaView })));
+const RandomCallView = lazy(() => import('./components/RandomCallView').then((m) => ({ default: m.RandomCallView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const RulesView = lazy(() => import('./components/RulesView').then((m) => ({ default: m.RulesView })));
+const PresensiDaringSiswaView = lazy(() =>
+  import('./components/PresensiDaringSiswaView').then((m) => ({ default: m.PresensiDaringSiswaView }))
+);
+const DevClockPanel = lazy(() => import('./components/DevClockPanel').then((m) => ({ default: m.DevClockPanel })));
+const OfflineQueueBanner = lazy(() =>
+  import('./components/OfflineQueueBanner').then((m) => ({ default: m.OfflineQueueBanner }))
+);
+const MotionPage = lazy(() => import('./components/MotionPage').then((m) => ({ default: m.MotionPage })));
+
+const PageLoadingFallback = () => (
+  <div role="status" aria-live="polite" className="min-h-[45vh] flex items-center justify-center text-slate-600 text-sm font-medium">
+    Memuat halaman...
+  </div>
+);
 
 interface PresensiErrorBoundaryState {
   error: Error | null;
@@ -77,8 +86,6 @@ const VALID_TABS: readonly NavTab[] = [
   'settings'
 ];
 
-gsap.registerPlugin(ScrollTrigger);
-
 function readSavedTab(): NavTab {
   try {
     const saved = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
@@ -89,6 +96,20 @@ function readSavedTab(): NavTab {
     // Abaikan jika penyimpanan lokal dibatasi
   }
   return 'dashboard';
+}
+
+function hasPendingOAuthCallbackInUrl(): boolean {
+  try {
+    const search = window.location.search || '';
+    const hash = window.location.hash || '';
+    return (
+      search.includes('code=') ||
+      hash.includes('access_token=') ||
+      hash.includes('refresh_token=')
+    );
+  } catch {
+    return false;
+  }
 }
 
 export default function App() {
@@ -102,7 +123,8 @@ export default function App() {
   });
   const [currentTab, setCurrentTab] = useState<NavTab>(() => readSavedTab());
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [isReady, setIsReady] = useState(false);
+  // Jangan tahan render pertama di halaman Login jika tidak ada callback OAuth yang sedang diproses
+  const [isReady, setIsReady] = useState<boolean>(() => !hasPendingOAuthCallbackInUrl());
   const [devClockPanelOpen, setDevClockPanelOpen] = useState(false);
   const brandClickCount = useRef(0);
   const brandClickTimer = useRef<number | null>(null);
@@ -142,23 +164,43 @@ export default function App() {
   const effectiveRole = getEffectiveUiRole(user);
   const isTeacher = isTeacherRole(effectiveRole);
 
+  // Muat Lenis & GSAP secara dinamis hanya setelah user masuk (tidak membebani halaman Login)
   useEffect(() => {
+    if (!user || attendanceToken !== null) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    const lenis = new Lenis({ autoRaf: false, smoothWheel: true });
-    const updateScrollTrigger = () => ScrollTrigger.update();
-    const updateLenis = (time: number) => lenis.raf(time * 1000);
-    const unsubscribe = lenis.on('scroll', updateScrollTrigger);
+    let cancelled = false;
+    let cleanup: (() => void) | undefined;
 
-    gsap.ticker.add(updateLenis);
-    gsap.ticker.lagSmoothing(0);
+    void Promise.all([
+      import('lenis'),
+      import('gsap'),
+      import('gsap/ScrollTrigger')
+    ])
+      .then(([{ default: Lenis }, { default: gsap }, { ScrollTrigger }]) => {
+        if (cancelled) return;
+        gsap.registerPlugin(ScrollTrigger);
+        const lenis = new Lenis({ autoRaf: false, smoothWheel: true });
+        const updateScrollTrigger = () => ScrollTrigger.update();
+        const updateLenis = (time: number) => lenis.raf(time * 1000);
+        const unsubscribe = lenis.on('scroll', updateScrollTrigger);
+
+        gsap.ticker.add(updateLenis);
+        gsap.ticker.lagSmoothing(0);
+
+        cleanup = () => {
+          unsubscribe();
+          gsap.ticker.remove(updateLenis);
+          lenis.destroy();
+        };
+      })
+      .catch(() => undefined);
 
     return () => {
-      unsubscribe();
-      gsap.ticker.remove(updateLenis);
-      lenis.destroy();
+      cancelled = true;
+      cleanup?.();
     };
-  }, []);
+  }, [user, attendanceToken]);
 
   const handleSelectTab = (tab: NavTab) => {
     setCurrentTab(tab);
@@ -344,7 +386,9 @@ export default function App() {
       attendanceToken !== null ||
       !['presensi', 'presensi-daring', 'siswa'].includes(currentTab)
     ) return;
-    preloadFaceEngines();
+    void import('./services/facePreload')
+      .then((m) => m.preloadFaceEngines())
+      .catch(() => undefined);
   }, [attendanceToken, currentTab, isReady, user]);
 
   const handleLogout = async () => {
@@ -383,7 +427,11 @@ export default function App() {
   }
 
   if (attendanceToken !== null) {
-    return <PresensiDaringSiswaView token={attendanceToken} onBackToLogin={handleExitOnlineAttendance} />;
+    return (
+      <Suspense fallback={<PageLoadingFallback />}>
+        <PresensiDaringSiswaView token={attendanceToken} onBackToLogin={handleExitOnlineAttendance} />
+      </Suspense>
+    );
   }
 
   if (!user) {
@@ -402,46 +450,50 @@ export default function App() {
       </a>
 
       <div className="relative z-10 flex min-h-[100dvh] flex-col">
-        <Sidebar
-          currentTab={currentTab}
-          onSelectTab={handleSelectTab}
-          user={user}
-          onLogout={handleLogout}
-          mobileOpen={mobileOpen}
-          setMobileOpen={setMobileOpen}
-          onBrandTrigger={import.meta.env.DEV ? handleDevClockTrigger : undefined}
-        />
+        <Suspense fallback={<div className="h-16 border-b border-slate-200/80 bg-white/80" />}>
+          <Sidebar
+            currentTab={currentTab}
+            onSelectTab={handleSelectTab}
+            user={user}
+            onLogout={handleLogout}
+            mobileOpen={mobileOpen}
+            setMobileOpen={setMobileOpen}
+            onBrandTrigger={import.meta.env.DEV ? handleDevClockTrigger : undefined}
+          />
+        </Suspense>
 
         <main id="main-content" tabIndex={-1} className="relative flex-1 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 lg:px-6 lg:pb-12 outline-none">
           <div className="mx-auto max-w-7xl">
-            <MotionPage key={currentTab}>
-              <div className="page-enter">
-                {currentTab === 'dashboard' && (isTeacher
-                  ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
-                  : <DashboardView onNavigate={handleSelectTab} userRole={effectiveRole} />)}
-                {(currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel') && (
-                  <PresensiErrorBoundary>
-                    <PresensiMenuView
-                      activeTab={currentTab}
-                      onSelectTab={handleSelectTab}
-                      guruNama={user?.nama || user?.username || 'Guru'}
+            <Suspense fallback={<PageLoadingFallback />}>
+              <MotionPage key={currentTab}>
+                <div className="page-enter">
+                  {currentTab === 'dashboard' && (isTeacher
+                    ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
+                    : <DashboardView onNavigate={handleSelectTab} userRole={effectiveRole} />)}
+                  {(currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel') && (
+                    <PresensiErrorBoundary>
+                      <PresensiMenuView
+                        activeTab={currentTab}
+                        onSelectTab={handleSelectTab}
+                        guruNama={user?.nama || user?.username || 'Guru'}
+                        userRole={effectiveRole}
+                        currentUsername={user?.username}
+                      />
+                    </PresensiErrorBoundary>
+                  )}
+                  {currentTab === 'rekap' && (
+                    <RekapView
                       userRole={effectiveRole}
-                      currentUsername={user?.username}
+                      guruNama={user?.nama || user?.username || 'Guru'}
                     />
-                  </PresensiErrorBoundary>
-                )}
-                {currentTab === 'rekap' && (
-                  <RekapView
-                    userRole={effectiveRole}
-                    guruNama={user?.nama || user?.username || 'Guru'}
-                  />
-                )}
-                {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
-                {currentTab === 'siswa' && <SiswaView />}
-                {currentTab === 'random-call' && <RandomCallView />}
-                {currentTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
-              </div>
-            </MotionPage>
+                  )}
+                  {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
+                  {currentTab === 'siswa' && <SiswaView />}
+                  {currentTab === 'random-call' && <RandomCallView />}
+                  {currentTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
+                </div>
+              </MotionPage>
+            </Suspense>
           </div>
         </main>
 
@@ -453,9 +505,13 @@ export default function App() {
         </footer>
       </div>
       {import.meta.env.DEV && devClockPanelOpen && (
-        <DevClockPanel onClose={() => setDevClockPanelOpen(false)} />
+        <Suspense fallback={null}>
+          <DevClockPanel onClose={() => setDevClockPanelOpen(false)} />
+        </Suspense>
       )}
-      <OfflineQueueBanner />
+      <Suspense fallback={null}>
+        <OfflineQueueBanner />
+      </Suspense>
       <AppUpdatePopup />
     </div>
   );

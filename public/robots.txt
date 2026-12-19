@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /daring
+Disallow: /.env
+Disallow: /.git

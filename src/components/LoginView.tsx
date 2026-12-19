@@ -69,7 +69,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
     e.preventDefault();
     void submitOnlineSessionCode();
   };
-  const logoUrl = new URL('../../LOGO SMP 18 X KELAS 8G.png', import.meta.url).href;
+  const logoUrl = '/icons/logo-brand.webp';
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -353,8 +353,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
               <img
                 src={logoUrl}
                 alt="Logo SMP Negeri 18 Padang dan Kelas 8.G"
-                width={160}
-                height={160}
+                width={144}
+                height={144}
+                decoding="async"
                 fetchPriority="high"
                 className="h-28 w-28 sm:h-36 sm:w-36 rounded-2xl object-cover shadow-md ring-1 ring-slate-200/80"
               />
