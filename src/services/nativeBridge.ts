@@ -6,7 +6,7 @@ export const PUBLIC_WEB_ORIGIN =
 export const NATIVE_OAUTH_REDIRECT_URL = 'id.my.ayopresensi.app://auth-callback';
 
 export const OTA_GITHUB_REPO =
-  ((import.meta.env.VITE_OTA_GITHUB_REPO as string | undefined) || 'alfarodwisakti/PresensiDigital')
+  ((import.meta.env.VITE_OTA_GITHUB_REPO as string | undefined) || 'alfarodwisakti/Presensi-Digital-OMG')
     .trim();
 
 export const BUILTIN_OTA_VERSION =
