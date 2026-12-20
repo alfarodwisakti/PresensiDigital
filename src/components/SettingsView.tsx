@@ -1163,12 +1163,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {otaApplyMessage && (
-          <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-900">
-            <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0 text-sky-700" />
-            <span>{otaApplyMessage}</span>
-          </div>
-        )}
+        {otaApplyMessage && (() => {
+          const isOtaErr = /gagal|failed|error/i.test(otaApplyMessage);
+          return (
+            <div
+              className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                isOtaErr
+                  ? 'border-rose-200 bg-rose-50 text-rose-900'
+                  : 'border-sky-200 bg-sky-50 text-sky-900'
+              }`}
+            >
+              {isOtaErr ? (
+                <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              ) : (
+                <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+              )}
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{otaApplyMessage}</span>
+            </div>
+          );
+        })()}
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
           <div className="text-[11px] text-slate-500">

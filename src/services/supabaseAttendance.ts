@@ -311,8 +311,10 @@ const studentFromRow = (row: StudentRow): Siswa => ({
   facePoseRegistered: row.face_pose_registered
 });
 
-async function getStudents(kelas: string): Promise<ApiResponse> {
-  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+async function fetchStudentRowsWithVisitorFallback(
+  kelas: string
+): Promise<{ data: StudentRow[] | null; error: string | null }> {
+  if (!supabase) return { data: null, error: 'Supabase belum dikonfigurasi.' };
   const { data, error } = await supabase
     .from('presensi8g_students')
     .select('nomor_qr, barcode, nama, kelas, no_ortu, face_registered, face_mesh_registered, face_pose_registered')
@@ -320,8 +322,26 @@ async function getStudents(kelas: string): Promise<ApiResponse> {
     .eq('kelas', kelas)
     .order('nama');
 
-  if (error) return failure(`Gagal memuat siswa dari Supabase: ${error.message}`);
-  return { success: true, data: (data as StudentRow[]).map(studentFromRow) };
+  if (error) return { data: null, error: error.message };
+  if (Array.isArray(data) && data.length > 0) {
+    return { data: data as StudentRow[], error: null };
+  }
+
+  // Untuk akun Pengunjung (authenticated non-staf), RLS tabel siswa menyembunyikan data sensitif;
+  // gunakan RPC read-only aman yang hanya mengembalikan identitas dasar tanpa no_ortu & biometrik.
+  const { data: visitorData, error: visitorError } = await supabase.rpc('get_visitor_students', {
+    p_kelas: kelas
+  });
+  if (visitorError) {
+    return { data: (data as StudentRow[]) || [], error: null };
+  }
+  return { data: (visitorData as StudentRow[]) || [], error: null };
+}
+
+async function getStudents(kelas: string): Promise<ApiResponse> {
+  const { data, error } = await fetchStudentRowsWithVisitorFallback(kelas);
+  if (error || !data) return failure(`Gagal memuat siswa dari Supabase: ${error || 'Data tidak tersedia.'}`);
+  return { success: true, data: data.map(studentFromRow) };
 }
 
 async function signIn(payload: Record<string, unknown>): Promise<ApiResponse> {
@@ -898,16 +918,13 @@ async function getPeriodReport(payload: Record<string, unknown>): Promise<ApiRes
   const startDate = toIsoDate(payload.mulai || payload.tanggalAwal || payload.dari || '');
   const endDate = toIsoDate(payload.selesai || payload.tanggalAkhir || payload.sampai || '');
   const [studentsResult, attendanceResult] = await Promise.all([
-    supabase
-      .from('presensi8g_students')
-      .select('nomor_qr, barcode, nama, kelas, no_ortu')
-      .eq('active', true)
-      .eq('kelas', kelas)
-      .order('nama'),
+    fetchStudentRowsWithVisitorFallback(kelas),
     getAttendanceRows(kelas, startDate, endDate)
   ]);
 
-  if (studentsResult.error) return failure(`Gagal memuat siswa dari Supabase: ${studentsResult.error.message}`);
+  if (studentsResult.error || !studentsResult.data) {
+    return failure(`Gagal memuat siswa dari Supabase: ${studentsResult.error || 'Data tidak tersedia.'}`);
+  }
   if (attendanceResult.error || !attendanceResult.data) {
     return failure(`Gagal memuat presensi dari Supabase: ${attendanceResult.error}`);
   }

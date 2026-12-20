@@ -14,7 +14,7 @@
     "CapacitorUpdater": {
       "autoUpdate": false,
       "appReadyTimeout": 15000,
-      "responseTimeout": 60
+      "responseTimeout": 180
     }
   }
 }

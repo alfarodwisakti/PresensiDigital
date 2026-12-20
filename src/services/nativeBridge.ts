@@ -456,10 +456,27 @@ export async function checkAndApplySilentOtaUpdate(
       }
     }
 
-    const downloaded = await updater.download({
-      url: bundleUrl,
-      version: remoteVersion
-    });
+    let downloaded: { id?: string; version?: string } | undefined;
+    let lastDownloadErr: unknown = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      if (cancelSignal?.cancelled) break;
+      try {
+        if (attempt > 1) {
+          onStatus?.(`Mencoba ulang unduhan OTA (${attempt}/2)...`);
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+        downloaded = await updater.download({
+          url: bundleUrl,
+          version: remoteVersion
+        });
+        if (downloaded?.id) break;
+      } catch (dlErr) {
+        lastDownloadErr = dlErr;
+      }
+    }
+    if (!downloaded?.id && lastDownloadErr) {
+      throw lastDownloadErr;
+    }
 
     if (cancelSignal?.cancelled) {
       onProgress?.({
