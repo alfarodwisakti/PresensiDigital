@@ -12,6 +12,72 @@ export const OTA_GITHUB_REPO =
 export const BUILTIN_OTA_VERSION =
   ((import.meta.env.VITE_OTA_VERSION as string | undefined) || 'builtin-1.0.3').trim();
 
+const OTA_AUTO_FAIL_COOLDOWN_KEY = 'presensi8g_ota_auto_fail';
+const OTA_AUTO_FAIL_COOLDOWN_MS = 30 * 60 * 1000; // 30 menit
+
+function parseOtaVersionMeta(version?: string | null): { stamp: string | null; sha: string | null } {
+  const clean = (version || '').trim();
+  if (!clean) return { stamp: null, sha: null };
+  // Format standar: YYYY.MM.DD-HHMM-<shortSha>
+  const match = clean.match(/^(\d{4}\.\d{2}\.\d{2}-\d{4})-([a-f0-9]{6,40})$/i);
+  if (match) {
+    return { stamp: match[1], sha: match[2].toLowerCase() };
+  }
+  return { stamp: null, sha: null };
+}
+
+/**
+ * Mengembalikan true HANYA jika remoteVersion benar-benar lebih baru dari localVersion:
+ * - Jika string sama persis -> false
+ * - Jika commit SHA sama -> false (tidak ada commit baru)
+ * - Jika timestamp remote <= timestamp lokal -> false (cegah downgrade ke OTA lebih lama)
+ */
+export function isRemoteOtaNewer(remoteVersion?: string | null, localVersion?: string | null): boolean {
+  const remote = (remoteVersion || '').trim();
+  const local = (localVersion || '').trim();
+  if (!remote) return false;
+  if (!local || local === 'builtin') return true;
+  if (remote === local) return false;
+
+  const r = parseOtaVersionMeta(remote);
+  const l = parseOtaVersionMeta(local);
+  if (r.sha && l.sha && r.sha === l.sha) return false;
+  if (r.stamp && l.stamp) {
+    return r.stamp > l.stamp;
+  }
+  return true;
+}
+
+function isAutoOtaInCooldown(remoteVersion: string): boolean {
+  try {
+    const raw = localStorage.getItem(OTA_AUTO_FAIL_COOLDOWN_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { version?: string; until?: number };
+    return parsed.version === remoteVersion && typeof parsed.until === 'number' && Date.now() < parsed.until;
+  } catch {
+    return false;
+  }
+}
+
+function markAutoOtaFailed(remoteVersion: string): void {
+  try {
+    localStorage.setItem(
+      OTA_AUTO_FAIL_COOLDOWN_KEY,
+      JSON.stringify({ version: remoteVersion, until: Date.now() + OTA_AUTO_FAIL_COOLDOWN_MS })
+    );
+  } catch {
+    // Abaikan jika storage terbatas
+  }
+}
+
+function clearAutoOtaCooldown(): void {
+  try {
+    localStorage.removeItem(OTA_AUTO_FAIL_COOLDOWN_KEY);
+  } catch {
+    // Abaikan
+  }
+}
+
 interface BundleInfo {
   id: string;
   version: string;
@@ -375,7 +441,8 @@ export async function notifyOtaAppReady(): Promise<void> {
 export async function checkAndApplySilentOtaUpdate(
   onStatus?: (message: string | null) => void,
   onProgress?: (progress: UpdateDownloadProgress) => void,
-  cancelSignal?: { cancelled: boolean }
+  cancelSignal?: { cancelled: boolean },
+  options?: { manual?: boolean }
 ): Promise<boolean> {
   if (!isNativeApk()) return false;
   const updater = getCapacitorPlugin<CapacitorUpdaterPlugin>('CapacitorUpdater');
@@ -394,6 +461,7 @@ export async function checkAndApplySilentOtaUpdate(
   }
 
   let listenerHandle: PluginListenerHandle | null = null;
+  let lastRemoteVersion: string | null = null;
   try {
     const res = await fetch(
       `https://api.github.com/repos/${OTA_GITHUB_REPO}/releases/tags/ota-latest`,
@@ -408,6 +476,7 @@ export async function checkAndApplySilentOtaUpdate(
 
     const match = (release.body || '').match(/OTA_VERSION:([A-Za-z0-9._-]+)/);
     const remoteVersion = match?.[1]?.trim();
+    lastRemoteVersion = remoteVersion || null;
     const bundleAsset = (release.assets || []).find((a) => a.name === 'dist.zip');
     const bundleUrl = bundleAsset?.browser_download_url;
     const totalBytes = typeof bundleAsset?.size === 'number' ? bundleAsset.size : 0;
@@ -426,7 +495,14 @@ export async function checkAndApplySilentOtaUpdate(
     }
     const activeVersion = isRunningBuiltin ? BUILTIN_OTA_VERSION : nativeBundleVer;
 
-    if (remoteVersion === BUILTIN_OTA_VERSION || remoteVersion === activeVersion) {
+    if (
+      !isRemoteOtaNewer(remoteVersion, BUILTIN_OTA_VERSION) ||
+      !isRemoteOtaNewer(remoteVersion, activeVersion)
+    ) {
+      return false;
+    }
+
+    if (!options?.manual && isAutoOtaInCooldown(remoteVersion)) {
       return false;
     }
 
@@ -514,6 +590,7 @@ export async function checkAndApplySilentOtaUpdate(
       }
 
       await updater.set({ id: downloaded.id });
+      clearAutoOtaCooldown();
       try {
         localStorage.setItem('presensi8g_ota_version', remoteVersion);
       } catch {
@@ -525,6 +602,9 @@ export async function checkAndApplySilentOtaUpdate(
       return true;
     }
   } catch (err) {
+    if (!options?.manual && typeof lastRemoteVersion === 'string' && lastRemoteVersion) {
+      markAutoOtaFailed(lastRemoteVersion);
+    }
     const errText = err instanceof Error ? err.message : 'Gagal mengunduh pembaruan OTA.';
     onStatus?.(`Gagal menerapkan OTA: ${errText}`);
     onProgress?.({
@@ -656,8 +736,8 @@ export async function getOtaUpdateDetails(): Promise<OtaUpdateDetails> {
     const hasUpdate = Boolean(
       native &&
         remoteVersion &&
-        remoteVersion !== BUILTIN_OTA_VERSION &&
-        remoteVersion !== activeVersion
+        isRemoteOtaNewer(remoteVersion, BUILTIN_OTA_VERSION) &&
+        isRemoteOtaNewer(remoteVersion, activeVersion)
     );
 
     return {
