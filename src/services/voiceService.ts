@@ -20,7 +20,7 @@ export interface PlayVoiceOptions {
 
 const STORAGE_VOICE_ENABLED = 'presensi_studio_voice_enabled';
 const STORAGE_INCLUDE_THANK_YOU = 'presensi_studio_voice_thank_you';
-const VOICE_MODEL_URL = `${import.meta.env.BASE_URL}voices/voice-8g.mp3`;
+const VOICE_MODEL_URL = `${import.meta.env.BASE_URL}voices/voice-8g.mp3?v=2`;
 
 /**
  * Daftar 32 klip nama resmi siswa Kelas 8.G dengan titik potong keheningan (-50 dB) presisi milidetik.
@@ -58,7 +58,11 @@ export const STUDENT_VOICE_CLIPS: ReadonlyArray<VoiceClipSegment> = [
   { id: 's29', label: 'SHAZIA AFARYN ARIVIE', start: 50.484, end: 52.347 },
   { id: 's30', label: 'SYAKIRA PUTRI NEYANDRA', start: 52.377, end: 54.189 },
   { id: 's31', label: 'ZAHRA PUTRI ZANI', start: 54.219, end: 55.717 },
-  { id: 's32', label: 'ZIVAN ANDESTA', start: 55.747, end: 57.089 }
+  { id: 's32', label: 'ZIVAN ANDESTA', start: 55.747, end: 57.089 },
+  { id: 's33', label: 'WELNA KARMILA SARI', start: 60.66, end: 62.195 },
+  { id: 's34', label: 'QUINSYA ZAHLIA ASKA', start: 62.38, end: 64.065 },
+  { id: 's35', label: 'BENING FERISA', start: 64.28, end: 65.45 },
+  { id: 's36', label: 'ASIHA OKSAWEMA', start: 65.68, end: 67.15 }
 ];
 
 export const PHRASE_VOICE_CLIPS = {
