@@ -70,22 +70,20 @@ export default defineConfig(() => {
       target: 'es2020',
       rollupOptions: {
         output: {
+          // Hanya pisahkan pustaka berat mandiri (non-React) agar tidak pernah terjadi
+          // circular chunk dependency antara react / react-dom / scheduler / motion.
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
-            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
-            if (id.includes('@supabase/')) return 'vendor-supabase';
-            if (id.includes('lucide-react')) return 'vendor-icons';
-            if (id.includes('xlsx')) return 'vendor-xlsx';
-            if (id.includes('jspdf') || id.includes('html2canvas')) return 'vendor-pdf';
-            if (id.includes('html5-qrcode') || id.includes('qrcode')) return 'vendor-qr';
-            if (id.includes('gsap') || id.includes('lenis') || id.includes('motion')) return 'vendor-motion';
+            if (id.includes('/xlsx/')) return 'vendor-xlsx';
+            if (id.includes('/jspdf/') || id.includes('/html2canvas/')) return 'vendor-pdf';
+            if (id.includes('/html5-qrcode/') || id.includes('/qrcode/')) return 'vendor-qr';
             return undefined;
           },
         },
       },
     },
     resolve: {
-      dedupe: ['@tensorflow/tfjs-core'],
+      dedupe: ['react', 'react-dom', '@tensorflow/tfjs-core'],
       alias: [
         {
           find: /^@tensorflow\/tfjs-core$/,

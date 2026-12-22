@@ -1,4 +1,4 @@
-const CACHE_NAME = 'presensi-8g-pwa-v4';
+const CACHE_NAME = 'presensi-8g-pwa-v5';
 const MODEL_CACHE_NAME = 'presensi-8g-ai-models-v1';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE_ASSETS = [
@@ -12,8 +12,6 @@ function isAiModelAsset(pathname) {
   return (
     pathname.startsWith('/mediapipe/') ||
     pathname.startsWith('/models/') ||
-    pathname.startsWith('/ort/') ||
-    pathname.startsWith('/voices/') ||
     pathname.endsWith('.wasm') ||
     pathname.endsWith('.task') ||
     pathname.endsWith('.onnx')
@@ -53,7 +51,7 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const response = await fetch(request);
-        if (response.ok && !(response.headers.get('content-type') || '').includes('text/html')) {
+        if (response.ok) {
           cache.put(request, response.clone());
         }
         return response;
