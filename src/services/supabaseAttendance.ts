@@ -1,3 +1,4 @@
+import { clearFaceGalleryCache } from './faceGalleryMatcher';
 import {
   enqueueOfflineAttendance,
   flushOfflineAttendanceQueue,
@@ -1039,7 +1040,7 @@ async function recordAttendance(
   if (response.success && !response.duplicate) {
     // Kirim WhatsApp Fonnte secara asinkron (latar belakang) agar konfirmasi presensi & suara siswa langsung instan (<0,5 dtk)
     const waPayload = {
-      nomorQr: String(payload.nomorQr || response.nomorQr || '').trim(),
+      nomorQr: String(response.nomorQr || payload.nomorQr || '').trim(),
       nama: response.nama,
       status: String(response.status || payload.status || 'Hadir')
     };
@@ -1136,9 +1137,15 @@ export async function callSupabaseAttendanceAPI(
       return getStudents(String(payload.kelas || '8.G'));
     case 'tambahSiswa':
     case 'editSiswa':
-      return saveStudent(action, payload);
+      return saveStudent(action, payload).then((r) => {
+        clearFaceGalleryCache();
+        return r;
+      });
     case 'hapusSiswa':
-      return deactivateStudent(payload);
+      return deactivateStudent(payload).then((r) => {
+        clearFaceGalleryCache();
+        return r;
+      });
     case 'getRekapHarian':
       return getDailyReport(payload);
     case 'getRekapPeriode':

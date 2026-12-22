@@ -76,14 +76,14 @@ runtime.serve(async (request: Request) => {
       tanggal?: string;
     };
 
-    const nomorQr = String(body.nomorQr || '').trim();
+    const nomorQr = String(body.nomorQr || '').trim().replace(/[^\w.\- ]/g, '');
     const status = String(body.status || 'Hadir').trim();
     if (!nomorQr) {
       return respond(400, { success: false, message: 'nomorQr wajib diisi.' });
     }
 
     const studentRes = await fetch(
-      `${supabaseUrl}/rest/v1/presensi8g_students?select=nama,no_ortu&nomor_qr=eq.${encodeURIComponent(nomorQr)}&limit=1`,
+      `${supabaseUrl}/rest/v1/presensi8g_students?select=nama,no_ortu&or=(nomor_qr.ilike.${encodeURIComponent(nomorQr)},barcode.ilike.${encodeURIComponent(nomorQr)})&limit=1`,
       {
         headers: {
           apikey: serviceKey,

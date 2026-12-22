@@ -154,6 +154,13 @@ export const RekapMapelSection: React.FC<RekapMapelSectionProps> = ({ userRole, 
       .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
         void loadMapelRekap();
       })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'presensi8g_subject_attendance' },
+        () => {
+          void loadMapelRekap();
+        }
+      )
       .subscribe();
 
     return () => {

@@ -121,9 +121,13 @@ export function enqueueOfflineAttendance(input: {
   const items = readItems();
   const nomorQr = String(input.nomorQr || '').trim();
   const now = new Date();
-  const tanggal =
-    String(input.tanggal || '').trim() ||
-    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const rawTanggal = String(input.tanggal || '').trim();
+  // Normalisasi ke yyyy-mm-dd (WIB) agar deduplikasi konsisten dengan format dd/mm/yyyy dari UI
+  const dmy = rawTanggal.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
+  const tanggal = dmy
+    ? `${dmy[3]}-${dmy[2]}-${dmy[1]}`
+    : rawTanggal ||
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(now);
   const jam =
     String(input.jam || '').trim() ||
     `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;

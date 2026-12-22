@@ -1,9 +1,4 @@
-import {
-  checkAndApplySilentOtaUpdate,
-  getOtaUpdateDetails,
-  saveBase64FileNatively,
-  type OtaUpdateDetails
-} from '../services/nativeBridge';
+import { saveBase64FileNatively } from '../services/nativeBridge';
 import React, { useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -145,62 +140,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  // Rincian Pembaruan OTA Live Update
-  const [otaDetails, setOtaDetails] = useState<OtaUpdateDetails | null>(null);
-  const [otaLoading, setOtaLoading] = useState<boolean>(false);
-  const [otaApplying, setOtaApplying] = useState<boolean>(false);
-  const [otaApplyMessage, setOtaApplyMessage] = useState<string | null>(null);
-
-  const loadOtaDetails = async () => {
-    setOtaLoading(true);
-    try {
-      const details = await getOtaUpdateDetails();
-      setOtaDetails(details);
-    } finally {
-      setOtaLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void loadOtaDetails();
-  }, []);
-
-  const handleApplyOtaNow = async () => {
-    if (otaApplying) return;
-    setOtaApplying(true);
-    setOtaApplyMessage('Memeriksa & mengunduh paket OTA terbaru...');
-    let lastError: string | null = null;
-    try {
-      const applied = await checkAndApplySilentOtaUpdate(
-        (msg) => {
-          if (msg) setOtaApplyMessage(msg);
-        },
-        (progress) => {
-          if (progress.state === 'downloading' && progress.totalBytes > 0) {
-            const dlMb = (progress.downloadedBytes / (1024 * 1024)).toFixed(1).replace('.', ',');
-            const totMb = (progress.totalBytes / (1024 * 1024)).toFixed(1).replace('.', ',');
-            setOtaApplyMessage(`Mengunduh OTA: ${dlMb} dari ${totMb} MB (${progress.percent}%)...`);
-          } else if (progress.state === 'installing') {
-            setOtaApplyMessage('Menerapkan paket OTA & memuat ulang aplikasi...');
-          } else if (progress.state === 'error') {
-            lastError = progress.message || 'Gagal mengunduh atau menerapkan paket OTA.';
-          }
-        }
-      );
-      if (applied) {
-        setOtaApplyMessage('Pembaruan OTA berhasil diterapkan. Memuat ulang aplikasi...');
-      } else if (lastError) {
-        setOtaApplyMessage(`Pembaruan OTA gagal: ${lastError}`);
-        await loadOtaDetails();
-      } else {
-        setOtaApplyMessage('Aplikasi sudah menggunakan versi OTA terbaru.');
-        await loadOtaDetails();
-      }
-    } finally {
-      setOtaApplying(false);
-    }
-  };
-
   const formatOtaDate = (iso: string | null): string => {
     if (!iso) return '-';
     try {
@@ -214,11 +153,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {
       return iso;
     }
-  };
-
-  const formatOtaSize = (bytes: number | null): string => {
-    if (!bytes || bytes <= 0) return '-';
-    return `${(bytes / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
   };
 
   const normalizedCurrentUsername = currentUsername.trim().toLowerCase();
@@ -1059,156 +993,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             Reset Cache Lokal
           </button>
-        </div>
-      </section>
-
-      {/* Rincian Pembaruan OTA Live Update */}
-      <section className="surface-card space-y-4 p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3.5">
-          <div className="flex items-center gap-2.5 text-sm font-extrabold text-slate-900">
-            <span className="icon-halo flex h-8 w-8 items-center justify-center bg-sky-50 text-sky-700 ring-1 ring-sky-200">
-              <RefreshCw
-                aria-hidden="true"
-                className={`h-4 w-4 ${otaLoading || otaApplying ? 'animate-spin' : ''}`}
-              />
-            </span>
-            <span>Rincian Pembaruan OTA Live Update</span>
-          </div>
-
-          {otaDetails && (
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                otaDetails.hasUpdate
-                  ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
-                  : otaDetails.platform === 'web'
-                    ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200'
-                    : 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
-              }`}
-            >
-              {otaDetails.hasUpdate
-                ? 'Pembaruan Tersedia'
-                : otaDetails.platform === 'web'
-                  ? 'Mode Web (Otomatis Terkini)'
-                  : 'Sudah Versi Terbaru'}
-            </span>
-          )}
-        </div>
-
-        <p className="text-xs leading-relaxed text-slate-600">
-          OTA Live Update memperbarui tampilan dan logika aplikasi secara otomatis dari rilis{' '}
-          <span className="font-semibold text-slate-800">ota-latest</span> tanpa perlu menginstal ulang file APK.
-        </p>
-
-        {otaDetails?.error && (
-          <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-            <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-            <span>{otaDetails.error}</span>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Platform Berjalan
-            </div>
-            <div className="mt-1 text-xs font-bold text-slate-900">
-              {otaDetails?.platform === 'apk'
-                ? 'Aplikasi Android (APK)'
-                : 'Browser Web (Cloudflare Pages)'}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Versi Aktif di Perangkat
-            </div>
-            <div className="mt-1 break-all font-mono text-xs font-bold text-slate-900">
-              {otaDetails?.activeVersion || (otaLoading ? 'Memeriksa...' : '-')}
-            </div>
-            {otaDetails && otaDetails.activeVersion !== otaDetails.builtinVersion && (
-              <div className="mt-0.5 text-[11px] text-slate-500">
-                Bawaan APK: <span className="font-mono">{otaDetails.builtinVersion}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Versi OTA Terbaru (Server)
-            </div>
-            <div className="mt-1 break-all font-mono text-xs font-bold text-sky-900">
-              {otaDetails?.remoteVersion || (otaLoading ? 'Memeriksa...' : '-')}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Waktu Rilis &amp; Ukuran Paket
-            </div>
-            <div className="mt-1 text-xs font-bold text-slate-900">
-              {formatOtaDate(otaDetails?.remotePublishedAt ?? null)}
-              {otaDetails?.bundleSizeBytes ? ` · ${formatOtaSize(otaDetails.bundleSizeBytes)}` : ''}
-            </div>
-          </div>
-        </div>
-
-        {otaDetails?.remoteNotes && (
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-              Catatan Rilis OTA Terbaru
-            </div>
-            <div className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-700">
-              {otaDetails.remoteNotes}
-            </div>
-          </div>
-        )}
-
-        {otaApplyMessage && (() => {
-          const isOtaErr = /gagal|failed|error/i.test(otaApplyMessage);
-          return (
-            <div
-              className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
-                isOtaErr
-                  ? 'border-rose-200 bg-rose-50 text-rose-900'
-                  : 'border-sky-200 bg-sky-50 text-sky-900'
-              }`}
-            >
-              {isOtaErr ? (
-                <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-              ) : (
-                <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
-              )}
-              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{otaApplyMessage}</span>
-            </div>
-          );
-        })()}
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-          <div className="text-[11px] text-slate-500">
-            Terakhir diperiksa: {formatOtaDate(otaDetails?.checkedAt ?? null)}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={otaLoading || otaApplying}
-              onClick={() => void loadOtaDetails()}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
-            >
-              <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${otaLoading ? 'animate-spin' : ''}`} />
-              <span>{otaLoading ? 'Memeriksa...' : 'Periksa Pembaruan'}</span>
-            </button>
-            {otaDetails?.platform === 'apk' && otaDetails.hasUpdate && (
-              <button
-                type="button"
-                disabled={otaApplying}
-                onClick={() => void handleApplyOtaNow()}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-sky-800 active:bg-sky-900 disabled:opacity-50"
-              >
-                <Download aria-hidden="true" className="h-3.5 w-3.5" />
-                <span>{otaApplying ? 'Menerapkan OTA...' : 'Terapkan OTA Sekarang'}</span>
-              </button>
-            )}
-          </div>
         </div>
       </section>
     </div>

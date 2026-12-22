@@ -106,7 +106,7 @@ export const PresensiDaringView: React.FC<PresensiDaringViewProps> = ({ userRole
   const [loadingSchedules, setLoadingSchedules] = useState(isTeacher);
   const [scheduleError, setScheduleError] = useState('');
   const [startsAtInput, setStartsAtInput] = useState(() =>
-    toWibDateTimeInput(Date.now() + 5 * 60 * 1000)
+    toWibDateTimeInput(Date.now())
   );
   const [expiresAtInput, setExpiresAtInput] = useState(() =>
     toWibDateTimeInput(Date.now() + 2 * 60 * 60 * 1000)

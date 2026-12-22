@@ -296,18 +296,32 @@ export function clearSession(): void {
 }
 
 // Date & Time formatting
+function jakartaParts(date: Date): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
+  }).formatToParts(date)) {
+    out[part.type] = part.value;
+  }
+  if (out.hour === "24") out.hour = "00";
+  return out;
+}
+
 export function formatTanggal(date: Date = new Date()): string {
-  const d = String(date.getDate()).padStart(2, "0");
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const y = date.getFullYear();
-  return `${d}/${m}/${y}`;
+  const p = jakartaParts(date);
+  return `${p.day}/${p.month}/${p.year}`;
 }
 
 export function formatJam(date: Date = new Date()): string {
-  const h = String(date.getHours()).padStart(2, "0");
-  const m = String(date.getMinutes()).padStart(2, "0");
-  const s = String(date.getSeconds()).padStart(2, "0");
-  return `${h}:${m}:${s}`;
+  const p = jakartaParts(date);
+  return `${p.hour}:${p.minute}:${p.second}`;
 }
 
 export function normalizeDateString(value: any): string {

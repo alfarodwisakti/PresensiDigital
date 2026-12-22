@@ -8,6 +8,7 @@ import type { NavTab } from './components/Sidebar';
 import { LoginView } from './components/LoginView';
 import { AppUpdatePopup } from './components/AppUpdatePopup';
 import { registerNativeAuthCallbackListener } from './services/nativeBridge';
+import { clearFaceGalleryCache } from './services/faceGalleryMatcher';
 import { getSession, clearSession, saveSession, isTeacherRole, getEffectiveUiRole } from './services/api';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
@@ -163,6 +164,18 @@ export default function App() {
   };
   const effectiveRole = getEffectiveUiRole(user);
   const isActualTeacher = isTeacherRole(user?.role);
+
+  // Batasi tab sesuai peran (mencegah tab tersimpan di localStorage melewati menu)
+  const allowedTabs: readonly NavTab[] | null =
+    user?.role === 'Pengunjung'
+      ? ['dashboard', 'rekap', 'rules']
+      : isTeacherRole(effectiveRole)
+        ? ['dashboard', 'presensi', 'presensi-daring', 'presensi-mapel', 'rekap', 'rules']
+        : null;
+  const safeTab: NavTab = !allowedTabs || allowedTabs.includes(currentTab) ? currentTab : 'dashboard';
+  useEffect(() => {
+    if (safeTab !== currentTab) setCurrentTab(safeTab);
+  }, [safeTab, currentTab]);
 
   // Muat Lenis & GSAP secara dinamis hanya setelah user masuk (tidak membebani halaman Login)
   useEffect(() => {
@@ -397,7 +410,9 @@ export default function App() {
     }
 
     clearSession();
+    clearFaceGalleryCache();
     try {
+      localStorage.removeItem('presensi8g_staff_role_cache_v1');
       localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
       for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
         const key = sessionStorage.key(i);
@@ -452,7 +467,7 @@ export default function App() {
       <div className="relative z-10 flex min-h-[100dvh] flex-col">
         <Suspense fallback={<div className="h-16 border-b border-slate-200/80 bg-white/80" />}>
           <Sidebar
-            currentTab={currentTab}
+            currentTab={safeTab}
             onSelectTab={handleSelectTab}
             user={user}
             onLogout={handleLogout}
@@ -465,15 +480,15 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="relative flex-1 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 lg:px-6 lg:pb-12 outline-none">
           <div className="mx-auto max-w-7xl">
             <Suspense fallback={<PageLoadingFallback />}>
-              <MotionPage key={currentTab}>
+              <MotionPage key={safeTab}>
                 <div className="page-enter">
-                  {currentTab === 'dashboard' && (isActualTeacher
+                  {safeTab === 'dashboard' && (isActualTeacher
                     ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
                     : <DashboardView onNavigate={handleSelectTab} userRole={effectiveRole} />)}
-                  {(currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel') && (
+                  {(safeTab === 'presensi' || safeTab === 'presensi-daring' || safeTab === 'presensi-mapel') && (
                     <PresensiErrorBoundary>
                       <PresensiMenuView
-                        activeTab={currentTab}
+                        activeTab={safeTab}
                         onSelectTab={handleSelectTab}
                         guruNama={user?.nama || user?.username || 'Guru'}
                         userRole={effectiveRole}
@@ -481,16 +496,16 @@ export default function App() {
                       />
                     </PresensiErrorBoundary>
                   )}
-                  {currentTab === 'rekap' && (
+                  {safeTab === 'rekap' && (
                     <RekapView
                       userRole={effectiveRole}
                       guruNama={user?.nama || user?.username || 'Guru'}
                     />
                   )}
-                  {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
-                  {currentTab === 'siswa' && <SiswaView />}
-                  {currentTab === 'random-call' && <RandomCallView />}
-                  {currentTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
+                  {safeTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
+                  {safeTab === 'siswa' && <SiswaView />}
+                  {safeTab === 'random-call' && <RandomCallView />}
+                  {safeTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
                 </div>
               </MotionPage>
             </Suspense>

@@ -37,8 +37,8 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
   const [demoClock, setDemoClock] = useState<DemoClockValue | null>(getDemoClock());
   const [selectedMapel, setSelectedMapel] = useState<string>('');
 
-  const loadSchedule = async () => {
-    setLoading(true);
+  const loadSchedule = async (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
     if (demoClock) {
       setSchedules(getDemoSchedules(guruNama));
       setError('');
@@ -47,7 +47,14 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
       return;
     }
 
-    const response = await getTeacherSchedule();
+    let response: Awaited<ReturnType<typeof getTeacherSchedule>>;
+    try {
+      response = await getTeacherSchedule();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Jadwal mengajar tidak dapat dimuat.');
+      setLoading(false);
+      return;
+    }
     if (response.success && Array.isArray(response.data)) {
       setSchedules(response.data);
       setError('');
@@ -68,7 +75,7 @@ export const GuruDashboardView: React.FC<GuruDashboardViewProps> = ({ guruNama, 
   useEffect(() => {
     const unsubscribe = subscribeToDemoClock(() => setDemoClock(getDemoClock()));
     void loadSchedule();
-    const interval = window.setInterval(() => void loadSchedule(), 60_000);
+    const interval = window.setInterval(() => void loadSchedule(false), 60_000);
     return () => {
       window.clearInterval(interval);
       unsubscribe();
