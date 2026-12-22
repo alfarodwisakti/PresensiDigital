@@ -68,12 +68,14 @@ export default defineConfig(() => {
     plugins: [react(), tailwindcss(), bundleLightweightOrtWasm()],
     build: {
       target: 'es2020',
+      cssCodeSplit: true,
+      modulePreload: { polyfill: false },
       rollupOptions: {
         output: {
-          // Hanya pisahkan pustaka berat mandiri (non-React) agar tidak pernah terjadi
-          // circular chunk dependency antara react / react-dom / scheduler / motion.
+          // Pisahkan pustaka berat mandiri (non-React) agar bundle awal ramping dan cache efektif
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/@supabase/')) return 'vendor-supabase';
             if (id.includes('/xlsx/')) return 'vendor-xlsx';
             if (id.includes('/jspdf/') || id.includes('/html2canvas/')) return 'vendor-pdf';
             if (id.includes('/html5-qrcode/') || id.includes('/qrcode/')) return 'vendor-qr';

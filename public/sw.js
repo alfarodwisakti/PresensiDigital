@@ -1,11 +1,10 @@
-const CACHE_NAME = 'presensi-8g-pwa-v5';
+const CACHE_NAME = 'presensi-8g-pwa-v6';
 const MODEL_CACHE_NAME = 'presensi-8g-ai-models-v1';
 const OFFLINE_URL = '/offline.html';
+// Hanya precache aset esensial ringan agar tidak mengunduh ratusan KB PNG saat load pertama
 const PRECACHE_ASSETS = [
   OFFLINE_URL,
-  '/manifest.json',
-  '/icons/icon-192.png?v=2',
-  '/icons/icon-512.png?v=2'
+  '/manifest.json'
 ];
 
 function isAiModelAsset(pathname) {

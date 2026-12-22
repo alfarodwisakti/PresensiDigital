@@ -1,6 +1,6 @@
 // Cloudflare Pages Middleware:
 // 1. Blokir akses langsung ke file sensitif/konfigurasi (mis. /.env, /.git, /package.json) dengan 404.
-// 2. Cegah SPA fallback mengembalikan text/html untuk berkas aset (/assets/*, *.js, *.css, *.wasm) yang sudah usang.
+// 2. Cegah SPA fallback mengembalikan text/html untuk berkas aset (/assets/*, *.js, *.css, *.wasm, robots.txt, sitemap.xml) yang sudah usang.
 // 3. Pastikan respons HTML (index.html) tidak di-cache secara agresif agar hash JS selalu sinkron dengan deploy terbaru.
 // 4. Tambahkan HTTP security headers standar ke setiap respons web.
 
@@ -33,7 +33,7 @@ const BLOCKED_PREFIXES = [
   '/wp-includes',
 ];
 
-const STATIC_ASSET_RE = /\.(?:js|mjs|cjs|css|wasm|onnx|task|map|json|png|jpg|jpeg|webp|svg|ico|mp3|woff2?)$/i;
+const STATIC_ASSET_RE = /\.(?:js|mjs|cjs|css|wasm|onnx|task|map|json|txt|xml|png|jpg|jpeg|webp|svg|ico|mp3|woff2?)$/i;
 
 function isBlockedPath(pathname: string): boolean {
   const lower = pathname.toLowerCase();
@@ -75,8 +75,6 @@ export async function onRequest(context: MiddlewareContext): Promise<Response> {
   const response = await context.next();
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
 
-  // Jika request aset statis (/assets/*.js, *.css, *.wasm, dll.) malah jatuh ke SPA fallback text/html,
-  // kembalikan 404 yang jelas (tanpa cache) agar browser/CDN tidak pernah menyimpan HTML sebagai modul JS.
   if (
     (pathname.startsWith('/assets/') || STATIC_ASSET_RE.test(pathname)) &&
     contentType.includes('text/html')
@@ -95,7 +93,6 @@ export async function onRequest(context: MiddlewareContext): Promise<Response> {
   const securedHeaders = new Headers(response.headers);
   applySecurityHeaders(securedHeaders);
 
-  // Pastikan dokumen HTML (index.html) selalu fresh dan tidak pernah ter-cache lama di CDN/browser
   if (contentType.includes('text/html') || pathname === '/' || pathname === '/index.html') {
     securedHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
   }

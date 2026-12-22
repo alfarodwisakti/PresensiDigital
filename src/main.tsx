@@ -2,11 +2,15 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
-import {isNativeApk, notifyOtaAppReady} from './services/nativeBridge';
+import {isNativeApk} from './services/nativeBridge';
+
+function isAppMounted(rootEl: HTMLElement | null): boolean {
+  return Boolean(rootEl && rootEl.childElementCount > 0 && !rootEl.querySelector('[data-boot-shell]'));
+}
 
 function renderBootFallback(errorMessage: string): void {
   const rootEl = document.getElementById('root');
-  if (!rootEl || rootEl.childElementCount > 0) return;
+  if (!rootEl || isAppMounted(rootEl)) return;
   const safeMsg = String(errorMessage || 'Terjadi kendala saat memuat aplikasi.')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -48,21 +52,19 @@ function renderBootFallback(errorMessage: string): void {
 
 window.addEventListener('error', (event) => {
   const rootEl = document.getElementById('root');
-  if (rootEl && rootEl.childElementCount === 0) {
+  if (!isAppMounted(rootEl)) {
     renderBootFallback(event.error?.message || event.message || 'Kesalahan runtime saat boot.');
   }
 });
 
 window.addEventListener('unhandledrejection', (event) => {
   const rootEl = document.getElementById('root');
-  if (rootEl && rootEl.childElementCount === 0) {
+  if (!isAppMounted(rootEl)) {
     const reason = event.reason;
     const msg = reason instanceof Error ? reason.message : String(reason || 'Promise gagal saat boot.');
     renderBootFallback(msg);
   }
 });
-
-void notifyOtaAppReady();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   if (isNativeApk()) {
@@ -83,10 +85,19 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
         .catch(() => undefined);
     }
   } else {
+    // Tunda registrasi Service Worker hingga browser idle agar tidak bersaing dengan LCP/TTI awal
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {
-        // Abaikan jika browser tidak mengizinkan registrasi SW
-      });
+      const registerSw = () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {
+          // Abaikan jika browser tidak mengizinkan registrasi SW
+        });
+      };
+      const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
+      if (typeof ric === 'function') {
+        ric(registerSw, { timeout: 3500 });
+      } else {
+        globalThis.setTimeout(registerSw, 2500);
+      }
     });
   }
 }

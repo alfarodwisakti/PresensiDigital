@@ -3,3 +3,5 @@ Allow: /
 Disallow: /daring
 Disallow: /.env
 Disallow: /.git
+
+Sitemap: https://ayopresensi.my.id/sitemap.xml

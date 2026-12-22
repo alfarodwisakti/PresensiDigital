@@ -81,9 +81,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
   const [realtimeState, setRealtimeState] = useState<'connecting' | 'live' | 'setup' | 'offline'>('connecting');
 
   useEffect(() => {
+    // Panel ringkasan kiri hanya tampil di layar desktop (>= 1024px).
+    // Di perangkat mobile, lewati fetch & WebSocket Realtime agar FCP/LCP/TBT jauh lebih cepat.
+    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches) {
+      setStatsLoading(false);
+      return;
+    }
+
     let mounted = true;
     let backendConfigured = false;
     let socketConnected = false;
+    let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
 
     const updateRealtimeState = () => {
       if (!supabase || !backendConfigured) {
@@ -126,28 +134,33 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
       }
     };
 
-    const channel = supabase
-      ?.channel(CLASS_REALTIME_TOPIC)
-      .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
-        void loadLiveStats();
-      })
-      .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'presensi8g_attendance'
-      }, () => {
-        void loadLiveStats();
-      })
-      .subscribe((status) => {
-        if (!mounted) return;
-        socketConnected = status === 'SUBSCRIBED';
-        updateRealtimeState();
-      });
+    // Tunda sedikit hingga render awal selesai agar tidak membebani Total Blocking Time
+    const startTimer = window.setTimeout(() => {
+      if (!mounted) return;
+      channel = supabase
+        ?.channel(CLASS_REALTIME_TOPIC)
+        .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
+          void loadLiveStats();
+        })
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'presensi8g_attendance'
+        }, () => {
+          void loadLiveStats();
+        })
+        .subscribe((status) => {
+          if (!mounted) return;
+          socketConnected = status === 'SUBSCRIBED';
+          updateRealtimeState();
+        }) ?? null;
 
-    void loadLiveStats();
+      void loadLiveStats();
+    }, 900);
 
     return () => {
       mounted = false;
+      window.clearTimeout(startTimer);
       if (channel && supabase) void supabase.removeChannel(channel);
     };
   }, []);
@@ -355,7 +368,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
                 alt="Logo SMP Negeri 18 Padang dan Kelas 8.G"
                 width={144}
                 height={144}
-                decoding="async"
+                decoding="sync"
                 fetchPriority="high"
                 className="h-28 w-28 sm:h-36 sm:w-36 rounded-2xl object-cover shadow-md ring-1 ring-slate-200/80"
               />
@@ -393,7 +406,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
                 </span>
                 <span className="leading-tight">
                   <span className="block text-sm font-extrabold">Presensi Daring Siswa</span>
-                  <span className="block text-[11px] font-medium text-sky-100">
+                  <span className="block text-xs font-medium text-sky-100">
                     Tanpa login · cukup masukkan kode sesi dari guru
                   </span>
                 </span>
@@ -497,7 +510,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onEnterOnl
             </form>
           </div>
 
-          <p className="text-center text-[11px] font-medium text-slate-500">
+          <p className="text-center text-xs font-medium text-slate-500">
             Website by Alfaro
           </p>
         </section>
