@@ -957,11 +957,7 @@ export const PresensiDaringSiswaView: React.FC<PresensiDaringSiswaViewProps> = (
               <p className="text-sm text-slate-700">{submission.message}</p>
               <button
                 type="button"
-                onClick={() => {
-                  setCompleted(false);
-                  setSubmission(null);
-                  setCameraRestartKey((key) => key + 1);
-                }}
+                onClick={onBackToLogin}
                 className="min-h-[44px] w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white hover:bg-sky-800"
               >
                 Selesai

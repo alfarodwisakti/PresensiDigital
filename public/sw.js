@@ -12,6 +12,8 @@ function isAiModelAsset(pathname) {
   return (
     pathname.startsWith('/mediapipe/') ||
     pathname.startsWith('/models/') ||
+    pathname.startsWith('/ort/') ||
+    pathname.startsWith('/voices/') ||
     pathname.endsWith('.wasm') ||
     pathname.endsWith('.task') ||
     pathname.endsWith('.onnx')
@@ -51,7 +53,7 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const response = await fetch(request);
-        if (response.ok) {
+        if (response.ok && !(response.headers.get('content-type') || '').includes('text/html')) {
           cache.put(request, response.clone());
         }
         return response;

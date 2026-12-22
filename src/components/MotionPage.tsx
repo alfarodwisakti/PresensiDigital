@@ -25,7 +25,7 @@ export function MotionPage({ children }: PropsWithChildren) {
         );
         observer.unobserve(card);
       });
-    }, { threshold: 0.12, rootMargin: '0px 0px -24px 0px' });
+    }, { threshold: 0, rootMargin: '0px 0px -24px 0px' });
 
     const removeHoverListeners = cards.map((card) => {
       void animate(card, { opacity: 0, y: 16 }, { duration: 0 });
@@ -53,7 +53,7 @@ export function MotionPage({ children }: PropsWithChildren) {
       parts: Node[];
       originalText: string;
     }> = [];
-    const headings = Array.from(root.querySelectorAll<HTMLElement>('h1, h2'));
+    const headings: HTMLElement[] = []; // tidak memecah teks heading: React memiliki node teks tersebut
 
     headings.forEach((heading) => {
       const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);

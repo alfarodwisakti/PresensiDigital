@@ -18,7 +18,7 @@ export async function fetchCachedOnnxModel(url: string): Promise<Uint8Array> {
         throw new Error(`Gagal mengunduh model AI (${response.status}): ${url}`);
       }
       // Simpan salinan ke Cache API di latar belakang agar kunjungan berikutnya instan
-      void cache.put(url, response.clone()).catch(() => undefined);
+      if (!(response.headers.get('content-type') || '').includes('text/html')) void cache.put(url, response.clone()).catch(() => undefined);
       return new Uint8Array(await response.arrayBuffer());
     } catch {
       // Fallback ke fetch standar bila Cache API diblokir (mis. mode privat)

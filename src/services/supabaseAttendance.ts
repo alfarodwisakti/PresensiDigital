@@ -684,7 +684,7 @@ async function getSubjectAttendanceReport(payload: Record<string, unknown>): Pro
     totalIzin += izin;
     totalSakit += sakit;
     totalAlpa += alpa;
-    const denominator = studentRows.length || riwayatPertemuan.length;
+    const denominator = Math.max(studentRows.length, riwayatPertemuan.length);
     return {
       nomorQr: student.nomor_qr,
       nama: student.nama,
@@ -692,7 +692,7 @@ async function getSubjectAttendanceReport(payload: Record<string, unknown>): Pro
       izin,
       sakit,
       alpa,
-      totalPertemuan: studentRows.length,
+      totalPertemuan: denominator,
       persenHadir: denominator ? Math.round((hadir / denominator) * 100) : 0
     };
   });

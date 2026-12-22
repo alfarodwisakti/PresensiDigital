@@ -143,14 +143,15 @@ export async function resolveSessionInputToToken(rawInput: string): Promise<stri
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
 
-  const urlTokenMatch = trimmed.match(/presensiDaring=(pds_[a-f0-9]{64})/i);
+  const urlTokenMatch = trimmed.match(/(?:presensiDaring|token)=(pds_[a-f0-9]{64})/i);
   if (urlTokenMatch) {
     return urlTokenMatch[1].toLowerCase();
   }
 
-  const urlCodeMatch = trimmed.match(/presensiDaring=([a-z0-9%+\s-]{6,12})/i);
+  const urlCodeMatch = trimmed.match(/(?:presensiDaring|token)=([a-z0-9%+\s-]{6,12})/i);
   if (urlCodeMatch) {
-    const decoded = decodeURIComponent(urlCodeMatch[1]);
+    let decoded = urlCodeMatch[1];
+    try { decoded = decodeURIComponent(decoded); } catch { /* abaikan */ }
     const cleanFromUrl = normalizeSessionCode(decoded);
     if (/^[A-Z0-9]{6}$/.test(cleanFromUrl)) {
       return deriveTokenFromSessionCode(cleanFromUrl);

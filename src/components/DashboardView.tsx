@@ -91,7 +91,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, userRo
       .on('broadcast', { event: CLASS_REALTIME_EVENT }, () => {
         void loadData();
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'presensi8g_attendance' }, () => {
         void loadData();
       })
       .subscribe((status) => {

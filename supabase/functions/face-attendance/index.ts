@@ -363,7 +363,7 @@ async function addSubjectAttendance(
 ): Promise<Record<string, unknown>> {
   if (!session.mapel || !session.guru) throw new Error('Sesi mapel tidak memiliki jadwal yang valid.');
   const { date, time } = wibDateTime();
-  const status = time > '08:00:00' ? 'Terlambat' : 'Hadir';
+  const status = 'Hadir';
   const inserted = await databaseRequest<Array<{ id: string }>>(
     'presensi8g_subject_attendance?on_conflict=attendance_date,kelas,mapel,nomor_qr',
     {

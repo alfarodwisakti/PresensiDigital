@@ -32,6 +32,7 @@ import {
 } from '../services/api';
 import { Siswa, StatusPresensi, MetodePresensi } from '../types';
 import { PresensiWajahHarian } from './PresensiWajahHarian';
+import { KioskPintuKelas } from './KioskPintuKelas';
 import {
   prefetchVoiceAnnouncement,
   speakAttendanceDuplicate,
@@ -64,6 +65,7 @@ export const PresensiView: React.FC = () => {
   const scanSoundUrl = new URL('../../store-scanner-beep-sound-effect.mp3', import.meta.url).href;
 
   const [activeTab, setActiveTab] = useState<'face' | 'scan' | 'manual'>('face');
+  const [kioskMode, setKioskMode] = useState(false);
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
   const [sessionLogs, setSessionLogs] = useState<SessionLogItem[]>([]);
 
@@ -713,7 +715,20 @@ export const PresensiView: React.FC = () => {
           className="space-y-4 lg:col-span-7"
         >
           {activeTab === 'face' ? (
-            <PresensiWajahHarian onAttendance={handleAttendance} />
+            kioskMode ? (
+              <KioskPintuKelas onAttendance={handleAttendance} onExit={() => setKioskMode(false)} />
+            ) : (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setKioskMode(true)}
+                  className="min-h-[44px] w-full rounded-xl bg-slate-900 px-4 text-sm font-bold text-white hover:bg-slate-800"
+                >
+                  Mode Kios Pintu Kelas (layar penuh + papan 32 siswa)
+                </button>
+                <PresensiWajahHarian onAttendance={handleAttendance} />
+              </div>
+            )
           ) : activeTab === 'scan' ? (
             <div className="surface-card space-y-4 p-5 sm:p-6">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -950,7 +965,7 @@ export const PresensiView: React.FC = () => {
                 </span>
               </div>
 
-              {siswaList.length > 0 && (
+              {import.meta.env.DEV && siswaList.length > 0 && (
                 <div className="border-t border-slate-200 pt-3.5">
                   <div className="mb-2 text-xs font-bold text-slate-700">
                     Uji Cepat Kode Siswa
