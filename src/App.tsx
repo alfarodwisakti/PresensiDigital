@@ -14,23 +14,53 @@ import { supabase } from './lib/supabase';
 import { UserSession } from './types';
 
 // Lazy-load semua tampilan berat agar halaman Login tampil instan (<200 KB JS awal)
-const Sidebar = lazy(() => import('./components/Sidebar').then((m) => ({ default: m.Sidebar })));
-const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
-const GuruDashboardView = lazy(() => import('./components/GuruDashboardView').then((m) => ({ default: m.GuruDashboardView })));
-const PresensiMenuView = lazy(() => import('./components/PresensiMenuView').then((m) => ({ default: m.PresensiMenuView })));
-const RekapView = lazy(() => import('./components/RekapView').then((m) => ({ default: m.RekapView })));
-const SiswaView = lazy(() => import('./components/SiswaView').then((m) => ({ default: m.SiswaView })));
-const RandomCallView = lazy(() => import('./components/RandomCallView').then((m) => ({ default: m.RandomCallView })));
-const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
-const RulesView = lazy(() => import('./components/RulesView').then((m) => ({ default: m.RulesView })));
-const PresensiDaringSiswaView = lazy(() =>
+// Jika chunk JS gagal dimuat (mis. setelah deploy baru, hash file berubah), muat ulang sekali
+// agar tidak berakhir di layar kosong.
+const CHUNK_RELOAD_KEY = 'presensi_chunk_reload_once';
+function lazyRetry<T extends React.ComponentType<any>>(factory: () => Promise<{ default: T }>) {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      try {
+        sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {
+        // Abaikan
+      }
+      return mod;
+    } catch (err) {
+      let alreadyReloaded = true;
+      try {
+        alreadyReloaded = sessionStorage.getItem(CHUNK_RELOAD_KEY) === '1';
+        if (!alreadyReloaded) sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+      } catch {
+        // Abaikan
+      }
+      if (!alreadyReloaded) {
+        window.location.reload();
+        return new Promise<never>(() => undefined);
+      }
+      throw err;
+    }
+  });
+}
+
+const Sidebar = lazyRetry(() => import('./components/Sidebar').then((m) => ({ default: m.Sidebar })));
+const DashboardView = lazyRetry(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const GuruDashboardView = lazyRetry(() => import('./components/GuruDashboardView').then((m) => ({ default: m.GuruDashboardView })));
+const PresensiMenuView = lazyRetry(() => import('./components/PresensiMenuView').then((m) => ({ default: m.PresensiMenuView })));
+const RekapView = lazyRetry(() => import('./components/RekapView').then((m) => ({ default: m.RekapView })));
+const SiswaView = lazyRetry(() => import('./components/SiswaView').then((m) => ({ default: m.SiswaView })));
+const RandomCallView = lazyRetry(() => import('./components/RandomCallView').then((m) => ({ default: m.RandomCallView })));
+const SettingsView = lazyRetry(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const RulesView = lazyRetry(() => import('./components/RulesView').then((m) => ({ default: m.RulesView })));
+const PresensiDaringSiswaView = lazyRetry(() =>
   import('./components/PresensiDaringSiswaView').then((m) => ({ default: m.PresensiDaringSiswaView }))
 );
-const DevClockPanel = lazy(() => import('./components/DevClockPanel').then((m) => ({ default: m.DevClockPanel })));
-const OfflineQueueBanner = lazy(() =>
+const DevClockPanel = lazyRetry(() => import('./components/DevClockPanel').then((m) => ({ default: m.DevClockPanel })));
+const OfflineQueueBanner = lazyRetry(() =>
   import('./components/OfflineQueueBanner').then((m) => ({ default: m.OfflineQueueBanner }))
 );
-const MotionPage = lazy(() => import('./components/MotionPage').then((m) => ({ default: m.MotionPage })));
+const MotionPage = lazyRetry(() => import('./components/MotionPage').then((m) => ({ default: m.MotionPage })));
 
 const PageLoadingFallback = () => (
   <div role="status" aria-live="polite" className="min-h-[45vh] flex items-center justify-center text-slate-600 text-sm font-medium">
@@ -113,7 +143,7 @@ function hasPendingOAuthCallbackInUrl(): boolean {
   }
 }
 
-export default function App() {
+function AppContent() {
   const [user, setUser] = useState<UserSession | null>(() => {
     const saved = getSession();
     if (saved && (saved.provider !== 'supabase' || !supabase)) {
@@ -529,5 +559,14 @@ export default function App() {
       </Suspense>
       <AppUpdatePopup />
     </div>
+  );
+}
+
+export default function App() {
+  // Boundary tingkat atas: error saat render tidak lagi membuat layar kosong
+  return (
+    <PresensiErrorBoundary>
+      <AppContent />
+    </PresensiErrorBoundary>
   );
 }
