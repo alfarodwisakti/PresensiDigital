@@ -361,3 +361,4 @@ export function cancelNativeApkDownload(): void {
   } catch {
     // Abaikan jika bridge tidak tersedia
   }
+}

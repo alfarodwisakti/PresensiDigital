@@ -1,4 +1,4 @@
-name: Build Android APK & OTA Live Update (Presensi Digital 8.G)
+name: Build Android APK (Presensi Digital 8.G)
 
 on:
   push:
@@ -40,7 +40,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Buat nomor versi APK & OTA otomatis
+      - name: Buat nomor versi APK otomatis
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
           OTA_VER="$(date -u +%Y.%m.%d-%H%M)-${SHORT_SHA}"
@@ -52,7 +52,7 @@ jobs:
           elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             echo "RELEASE_TAG=v${APP_VERSION_NAME}" >> "$GITHUB_ENV"
           fi
-          echo "Versi APK: ${APP_VERSION_NAME} (code ${APP_VERSION_CODE}) | Versi OTA: ${OTA_VER}"
+          echo "Versi APK: ${APP_VERSION_NAME} (code ${APP_VERSION_CODE})"
 
       - name: Install dependencies proyek web
         run: npm ci
@@ -63,18 +63,15 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
           VITE_APP_VERSION_CODE: ${{ env.APP_VERSION_CODE }}
           VITE_PUBLIC_WEB_URL: https://ayopresensi.my.id
-          VITE_OTA_VERSION: ${{ env.OTA_VERSION }}
-          VITE_OTA_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
-      - name: Rampingkan aset dist/ untuk APK & buat paket OTA dist.zip
+      - name: Rampingkan aset dist/ untuk APK
         shell: python
         run: |
           import shutil
-          import zipfile
           from pathlib import Path
 
-          # 1. Buang aset khusus web / duplikat / model lama agar ukuran APK & OTA turun drastis (~14-17 MB)
+          # 1. Buang aset khusus web / duplikat / model lama agar ukuran APK turun drastis (~14-17 MB)
           for rel_dir in ("dist/barcode-template", "dist/face-models", "dist/og-mapel"):
               p = Path(rel_dir)
               if p.is_dir():
@@ -92,27 +89,7 @@ jobs:
               if p.is_file():
                   p.unlink()
 
-          # 2. Bungkus seluruh isi dist/ ke dist.zip (index.html tepat di root ZIP) untuk OTA Live Update
-          dist_dir = Path("dist")
-          zip_out = Path("dist.zip")
-          with zipfile.ZipFile(zip_out, "w", zipfile.ZIP_DEFLATED) as zf:
-              for file_path in sorted(dist_dir.rglob("*")):
-                  if file_path.is_file():
-                      zf.write(file_path, arcname=file_path.relative_to(dist_dir).as_posix())
-          print(f"Created dist.zip ({zip_out.stat().st_size} bytes)")
-
-      - name: Publish OTA Live Update ke GitHub Releases (tag ota-latest)
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ota-latest
-          name: OTA Live Update (Otomatis)
-          body: |
-            OTA_VERSION:${{ env.OTA_VERSION }}
-            Bundle pembaruan otomatis untuk APK Presensi Digital 8.G.
-          files: dist.zip
-
-      - name: Pasang Capacitor Android & plugin native (termasuk OTA Updater)
+      - name: Pasang Capacitor Android & plugin native 
         run: |
           npm install --save \
             @capacitor/core@7 \
@@ -121,8 +98,7 @@ jobs:
             @capacitor/app@7 \
             @capacitor/browser@7 \
             @capacitor/filesystem@7 \
-            @capacitor/share@7 \
-            @capgo/capacitor-updater@7
+            @capacitor/share@7
           npx cap add android
 
       - name: Konfigurasi deep link OAuth, izin kamera, MainActivity (AndroidNativeBridge), ikon, dan signing APK
@@ -543,7 +519,6 @@ jobs:
           npx cap sync android
           echo "=== Daftar Plugin Capacitor Terdaftar di APK ==="
           cat android/app/src/main/assets/capacitor.plugins.json
-          grep -q "CapacitorUpdater" android/app/src/main/assets/capacitor.plugins.json
 
       - name: Build Release APK
         run: |
