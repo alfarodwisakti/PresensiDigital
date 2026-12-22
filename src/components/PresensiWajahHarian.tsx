@@ -440,11 +440,18 @@ export const PresensiWajahHarian: React.FC<PresensiWajahHarianProps> = ({ onAtte
               { playSuccessSound: false, playErrorSound: false }
             )
               .then((bgRes) => {
+                if (bgRes && !bgRes.success && !bgRes.queuedOffline) {
+                  // Penyimpanan gagal: izinkan siswa mencoba lagi
+                  attendedStudentsRef.current.delete(matched.nomorQr);
+                  return;
+                }
                 if (bgRes?.duplicate && scanningRef.current) {
                   setStatus(`${matched.nama} sudah tercatat hari ini · Siswa berikutnya silakan maju.`);
                 }
               })
-              .catch(() => undefined);
+              .catch(() => {
+                attendedStudentsRef.current.delete(matched.nomorQr);
+              });
             return 'tracking';
           }
 

@@ -1,11 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, Sparkles, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
   cancelNativeApkDownload,
-  checkAndApplySilentOtaUpdate,
   isNativeApk,
-  notifyOtaAppReady,
   startNativeApkDownload,
   type UpdateDownloadProgress
 } from '../services/nativeBridge';
@@ -29,41 +27,15 @@ export const AppUpdatePopup: React.FC = () => {
   const [release, setRelease] = useState<AppReleaseRecord | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<UpdateDownloadProgress | null>(null);
-  const [downloadMode, setDownloadMode] = useState<'ota' | 'apk' | null>(null);
+  const [downloadMode, setDownloadMode] = useState<'apk' | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const otaCancelRef = useRef<{ cancelled: boolean }>({ cancelled: false });
 
   useEffect(() => {
     if (!isNativeApk()) return;
     let active = true;
 
     const runUpdates = async () => {
-      // 1. Konfirmasi ke plugin OTA bahwa bundle saat ini sehat (mencegah rollback)
-      await notifyOtaAppReady();
-
-      // 2. Cek & terapkan OTA Live Update dengan dialog progres langsung di aplikasi
-      otaCancelRef.current = { cancelled: false };
-      const appliedOta = await checkAndApplySilentOtaUpdate(
-        undefined,
-        (progress) => {
-          if (!active) return;
-          if (progress.state === 'cancelled') {
-            setDownloadProgress(null);
-            setDownloadMode(null);
-            return;
-          }
-          setDownloadMode('ota');
-          setDownloadProgress(progress);
-          if (progress.state === 'error') {
-            setDownloadProgress(null);
-            setDownloadMode(null);
-          }
-        },
-        otaCancelRef.current
-      );
-      if (appliedOta || !active) return;
-
-      // 3. Jika ada pembaruan APK native penuh di Supabase, tampilkan popup update APK
+      // Jika ada pembaruan APK native penuh di Supabase, tampilkan popup update APK
       if (!supabase) return;
       try {
         const { data, error } = await supabase
@@ -92,8 +64,6 @@ export const AppUpdatePopup: React.FC = () => {
   const handleCancelDownload = () => {
     if (downloadMode === 'apk') {
       cancelNativeApkDownload();
-    } else if (downloadMode === 'ota') {
-      otaCancelRef.current.cancelled = true;
     }
     setDownloadProgress(null);
     setDownloadMode(null);
@@ -141,9 +111,7 @@ export const AppUpdatePopup: React.FC = () => {
     const hasTotal = downloadProgress.totalBytes > 0;
     const progressText =
       downloadProgress.state === 'installing'
-        ? downloadMode === 'ota'
-          ? 'Menerapkan pembaruan...'
-          : 'Membuka pemasang APK...'
+        ? 'Membuka pemasang APK...'
         : hasTotal
           ? `${formatMbIndonesian(downloadProgress.downloadedBytes)} dari ${formatMbIndonesian(downloadProgress.totalBytes)} MB`
           : downloadProgress.downloadedBytes > 0

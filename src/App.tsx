@@ -8,28 +8,59 @@ import type { NavTab } from './components/Sidebar';
 import { LoginView } from './components/LoginView';
 import { AppUpdatePopup } from './components/AppUpdatePopup';
 import { registerNativeAuthCallbackListener } from './services/nativeBridge';
+import { clearFaceGalleryCache } from './services/faceGalleryMatcher';
 import { getSession, clearSession, saveSession, isTeacherRole, getEffectiveUiRole } from './services/api';
 import { supabase } from './lib/supabase';
 import { UserSession } from './types';
 
 // Lazy-load semua tampilan berat agar halaman Login tampil instan (<200 KB JS awal)
-const Sidebar = lazy(() => import('./components/Sidebar').then((m) => ({ default: m.Sidebar })));
-const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
-const GuruDashboardView = lazy(() => import('./components/GuruDashboardView').then((m) => ({ default: m.GuruDashboardView })));
-const PresensiMenuView = lazy(() => import('./components/PresensiMenuView').then((m) => ({ default: m.PresensiMenuView })));
-const RekapView = lazy(() => import('./components/RekapView').then((m) => ({ default: m.RekapView })));
-const SiswaView = lazy(() => import('./components/SiswaView').then((m) => ({ default: m.SiswaView })));
-const RandomCallView = lazy(() => import('./components/RandomCallView').then((m) => ({ default: m.RandomCallView })));
-const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
-const RulesView = lazy(() => import('./components/RulesView').then((m) => ({ default: m.RulesView })));
-const PresensiDaringSiswaView = lazy(() =>
+// Jika chunk JS gagal dimuat (mis. setelah deploy baru, hash file berubah), muat ulang sekali
+// agar tidak berakhir di layar kosong.
+const CHUNK_RELOAD_KEY = 'presensi_chunk_reload_once';
+function lazyRetry<T extends React.ComponentType<any>>(factory: () => Promise<{ default: T }>) {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      try {
+        sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {
+        // Abaikan
+      }
+      return mod;
+    } catch (err) {
+      let alreadyReloaded = true;
+      try {
+        alreadyReloaded = sessionStorage.getItem(CHUNK_RELOAD_KEY) === '1';
+        if (!alreadyReloaded) sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+      } catch {
+        // Abaikan
+      }
+      if (!alreadyReloaded) {
+        window.location.reload();
+        return new Promise<never>(() => undefined);
+      }
+      throw err;
+    }
+  });
+}
+
+const Sidebar = lazyRetry(() => import('./components/Sidebar').then((m) => ({ default: m.Sidebar })));
+const DashboardView = lazyRetry(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const GuruDashboardView = lazyRetry(() => import('./components/GuruDashboardView').then((m) => ({ default: m.GuruDashboardView })));
+const PresensiMenuView = lazyRetry(() => import('./components/PresensiMenuView').then((m) => ({ default: m.PresensiMenuView })));
+const RekapView = lazyRetry(() => import('./components/RekapView').then((m) => ({ default: m.RekapView })));
+const SiswaView = lazyRetry(() => import('./components/SiswaView').then((m) => ({ default: m.SiswaView })));
+const RandomCallView = lazyRetry(() => import('./components/RandomCallView').then((m) => ({ default: m.RandomCallView })));
+const SettingsView = lazyRetry(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const RulesView = lazyRetry(() => import('./components/RulesView').then((m) => ({ default: m.RulesView })));
+const PresensiDaringSiswaView = lazyRetry(() =>
   import('./components/PresensiDaringSiswaView').then((m) => ({ default: m.PresensiDaringSiswaView }))
 );
-const DevClockPanel = lazy(() => import('./components/DevClockPanel').then((m) => ({ default: m.DevClockPanel })));
-const OfflineQueueBanner = lazy(() =>
+const DevClockPanel = lazyRetry(() => import('./components/DevClockPanel').then((m) => ({ default: m.DevClockPanel })));
+const OfflineQueueBanner = lazyRetry(() =>
   import('./components/OfflineQueueBanner').then((m) => ({ default: m.OfflineQueueBanner }))
 );
-const MotionPage = lazy(() => import('./components/MotionPage').then((m) => ({ default: m.MotionPage })));
+const MotionPage = lazyRetry(() => import('./components/MotionPage').then((m) => ({ default: m.MotionPage })));
 
 const PageLoadingFallback = () => (
   <div role="status" aria-live="polite" className="min-h-[45vh] flex items-center justify-center text-slate-600 text-sm font-medium">
@@ -112,7 +143,7 @@ function hasPendingOAuthCallbackInUrl(): boolean {
   }
 }
 
-export default function App() {
+function AppContent() {
   const [user, setUser] = useState<UserSession | null>(() => {
     const saved = getSession();
     if (saved && (saved.provider !== 'supabase' || !supabase)) {
@@ -163,6 +194,18 @@ export default function App() {
   };
   const effectiveRole = getEffectiveUiRole(user);
   const isActualTeacher = isTeacherRole(user?.role);
+
+  // Batasi tab sesuai peran (mencegah tab tersimpan di localStorage melewati menu)
+  const allowedTabs: readonly NavTab[] | null =
+    user?.role === 'Pengunjung'
+      ? ['dashboard', 'rekap', 'rules']
+      : isTeacherRole(effectiveRole)
+        ? ['dashboard', 'presensi', 'presensi-daring', 'presensi-mapel', 'rekap', 'rules']
+        : null;
+  const safeTab: NavTab = !allowedTabs || allowedTabs.includes(currentTab) ? currentTab : 'dashboard';
+  useEffect(() => {
+    if (safeTab !== currentTab) setCurrentTab(safeTab);
+  }, [safeTab, currentTab]);
 
   // Muat Lenis & GSAP secara dinamis hanya setelah user masuk (tidak membebani halaman Login)
   useEffect(() => {
@@ -397,7 +440,9 @@ export default function App() {
     }
 
     clearSession();
+    clearFaceGalleryCache();
     try {
+      localStorage.removeItem('presensi8g_staff_role_cache_v1');
       localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
       for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
         const key = sessionStorage.key(i);
@@ -452,7 +497,7 @@ export default function App() {
       <div className="relative z-10 flex min-h-[100dvh] flex-col">
         <Suspense fallback={<div className="h-16 border-b border-slate-200/80 bg-white/80" />}>
           <Sidebar
-            currentTab={currentTab}
+            currentTab={safeTab}
             onSelectTab={handleSelectTab}
             user={user}
             onLogout={handleLogout}
@@ -465,15 +510,15 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="relative flex-1 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 lg:px-6 lg:pb-12 outline-none">
           <div className="mx-auto max-w-7xl">
             <Suspense fallback={<PageLoadingFallback />}>
-              <MotionPage key={currentTab}>
+              <MotionPage key={safeTab}>
                 <div className="page-enter">
-                  {currentTab === 'dashboard' && (isActualTeacher
+                  {safeTab === 'dashboard' && (isActualTeacher
                     ? <GuruDashboardView guruNama={user?.nama || user?.username || 'Guru'} onNavigate={handleSelectTab} />
                     : <DashboardView onNavigate={handleSelectTab} userRole={effectiveRole} />)}
-                  {(currentTab === 'presensi' || currentTab === 'presensi-daring' || currentTab === 'presensi-mapel') && (
+                  {(safeTab === 'presensi' || safeTab === 'presensi-daring' || safeTab === 'presensi-mapel') && (
                     <PresensiErrorBoundary>
                       <PresensiMenuView
-                        activeTab={currentTab}
+                        activeTab={safeTab}
                         onSelectTab={handleSelectTab}
                         guruNama={user?.nama || user?.username || 'Guru'}
                         userRole={effectiveRole}
@@ -481,16 +526,16 @@ export default function App() {
                       />
                     </PresensiErrorBoundary>
                   )}
-                  {currentTab === 'rekap' && (
+                  {safeTab === 'rekap' && (
                     <RekapView
                       userRole={effectiveRole}
                       guruNama={user?.nama || user?.username || 'Guru'}
                     />
                   )}
-                  {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
-                  {currentTab === 'siswa' && <SiswaView />}
-                  {currentTab === 'random-call' && <RandomCallView />}
-                  {currentTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
+                  {safeTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
+                  {safeTab === 'siswa' && <SiswaView />}
+                  {safeTab === 'random-call' && <RandomCallView />}
+                  {safeTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
                 </div>
               </MotionPage>
             </Suspense>
@@ -514,5 +559,14 @@ export default function App() {
       </Suspense>
       <AppUpdatePopup />
     </div>
+  );
+}
+
+export default function App() {
+  // Boundary tingkat atas: error saat render tidak lagi membuat layar kosong
+  return (
+    <PresensiErrorBoundary>
+      <AppContent />
+    </PresensiErrorBoundary>
   );
 }

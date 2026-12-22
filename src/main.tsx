@@ -2,6 +2,7 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+<<<<<<< HEAD
 import {isNativeApk, notifyOtaAppReady} from './services/nativeBridge';
 
 function renderBootFallback(errorMessage: string): void {
@@ -64,10 +65,13 @@ window.addEventListener('unhandledrejection', (event) => {
 
 // Konfirmasi segera ke plugin OTA sejak awal boot agar bundle baru tidak pernah di-rollback
 void notifyOtaAppReady();
+=======
+import {isNativeApk} from './services/nativeBridge';
+>>>>>>> 7f10ced930e6ec5ee12ce58e9280c747f862005e
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   if (isNativeApk()) {
-    // Di dalam APK Capacitor, Service Worker dapat mengunci cache lama dan menghalangi OTA Live Update
+    // Di dalam APK Capacitor, Service Worker tidak dipakai di dalam APK
     navigator.serviceWorker
       .getRegistrations()
       .then((regs) => Promise.all(regs.map((r) => r.unregister())))
