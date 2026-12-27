@@ -6,6 +6,7 @@ import {
   isLikelyNetworkError
 } from './offlineAttendanceQueue';
 import { deriveTokenFromSessionCode, generateSessionCode, resolveSessionInputToToken } from './sessionCode';
+import { computeStreakLeaderboard } from './streakLeaderboard';
 import type {
   ApiResponse,
   RekapHarianData,
@@ -13,6 +14,7 @@ import type {
   RekapPeriodeData,
   Siswa,
   SiswaRekapMapelStat,
+  StreakLeaderboardData,
   TeachingSchedule
 } from '../types';
 import { supabase } from '../lib/supabase';
@@ -965,6 +967,53 @@ async function getPeriodReport(payload: Record<string, unknown>): Promise<ApiRes
   return { success: true, data };
 }
 
+async function getStreakLeaderboard(payload: Record<string, unknown>): Promise<ApiResponse> {
+  if (!supabase) return failure('Supabase belum dikonfigurasi.');
+  const kelas = String(payload.kelas || '8.G');
+  const requestedWindow = Number(payload.windowDays);
+  const windowDays = [30, 90, 180].includes(requestedWindow) ? requestedWindow : 90;
+  const today = getJakartaDate();
+  const start = new Date(`${today}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() - (windowDays - 1));
+  const startDate = start.toISOString().slice(0, 10);
+
+  const [studentsResult, attendanceResult, holidaysResult] = await Promise.all([
+    fetchStudentRowsWithVisitorFallback(kelas),
+    getAttendanceRows(kelas, startDate, today),
+    supabase.from('presensi8g_school_holidays').select('holiday_date')
+  ]);
+
+  if (studentsResult.error || !studentsResult.data) {
+    return failure(`Gagal memuat siswa dari Supabase: ${studentsResult.error || 'Data tidak tersedia.'}`);
+  }
+  if (attendanceResult.error || !attendanceResult.data) {
+    return failure(`Gagal memuat presensi dari Supabase: ${attendanceResult.error}`);
+  }
+
+  const holidays = holidaysResult.error
+    ? []
+    : ((holidaysResult.data || []) as Array<{ holiday_date: string }>).map(
+        (row) => row.holiday_date
+      );
+
+  const data: StreakLeaderboardData = {
+    ...computeStreakLeaderboard(
+      studentsResult.data.map((student) => ({
+        nomorQr: student.nomor_qr,
+        nama: student.nama
+      })),
+      attendanceResult.data.map((row) => ({
+        nomorQr: row.nomor_qr,
+        tanggal: row.attendance_date,
+        status: row.status
+      })),
+      { today, holidays, windowDays }
+    ),
+    kelas
+  };
+  return { success: true, data };
+}
+
 async function recordAttendance(
   payload: Record<string, unknown>,
   options: { skipOfflineEnqueue?: boolean } = {}
@@ -1150,6 +1199,8 @@ export async function callSupabaseAttendanceAPI(
       return getDailyReport(payload);
     case 'getRekapPeriode':
       return getPeriodReport(payload);
+    case 'getStreakLeaderboard':
+      return getStreakLeaderboard(payload);
     case 'getRealtimeStatus':
       return getRealtimeStatus();
     case 'getPublicAttendanceSummary':

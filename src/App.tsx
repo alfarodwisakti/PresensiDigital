@@ -19,6 +19,9 @@ const PresensiMenuView = lazy(() => import('./components/PresensiMenuView').then
 const RekapView = lazy(() => import('./components/RekapView').then((m) => ({ default: m.RekapView })));
 const SiswaView = lazy(() => import('./components/SiswaView').then((m) => ({ default: m.SiswaView })));
 const RandomCallView = lazy(() => import('./components/RandomCallView').then((m) => ({ default: m.RandomCallView })));
+const StreakLeaderboardView = lazy(() =>
+  import('./components/StreakLeaderboardView').then((m) => ({ default: m.StreakLeaderboardView }))
+);
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 const RulesView = lazy(() => import('./components/RulesView').then((m) => ({ default: m.RulesView })));
 const PresensiDaringSiswaView = lazy(() =>
@@ -82,6 +85,7 @@ const VALID_TABS: readonly NavTab[] = [
   'rekap',
   'siswa',
   'random-call',
+  'streak',
   'rules',
   'settings'
 ];
@@ -502,6 +506,7 @@ export default function App() {
                   {currentTab === 'rules' && <RulesView canManageHolidays={user.role === 'Admin'} />}
                   {currentTab === 'siswa' && <SiswaView />}
                   {currentTab === 'random-call' && <RandomCallView />}
+                  {currentTab === 'streak' && <StreakLeaderboardView />}
                   {currentTab === 'settings' && <SettingsView canManageStaff={user.role === 'Admin'} currentUsername={user.username} />}
                 </div>
               </MotionPage>
