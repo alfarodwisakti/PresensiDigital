@@ -121,6 +121,36 @@ export interface RekapMapelData {
   riwayatPertemuan: PertemuanMapelSummary[];
 }
 
+export interface StreakBadge {
+  id: string;
+  label: string;
+  minStreak: number;
+}
+
+export interface SiswaStreakStat {
+  nomorQr: string;
+  nama: string;
+  /** Hari sekolah beruntun hadir tepat waktu sampai hari sekolah terakhir. */
+  currentStreak: number;
+  /** Streak terpanjang dalam jendela hitung. */
+  bestStreak: number;
+  hadirTepatWaktu: number;
+  terlambat: number;
+  izinSakit: number;
+  alpa: number;
+  points: number;
+  badge: StreakBadge | null;
+}
+
+export interface StreakLeaderboardData {
+  kelas: string;
+  windowDays: number;
+  /** Jumlah hari sekolah yang benar-benar dihitung dalam jendela. */
+  schoolDays: number;
+  generatedForDate: string;
+  entries: SiswaStreakStat[];
+}
+
 export interface ApiResponse<T = any> {
   success: boolean;
   queuedOffline?: boolean;

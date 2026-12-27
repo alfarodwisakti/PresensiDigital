@@ -4,6 +4,7 @@ import {
   BookOpen,
   Compass,
   Dices,
+  Flame,
   Globe,
   LayoutGrid,
   LogOut,
@@ -23,6 +24,7 @@ export type NavTab =
   | 'rekap'
   | 'siswa'
   | 'random-call'
+  | 'streak'
   | 'rules'
   | 'settings';
 
@@ -105,6 +107,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       desc: 'Roda interaktif & suara'
     },
     {
+      id: 'streak',
+      label: 'Peringkat Streak',
+      shortLabel: 'Streak',
+      icon: Flame,
+      desc: 'Lencana hadir tepat waktu'
+    },
+    {
       id: 'rules',
       label: 'Aturan',
       shortLabel: 'Aturan',
@@ -128,7 +137,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const visibleNavItems =
     user?.role === 'Pengunjung'
       ? navItems.filter(
-          (item) => item.id === 'dashboard' || item.id === 'rekap' || item.id === 'rules'
+          (item) => item.id === 'dashboard' || item.id === 'rekap' || item.id === 'streak' || item.id === 'rules'
         )
       : isTeacher
         ? navItems.filter(
@@ -137,6 +146,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               item.id === 'presensi' ||
               item.id === 'presensi-daring' ||
               item.id === 'rekap' ||
+              item.id === 'streak' ||
               item.id === 'rules'
           )
         : navItems;

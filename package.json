@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "start": "node server.js",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:streak": "tsx scripts/test-streak.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
